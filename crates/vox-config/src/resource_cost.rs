@@ -7,6 +7,8 @@ use crate::catalog::{
     setting_catalog,
 };
 use crate::config::Config;
+use crate::machine_profile::Calibration;
+use crate::performance_log::PerformanceMeasurement;
 
 const DEFAULT_COST_TABLE_TEXT: &str = include_str!("../cost_table.json");
 
@@ -29,7 +31,8 @@ pub struct CostTable {
 pub struct CostReference {
     pub graphics_card: String,
     pub processor: Option<String>,
-    pub resolution: String,
+    pub width: u32,
+    pub height: u32,
     pub engine_version: String,
     pub frame_budget_milliseconds: f32,
 }
@@ -87,6 +90,14 @@ pub enum CostLevel {
     Unmeasured,
 }
 
+impl CostReference {
+    pub(crate) fn screen_ratio(&self, measurement: &PerformanceMeasurement) -> f32 {
+        let pixels = |width: u32, height: u32| u64::from(width) * u64::from(height);
+        let reference = pixels(self.width, self.height).max(1);
+        (pixels(measurement.width, measurement.height) as f64 / reference as f64) as f32
+    }
+}
+
 impl CostLevel {
     pub fn label(self) -> &'static str {
         match self {
@@ -132,14 +143,24 @@ pub fn default_cost_table() -> &'static CostTable {
     })
 }
 
-pub fn estimate_resources(configuration: &Config, costs: &CostTable) -> ResourceEstimate {
+pub fn estimate_resources(
+    configuration: &Config,
+    costs: &CostTable,
+    calibration: &Calibration,
+) -> ResourceEstimate {
     ResourceEstimate {
         video_memory_bytes: configuration.provisioned_device_bytes,
-        graphics_milliseconds: Some(model_total(&costs.graphics, configuration)),
-        processor_milliseconds: costs
-            .processor
-            .as_ref()
-            .map(|model| model_total(model, configuration)),
+        graphics_milliseconds: Some(
+            model_total(&costs.graphics, configuration, calibration.screen_ratio)
+                * calibration.graphics_factor,
+        ),
+        processor_milliseconds: match &costs.processor {
+            Some(model) => Some(
+                model_total(model, configuration, calibration.screen_ratio)
+                    * calibration.processor_factor,
+            ),
+            None => calibration.processor_milliseconds,
+        },
     }
 }
 
@@ -148,6 +169,7 @@ pub fn setting_cost(
     descriptor: &SettingDescriptor,
     costs: &CostTable,
     video_memory_capacity: Option<u64>,
+    calibration: &Calibration,
 ) -> SettingCost {
     let without_cost = SettingCost {
         level: CostLevel::None,
@@ -175,12 +197,18 @@ pub fn setting_cost(
     let video_memory_bytes = configuration
         .provisioned_device_bytes
         .saturating_sub(cheaper.provisioned_device_bytes);
-    let difference = |model: &CostModel| {
-        model_measures(model, configuration, descriptor)
-            .then(|| (model_total(model, configuration) - model_total(model, &cheaper)).max(0.0))
+    let difference = |model: &CostModel, factor: f32| {
+        model_measures(model, configuration, descriptor).then(|| {
+            let current = model_total(model, configuration, calibration.screen_ratio);
+            let cheapest = model_total(model, &cheaper, calibration.screen_ratio);
+            (current - cheapest).max(0.0) * factor
+        })
     };
-    let graphics_milliseconds = difference(&costs.graphics);
-    let processor_milliseconds = costs.processor.as_ref().and_then(difference);
+    let graphics_milliseconds = difference(&costs.graphics, calibration.graphics_factor);
+    let processor_milliseconds = costs
+        .processor
+        .as_ref()
+        .and_then(|model| difference(model, calibration.processor_factor));
 
     let budget = costs.reference.frame_budget_milliseconds;
     let memory_fraction = video_memory_capacity
@@ -223,17 +251,7 @@ pub fn setting_cost(
     }
 }
 
-fn level_for(fraction: f32, thresholds: CostThresholds) -> CostLevel {
-    if fraction < thresholds.light {
-        CostLevel::Light
-    } else if fraction <= thresholds.medium {
-        CostLevel::Medium
-    } else {
-        CostLevel::Heavy
-    }
-}
-
-fn has_effect(configuration: &Config, section: &str, key: &str) -> bool {
+pub(crate) fn has_effect(configuration: &Config, section: &str, key: &str) -> bool {
     let features = &configuration.render_features;
     match (section, key) {
         ("lighting", "mode") => true,
@@ -253,6 +271,38 @@ fn has_effect(configuration: &Config, section: &str, key: &str) -> bool {
         ("fluids", "enabled") => true,
         ("fluids", _) => configuration.fluids_enabled,
         _ => true,
+    }
+}
+
+pub(crate) fn model_total(model: &CostModel, configuration: &Config, screen_ratio: f32) -> f32 {
+    let mut total = 0.0;
+    for cost in &model.values {
+        if has_effect(configuration, &cost.section, &cost.key)
+            && setting_matches(configuration, &cost.section, &cost.key, &cost.value)
+            && condition_holds(configuration, cost.only_when.as_ref())
+        {
+            total += cost.milliseconds;
+        }
+    }
+    for step in &model.steps {
+        if has_effect(configuration, &step.section, &step.key)
+            && let Some(SettingValue::Integer(current)) =
+                setting_value(configuration, &step.section, &step.key)
+        {
+            total += step.milliseconds * (current as f32 - step.reference_value as f32);
+        }
+    }
+    (model.base_milliseconds + total * screen_ratio * screen_pixel_fraction(model, configuration))
+        .max(0.0)
+}
+
+fn level_for(fraction: f32, thresholds: CostThresholds) -> CostLevel {
+    if fraction < thresholds.light {
+        CostLevel::Light
+    } else if fraction <= thresholds.medium {
+        CostLevel::Medium
+    } else {
+        CostLevel::Heavy
     }
 }
 
@@ -280,27 +330,6 @@ fn cheapest_value(configuration: &Config, descriptor: &SettingDescriptor) -> Set
             ),
         },
     }
-}
-
-fn model_total(model: &CostModel, configuration: &Config) -> f32 {
-    let mut total = 0.0;
-    for cost in &model.values {
-        if has_effect(configuration, &cost.section, &cost.key)
-            && setting_matches(configuration, &cost.section, &cost.key, &cost.value)
-            && condition_holds(configuration, cost.only_when.as_ref())
-        {
-            total += cost.milliseconds;
-        }
-    }
-    for step in &model.steps {
-        if has_effect(configuration, &step.section, &step.key)
-            && let Some(SettingValue::Integer(current)) =
-                setting_value(configuration, &step.section, &step.key)
-        {
-            total += step.milliseconds * (current as f32 - step.reference_value as f32);
-        }
-    }
-    (model.base_milliseconds + total * screen_pixel_fraction(model, configuration)).max(0.0)
 }
 
 fn screen_pixel_fraction(model: &CostModel, configuration: &Config) -> f32 {
@@ -367,7 +396,11 @@ mod tests {
         for (preset, expected) in quality_presets().iter().zip(measured) {
             let configuration =
                 apply_values(&base, &preset_values(&base, *preset)).expect("preset valido");
-            let estimate = estimate_resources(&configuration, default_cost_table());
+            let estimate = estimate_resources(
+                &configuration,
+                default_cost_table(),
+                &Calibration::default(),
+            );
             let graphics = estimate.graphics_milliseconds.expect("gpu medida");
             assert!(
                 (graphics - expected).abs() <= expected * 0.05,
@@ -391,9 +424,13 @@ mod tests {
             let mut values = preset_values(&base, RenderQualityPreset::Ultra);
             values.push(("lighting", key, value.to_owned()));
             let configuration = apply_values(&base, &values).expect("variante valida");
-            let graphics = estimate_resources(&configuration, default_cost_table())
-                .graphics_milliseconds
-                .expect("gpu medida");
+            let graphics = estimate_resources(
+                &configuration,
+                default_cost_table(),
+                &Calibration::default(),
+            )
+            .graphics_milliseconds
+            .expect("gpu medida");
             assert!(
                 (graphics - expected).abs() <= expected * 0.05,
                 "{key}: {graphics} x {expected}"
@@ -427,6 +464,7 @@ mod tests {
             descriptor,
             costs,
             Some(4 * 1024 * 1024 * 1024),
+            &Calibration::default(),
         )
     }
 }

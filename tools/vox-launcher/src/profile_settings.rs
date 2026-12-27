@@ -10,10 +10,10 @@ use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectStat
 use gpui_kit::component::slider::SliderEvent;
 use gpui_kit::*;
 use vox_config::{
-    Config, SettingCost, SettingDescriptor, SettingGroup, SettingKind, SettingLevel, SettingValue,
-    default_cost_table, dependent_values, estimate_resources, preset_label, preset_values,
-    quality_presets, read_setting, setting_catalog, setting_cost, update_settings_text,
-    write_settings,
+    Config, MachineProfile, PerformanceLog, SettingCost, SettingDescriptor, SettingGroup,
+    SettingKind, SettingLevel, SettingValue, default_cost_table, dependent_values,
+    estimate_resources, preset_label, preset_values, quality_presets, read_setting,
+    setting_catalog, setting_cost, update_settings_text, write_settings,
 };
 use vox_desktop_ui::consumption::{render_consumption_bar, render_consumption_meter};
 use vox_desktop_ui::controls::{
@@ -27,9 +27,9 @@ use vox_desktop_ui::theme::{
 
 use crate::app::{DragMode, LauncherApp, render_note, render_section_title};
 use crate::consumption::{
-    RatioClass, cost_label, frame_time_difference, frame_time_ratio, frame_time_text, level_class,
-    level_segments, ratio_class, usable_video_memory, video_memory_difference, video_memory_ratio,
-    video_memory_text,
+    RatioClass, cost_label, estimate_origin_text, frame_time_difference, frame_time_ratio,
+    frame_time_text, level_class, level_segments, ratio_class, usable_video_memory,
+    video_memory_difference, video_memory_ratio, video_memory_text,
 };
 
 const CUSTOM_PRESET_VALUE: &str = "custom";
@@ -63,6 +63,7 @@ struct LoadedSettings {
 pub(crate) struct SettingsState {
     pub(crate) limits_popover: Option<(String, Point<Pixels>)>,
     loaded: Option<LoadedSettings>,
+    machine: MachineProfile,
     load_error: Option<String>,
     errors: BTreeMap<SettingKey, String>,
     widgets: BTreeMap<SettingKey, SettingWidget>,
@@ -148,6 +149,7 @@ impl SettingsState {
         Self {
             limits_popover: None,
             loaded: None,
+            machine: MachineProfile::default(),
             load_error: None,
             errors: BTreeMap::new(),
             widgets,
@@ -180,6 +182,7 @@ impl LauncherApp {
             self.settings.errors.clear();
             return;
         };
+        self.load_machine_profile(&slug);
         match read_configuration(&self.paths.profile_config(&slug)) {
             Ok((disk_text, saved)) => {
                 let unchanged = self
@@ -188,6 +191,7 @@ impl LauncherApp {
                     .as_ref()
                     .is_some_and(|loaded| loaded.slug == slug && loaded.disk_text == disk_text);
                 if unchanged {
+                    self.recompute_costs();
                     return;
                 }
                 self.settings.load_error = None;
@@ -343,8 +347,14 @@ impl LauncherApp {
             return div().into_any_element();
         };
         let costs = default_cost_table();
-        let current = estimate_resources(configuration, costs);
-        let baseline = estimate_resources(&loaded.baseline, costs);
+        let machine = &self.settings.machine;
+        let calibration = machine.calibrate(configuration, costs);
+        let current = estimate_resources(configuration, costs, &calibration);
+        let baseline = estimate_resources(
+            &loaded.baseline,
+            costs,
+            &machine.calibrate(&loaded.baseline, costs),
+        );
         let budget = costs.reference.frame_budget_milliseconds;
         let memory_ratio = |bytes| {
             self.video_memory
@@ -404,12 +414,7 @@ impl LauncherApp {
         }
         totals
             .child(render_note(
-                format!(
-                    "Memória: comparada com a sua placa, com margem de 10%. Tempo da placa de vídeo: estimado por medições em {} a {}, versão {}, para um quadro a 60 FPS.",
-                    costs.reference.graphics_card,
-                    costs.reference.resolution,
-                    costs.reference.engine_version
-                ),
+                estimate_origin_text(calibration.origin, &costs.reference, machine.latest()),
                 studio_muted(),
             ))
             .into_any_element()
@@ -721,18 +726,28 @@ impl LauncherApp {
         self.recompute_costs();
     }
 
+    fn load_machine_profile(&mut self, slug: &str) {
+        let Some(stored) = self.store.find(slug) else {
+            return;
+        };
+        let path = self.paths.measurements_file(stored.profile.launch.build);
+        self.settings.machine = MachineProfile::from_log(&PerformanceLog::load(&path));
+    }
+
     fn recompute_costs(&mut self) {
         let capacity = self.video_memory.map(usable_video_memory);
         let Some(loaded) = &mut self.settings.loaded else {
             return;
         };
         let configuration = loaded.preview.as_ref().unwrap_or(&loaded.saved);
+        let costs = default_cost_table();
+        let calibration = self.settings.machine.calibrate(configuration, costs);
         loaded.costs = setting_catalog()
             .iter()
             .map(|descriptor| {
                 (
                     (descriptor.section, descriptor.key),
-                    setting_cost(configuration, descriptor, default_cost_table(), capacity),
+                    setting_cost(configuration, descriptor, costs, capacity, &calibration),
                 )
             })
             .collect();

@@ -1,4 +1,4 @@
-use vox_config::{CostLevel, SettingCost};
+use vox_config::{CostLevel, CostReference, EstimateOrigin, PerformanceMeasurement, SettingCost};
 
 const ACCEPTABLE_RATIO: f32 = 0.70;
 const WARNING_RATIO: f32 = 0.90;
@@ -113,6 +113,28 @@ pub(crate) fn frame_time_difference(current: Option<f32>, saved: Option<f32>) ->
     ))
 }
 
+pub(crate) fn estimate_origin_text(
+    origin: EstimateOrigin,
+    reference: &CostReference,
+    latest: Option<&PerformanceMeasurement>,
+) -> String {
+    let memory = "Memória: comparada com a sua placa, com margem de 10%.";
+    match (origin, latest) {
+        (EstimateOrigin::Measured, Some(latest)) => format!(
+            "{memory} Tempos: medidos neste computador durante o jogo, com estas opções, em {} a {}x{}, para um quadro a 60 FPS.",
+            latest.graphics_card, latest.width, latest.height
+        ),
+        (EstimateOrigin::Similar, Some(latest)) => format!(
+            "{memory} Tempos: estimados a partir do que foi medido neste computador com opções parecidas, em {} a {}x{}, para um quadro a 60 FPS. O do processador é o da medição mais parecida.",
+            latest.graphics_card, latest.width, latest.height
+        ),
+        _ => format!(
+            "{memory} Tempo da placa de vídeo: estimado por medições em {} a {}x{}, versão {}, para um quadro a 60 FPS. Jogue alguns minutos por este launcher para usar o seu computador.",
+            reference.graphics_card, reference.width, reference.height, reference.engine_version
+        ),
+    }
+}
+
 fn memory_text(bytes: u64) -> String {
     let bytes = bytes as f64;
     if bytes >= GIGABYTE {
@@ -132,7 +154,9 @@ fn decimal_text(value: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use vox_config::ResourceKind;
+    use std::collections::BTreeMap;
+
+    use vox_config::{ResourceKind, default_cost_table};
 
     use super::*;
 
@@ -168,6 +192,28 @@ mod tests {
         );
         assert_eq!(frame_time_text(None, 16.7), "Sem medição");
         assert_eq!(frame_time_difference(None, Some(1.0)), None);
+    }
+
+    #[test]
+    fn launcher_consumption_explains_where_the_times_come_from() {
+        let reference = &default_cost_table().reference;
+        let latest = PerformanceMeasurement {
+            graphics_card: "Placa do jogador".to_string(),
+            engine_version: "0.1.0".to_string(),
+            optimized_build: true,
+            width: 1280,
+            height: 720,
+            frames: 600,
+            graphics_milliseconds: 4.0,
+            processor_milliseconds: 2.0,
+            settings: BTreeMap::new(),
+        };
+        let text = |origin, latest| estimate_origin_text(origin, reference, latest);
+        assert!(text(EstimateOrigin::Reference, None).contains(&reference.graphics_card));
+        let measured = text(EstimateOrigin::Measured, Some(&latest));
+        assert!(measured.contains("Placa do jogador a 1280x720"));
+        assert!(measured.contains("com estas opções"));
+        assert!(text(EstimateOrigin::Similar, Some(&latest)).contains("opções parecidas"));
     }
 
     #[test]

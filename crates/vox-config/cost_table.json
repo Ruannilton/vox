@@ -2,7 +2,8 @@
   "reference": {
     "graphics_card": "NVIDIA GeForce RTX 3050 Laptop 4 GB",
     "processor": null,
-    "resolution": "1920x1080",
+    "width": 1920,
+    "height": 1080,
     "engine_version": "0.1.113",
     "frame_budget_milliseconds": 16.7
   },
