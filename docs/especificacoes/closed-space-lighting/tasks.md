@@ -7,8 +7,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-ag597d`
 - **Atualizado em**: 2026-12-27 00:45
-- **Próximo passo**: `CSL-07`, na fila do PC controlada pelo coordenador; depois números e backlog da `CSL-08`
+- **Próximo passo**: nenhum; restos no backlog (`BLK-92`, `BLK-93`)
 - **Bloqueios e achados**:
+  - PC (RTX 3050, 720p), pixels que mudam mais de 8 níveis em sala fechada: HighGi de 37% para 2,7%, Ultra reduzido 1,9%, Low 0,7%. `SkyExposure` 0,13 ms em média; quadro no replay padrão de 3,92 para 4,06 ms de GPU contra a 0.1.149; VRAM +4 MiB.
+  - `0 VUIDs` e `untracked_frees = 0` em Low, HighGi e Ultra reduzido. Low não foi comparado direto com a `main`, e a troca de nível com o jogo aberto não foi testada.
+  - O reduzido ainda mostra granulação fina em alguns tijolos.
   - A granulação e as manchas vinham de o raio somar a emissão do bloco da tocha, que já entra como luz da grade. Na simulação, tirar a soma e trocar o sorteio das direções reduz a granulação em 4 vezes nos dois modos, sem raio a mais. Vale também para `gi_quality = full` e para blocos com luz não dinâmica, como o cristal.
   - A propagação do shader real, executada em placa simulada, é igual ao preenchimento exato em sala fechada e em cavernas sorteadas.
   - `spirv-val` do Ubuntu recusa todos os mesh shaders, também os da `main` (VUID-PrimitiveTriangleIndicesEXT-07054); os outros pontos de entrada foram validados em separado.
@@ -61,12 +64,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 4 — Validação
 
-- [ ] **CSL-07 — Conferir e medir no PC**
+- [x] **CSL-07 — Conferir e medir no PC**
   - **Depende de**: `CSL-04`..`CSL-06`
   - **Escopo**: imagens em sala fechada e ao ar livre, custo por nível, VUIDs e memória, contra a `main`.
   - **Validação**: critérios 2, 3 e 4 do plano.
 
-- [ ] **CSL-08 — Atualizar documentação**
+- [x] **CSL-08 — Atualizar documentação**
   - **Depende de**: `CSL-07`
   - **Escopo**: `00-especificacao-raiz.md`, `docs/arquitetura.md`, `docs/manual-tecnico.md`, `docs/tracking/backlog.md`.
   - **Validação**: documentos iguais ao código.

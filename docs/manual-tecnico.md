@@ -495,7 +495,7 @@ A saída do fragment deixou de ser a cor final: o pass principal escreve um **G-
 | HighGi | High + `surface_cache` | 100 | 6 | 0 | 4,0 ms | 7,7 ms |
 | Ultra | High + `wavefront_pt` | 100 | 6 | 0 | 6,0 ms | 12,2 ms |
 
-Tempo de GPU por quadro em RTX 3050 Laptop, visão 16, cena ao ar livre. Ultra com `render_scale = 75`: 3,8 e 7,4 ms. Ultra com `gi_quality = reduced`: 4,9 e 9,7 ms, com granulação visível em ambientes fechados.
+Tempo de GPU por quadro em RTX 3050 Laptop, visão 16, cena ao ar livre. Ultra com `render_scale = 75`: 3,8 e 7,4 ms. Ultra com `gi_quality = reduced`: 4,9 e 9,7 ms, com granulação fina em ambientes fechados. A exposição ao céu custa em média 0,13 ms nos níveis com luz.
 
 | Chave | Valores | Padrão | Efeito |
 |---|---|---|---|
