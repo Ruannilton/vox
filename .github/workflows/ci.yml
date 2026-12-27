@@ -30,11 +30,23 @@ jobs:
       - name: Instalar Rust
         shell: bash
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
           rustup default "$RUST_VERSION"
 
       - name: Cache do Cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Instalar Vulkan SDK (spirv-val)
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          stripdown: true
+          cache: true
+
+      - name: Instalar OpenGL por software (testes do Mod Studio)
+        uses: ssciwr/setup-mesa-dist-win@v3
 
       - name: Instalar slangc e Odin
         shell: bash
@@ -48,6 +60,8 @@ jobs:
           7z x -y "-o$(cygpath -w "$tools/slang")" "$(cygpath -w "$tools/slang.zip")" > /dev/null
           7z x -y "-o$(cygpath -w "$tools/odin")" "$(cygpath -w "$tools/odin.zip")" > /dev/null
           odin_executable="$(find "$tools/odin" -name odin.exe | head -n 1)"
+          cygpath -w "$(cygpath -u "$VULKAN_SDK")/Bin" >> "$GITHUB_PATH"
+          echo "VULKAN_SDK=" >> "$GITHUB_ENV"
           cygpath -w "$tools/slang/bin" >> "$GITHUB_PATH"
           cygpath -w "$(dirname "$odin_executable")" >> "$GITHUB_PATH"
 
