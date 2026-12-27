@@ -6,8 +6,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-fqgl2f`
-- **Atualizado em**: 2026-12-26
-- **Próximo passo**: `WST-07`, no PC com GPU
+- **Atualizado em**: 2026-12-27
+- **Próximo passo**: nenhum; linha fina na água em `BLK-89`
 - **Bloqueios e achados**:
   - `spirv-val` do Ubuntu recusa todos os mesh shaders compilados como módulo único (`VUID-PrimitiveTriangleIndicesEXT-07054`), inclusive os que não mudaram; compilados por ponto de entrada, os de `fluid_render` passam.
 
@@ -45,10 +45,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Validação no jogo
 
-- [ ] **WST-07 — Conferir no PC com GPU**
+- [x] **WST-07 — Conferir no PC com GPU**
   - **Depende de**: `WST-06`
   - **Escopo**: água além de 1024 colunas, nas emendas, depois de teleporte e em lago grande; captura Tracy comparada com a `main`.
   - **Roteiro**: `vox run --replay ../tests/e2e_vs34/fixtures/water_streaming_replay.jsonl`; passa pela divisa em `x = 1024`, pelo lago em `(1728, 576)`, nível 152, e pelo lago em `(11200, -5824)`, nível 153, e volta ao primeiro.
   - **Lago grande**: com um canal em `x 1664..1683`, `y 149..152`, `z 622..626`, o nível cai primeiro perto da saída e se espalha sem degrau na borda dos chunks; na simulação com o relevo real, 200 s depois `(1688, 616)` está em 150,6, `(1720, 608)` em 151,4 e o outro lado do lago ainda em 152.
   - **Achados**: plantas e corais ocupavam páginas da simulação em qualquer distância e não as devolviam, até acabarem as 256; `%` com operando negativo no shader escondia a água de coordenada negativa.
   - **Validação**: `--validation` com `0 VUIDs`, `--full-teardown` com `untracked_frees=0` e captura em `bin/debug/<versão>/tracy/`.
+  - **Resultado (0.1.147, RTX do Ruan)**: 0 VUIDs, 0 `SYNC-HAZARD`, `untracked_frees=0`; água contínua na origem, no mar e nos lagos `(1728, 576)` e `(11200, -5824)`; desnível de no máximo 0,04 bloco na borda dos chunks do lago com canal. Depois de refazer a margem, conferido só em simulação: o volume se conserva e o nível converge aos poucos.
+  - **Tracy contra a `main` 0.1.144** (2 e 3 capturas): CPU 4,42 contra 4,15 ms e p95 7,65 contra 7,17 ms; GPU 4,27 contra 4,10 ms; VRAM máxima 1028,9 contra 964,9 MiB; `fluid_sim_step` total 2,5 contra 22,8 s. A maior diferença está no teleporte para `(2048, 2048)`, onde a `main` não tinha água.
