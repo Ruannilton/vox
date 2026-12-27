@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-lobe0s` (as cinco features na mesma branch, a pedido do Ruan)
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `DNC-01`
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido.
+- **Próximo passo**: `DNC-06` e `DNC-07` (condição `time_of_day`, SDK e evento) continuam fora desta entrega
+- **Bloqueios e achados**: Entram aqui só as partes que `biome-tint`, `sky-clouds`, `ground-fog` e `ambient-particles` precisam: relógio, hora salva, `sky_state`, luz e céu por hora. O resto da feature continua livre. Build só depois de todo o código escrito; a conferência no jogo é manual, pelo Ruan.
 
 ## Regras de Execução
 

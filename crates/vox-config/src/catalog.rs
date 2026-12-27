@@ -1,7 +1,9 @@
 use crate::config::{
-    Config, ConfigError, RENDER_QUALITY_PRESETS, RenderQualityPreset, ao_mode_name,
-    derive_and_validate, direct_light_mode_name, gi_mode_name, gi_quality_name, lighting_mode_name,
-    parse_ini, shadow_mode_name, surface_cache_filter_name, texture_filter_name,
+    Config, ConfigError, DAY_LENGTH_MINUTES_MAX, DAY_LENGTH_MINUTES_MIN, FIXED_TIME_CYCLE,
+    RENDER_QUALITY_PRESETS, RenderQualityPreset, ao_mode_name, cloud_mode_name,
+    derive_and_validate, direct_light_mode_name, fixed_time_text, gi_mode_name, gi_quality_name,
+    ground_fog_name, lighting_mode_name, parse_ini, particle_mode_name, shadow_mode_name,
+    surface_cache_filter_name, texture_filter_name,
 };
 
 const MAX_VISION_RADIUS: u32 = 25;
@@ -27,6 +29,9 @@ const PRESET_SETTINGS: &[(&str, &str)] = &[
     ("lighting", "render_scale"),
     ("streaming", "shadow_distance"),
     ("streaming", "vision_limit"),
+    ("graphics", "clouds"),
+    ("graphics", "ground_fog"),
+    ("graphics", "particles"),
 ];
 
 const LIGHTING_MODES: &[SettingChoice] = &[
@@ -69,6 +74,29 @@ const TEXTURE_FILTERS: &[SettingChoice] = &[
     choice("nearest", "Pixelado"),
     choice("nearest_mip_linear", "Pixelado com transição suave"),
     choice("trilinear", "Suave"),
+];
+
+const CLOUD_MODES: &[SettingChoice] = &[
+    choice("off", "Desligadas"),
+    choice("simple", "Sem sombra no chão"),
+    choice("full", "Completas"),
+];
+
+const GROUND_FOG_MODES: &[SettingChoice] = &[choice("off", "Desligada"), choice("on", "Ligada")];
+
+const PARTICLE_MODES: &[SettingChoice] = &[
+    choice("off", "Desligadas"),
+    choice("low", "Poucas"),
+    choice("full", "Completas"),
+];
+
+const FIXED_TIME_CHOICES: &[SettingChoice] = &[
+    choice(FIXED_TIME_CYCLE, "Dia e noite"),
+    choice("0.25", "Sempre 6h"),
+    choice("0.375", "Sempre 9h"),
+    choice("0.5", "Sempre 12h"),
+    choice("0.75", "Sempre 18h"),
+    choice("0", "Sempre 0h"),
 ];
 
 const SETTING_CATALOG: &[SettingDescriptor] = &[
@@ -426,6 +454,41 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         SettingGroup::World,
         integer(0, 60, 1),
     ),
+    basic(
+        "graphics",
+        "clouds",
+        "Nuvens",
+        SettingGroup::Image,
+        SettingKind::Choice(CLOUD_MODES),
+    ),
+    basic(
+        "graphics",
+        "ground_fog",
+        "Neblina junto ao chão",
+        SettingGroup::Image,
+        SettingKind::Choice(GROUND_FOG_MODES),
+    ),
+    basic(
+        "graphics",
+        "particles",
+        "Partículas no ar",
+        SettingGroup::Image,
+        SettingKind::Choice(PARTICLE_MODES),
+    ),
+    basic(
+        "world",
+        "day_length_minutes",
+        "Duração do dia (minutos)",
+        SettingGroup::World,
+        integer(DAY_LENGTH_MINUTES_MIN, DAY_LENGTH_MINUTES_MAX, 5),
+    ),
+    basic(
+        "world",
+        "fixed_time",
+        "Hora do dia",
+        SettingGroup::World,
+        SettingKind::Choice(FIXED_TIME_CHOICES),
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -610,6 +673,11 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("compute", "batches_in_flight") => SettingValue::Integer(configuration.batches_in_flight),
         ("sync", "frames_in_flight") => SettingValue::Integer(configuration.frames_in_flight),
         ("save", "autosave_minutes") => SettingValue::Integer(configuration.autosave_minutes),
+        ("graphics", "clouds") => choice_value(cloud_mode_name(features.clouds)),
+        ("graphics", "ground_fog") => choice_value(ground_fog_name(features.ground_fog)),
+        ("graphics", "particles") => choice_value(particle_mode_name(features.particles)),
+        ("world", "day_length_minutes") => SettingValue::Integer(configuration.day_length_minutes),
+        ("world", "fixed_time") => SettingValue::Choice(fixed_time_text(configuration.fixed_time)),
         _ => SettingValue::Choice(String::new()),
     }
 }
@@ -687,8 +755,9 @@ pub(crate) fn apply_values(
     values: &[(&str, &str, String)],
 ) -> Result<Config, ConfigError> {
     let mut text = format!(
-        "[lighting]\ngi_mode={}\n",
-        gi_mode_name(configuration.render_features.gi_mode)
+        "[lighting]\ngi_mode={}\n[graphics]\nclouds={}\n",
+        gi_mode_name(configuration.render_features.gi_mode),
+        cloud_mode_name(configuration.render_features.clouds)
     );
     for (section, key, value) in values {
         text.push_str(&format!("[{section}]\n{key}={value}\n"));

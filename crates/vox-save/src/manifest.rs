@@ -32,6 +32,8 @@ pub struct SimulationState {
     pub elapsed_seconds: f64,
     pub mobs_seeded: bool,
     pub next_mob_phase: u16,
+    #[serde(default)]
+    pub elapsed_days: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -173,6 +175,7 @@ mod tests {
             elapsed_seconds: 1.5,
             mobs_seeded: true,
             next_mob_phase: 3,
+            elapsed_days: Some(2.75),
         });
         manifest.player = Some(PlayerState {
             position: [1.0, 2.0, 3.0],
@@ -190,5 +193,9 @@ mod tests {
             serde_json::from_str::<WorldManifest>(&text).unwrap(),
             manifest
         );
+        let older_text = text.replace(",\"elapsed_days\":2.75", "");
+        assert_ne!(older_text, text);
+        let older = serde_json::from_str::<WorldManifest>(&older_text).unwrap();
+        assert_eq!(older.simulation.unwrap().elapsed_days, None);
     }
 }

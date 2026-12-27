@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-lobe0s` (as cinco features na mesma branch, a pedido do Ruan)
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `SKC-01`
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`day-night-cycle`](../day-night-cycle/plan.md).
+- **Próximo passo**: terminar o código e compilar
+- **Bloqueios e achados**: Usa a base de `day-night-cycle` feita nesta branch. Build só depois de todo o código escrito; a conferência no jogo é manual, pelo Ruan.
 
 ## Regras de Execução
 

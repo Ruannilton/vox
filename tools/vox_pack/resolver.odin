@@ -90,6 +90,12 @@ ResolvedVegetationEntry :: struct {
 	fields:         json.Object,
 }
 
+ResolvedParticleEntry :: struct {
+	canonical_name: string,
+	owner_mod:      string,
+	fields:         json.Object,
+}
+
 ResolvedWasmEntry :: struct {
 	canonical_name: string,
 	owner_mod:      string,
@@ -139,6 +145,8 @@ ResolvedPack :: struct {
 	structure_index:                 map[string]int,
 	vegetation:                      [dynamic]ResolvedVegetationEntry,
 	vegetation_index:                map[string]int,
+	particles:                       [dynamic]ResolvedParticleEntry,
+	particle_index:                  map[string]int,
 	wasm_modules:                    [dynamic]ResolvedWasmEntry,
 	wasm_index:                      map[string]int,
 	ecs_wasm_modules:                [dynamic]ResolvedEcsWasmEntry,
@@ -232,6 +240,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.structure_index = make(map[string]int, 16)
 	resolved.vegetation = make([dynamic]ResolvedVegetationEntry, 0, 16)
 	resolved.vegetation_index = make(map[string]int, 16)
+	resolved.particles = make([dynamic]ResolvedParticleEntry, 0, 16)
+	resolved.particle_index = make(map[string]int, 16)
 	resolved.wasm_modules = make([dynamic]ResolvedWasmEntry, 0, 8)
 	resolved.wasm_index = make(map[string]int, 8)
 	resolved.ecs_wasm_modules = make([dynamic]ResolvedEcsWasmEntry, 0, 8)
@@ -301,7 +311,7 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 			case .WORLDGEN_GRAPH:
 				register_worldgen_graph(&resolved, mod_id, entry)
 			case .MOB_JSON:
-				register_string_pair_entry(&resolved.mob_species, &resolved.mob_species_index, mod_id, entry.path, "mobs/", ".json", entry.data)
+				register_string_pair_entry(&resolved.mob_species, &resolved.mob_species_index, mod_id, entry.path, "mobs/", ".json", qualify_mob_particles(mod_id, entry.data))
 			case .MOB_RIG_JSON:
 				register_string_pair_entry(&resolved.mob_rigs, &resolved.mob_rig_index, mod_id, entry.path, "mobs/rigs/", ".rig.json", entry.data)
 			case .BLOCKBENCH_MODEL:
@@ -322,6 +332,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_structures(&resolved, mod_id, entry)
 			case .VEGETATION_JSON:
 				register_vegetation(&resolved, mod_id, entry)
+			case .PARTICLE_JSON:
+				register_particle(&resolved, mod_id, entry)
 			}
 		}
 		for entry in mod_entry.archive.entries {
@@ -357,6 +369,8 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.structure_index)
 	delete(resolved.vegetation)
 	delete(resolved.vegetation_index)
+	delete(resolved.particles)
+	delete(resolved.particle_index)
 	delete(resolved.wasm_modules)
 	delete(resolved.wasm_index)
 	delete(resolved.ecs_wasm_modules)
@@ -884,6 +898,59 @@ register_structures :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpac
 }
 
 @(private="file")
+register_particle :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
+	parsed, parse_error := json.parse(entry.data, allocator = context.temp_allocator)
+	if parse_error != .None do fatal("{}:{}: JSON inválido", mod_id, entry.path)
+	object, is_object := parsed.(json.Object)
+	if !is_object do fatal("{}:{}: partícula deve ser objeto JSON", mod_id, entry.path)
+	stem := strings.trim_suffix(strings.trim_prefix(entry.path, "particles/"), ".json")
+	canonical := strings.clone(vpack.canonicalize_resource_id(mod_id, stem, context.temp_allocator))
+	if existing_index, exists := resolved.particle_index[canonical]; exists {
+		fatal("colisão de partícula '{}': definida por '{}' e novamente por '{}'", canonical, resolved.particles[existing_index].owner_mod, mod_id)
+	}
+	fields := make(json.Object, len(object), context.temp_allocator)
+	for key, value in object do fields[key] = value
+	if texture_name, is_string := object["texture"].(string); is_string && texture_name != "" {
+		fields["texture"] = vpack.canonicalize_resource_id(mod_id, texture_name, context.temp_allocator)
+	}
+	resolved.particle_index[canonical] = len(resolved.particles)
+	append(&resolved.particles, ResolvedParticleEntry{canonical_name = canonical, owner_mod = mod_id, fields = fields})
+}
+
+@(private="file")
+qualify_particle_emitters :: proc(mod_id: string, value: json.Value) -> json.Value {
+	emitters, is_array := value.(json.Array)
+	if !is_array do return value
+	result := make(json.Array, len(emitters), context.temp_allocator)
+	for emitter_value, emitter_index in emitters {
+		emitter, is_object := emitter_value.(json.Object)
+		if !is_object {
+			result[emitter_index] = emitter_value
+			continue
+		}
+		qualified := make(json.Object, len(emitter), context.temp_allocator)
+		for key, field in emitter do qualified[key] = field
+		if effect_name, is_string := emitter["effect"].(string); is_string && effect_name != "" {
+			qualified["effect"] = vpack.canonicalize_resource_id(mod_id, effect_name, context.temp_allocator)
+		}
+		result[emitter_index] = qualified
+	}
+	return result
+}
+
+@(private="file")
+qualify_mob_particles :: proc(mod_id: string, data: []u8) -> []u8 {
+	parsed, parse_error := json.parse(data, allocator = context.temp_allocator)
+	if parse_error != .None do return data
+	object, is_object := parsed.(json.Object)
+	if !is_object || !("particles" in object) do return data
+	object["particles"] = qualify_particle_emitters(mod_id, object["particles"])
+	encoded, marshal_error := json.marshal(object, allocator = context.temp_allocator)
+	if marshal_error != nil do return data
+	return encoded
+}
+
+@(private="file")
 register_vegetation :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
 	parsed, parse_error := json.parse(entry.data, allocator = context.temp_allocator)
 	if parse_error != .None {
@@ -1066,6 +1133,19 @@ qualify_block_object :: proc(mod_id: string, source: json.Object) -> json.Object
 			} else {
 				result[key] = value
 			}
+		case "particles":
+			result[key] = qualify_particle_emitters(mod_id, value)
+		case "biome_tint":
+			if tint_object, is_object := value.(json.Object); is_object {
+				qualified_tint := make(json.Object, len(tint_object), context.temp_allocator)
+				for tint_key, tint_value in tint_object do qualified_tint[tint_key] = tint_value
+				if mask_name, is_string := tint_object["mask"].(string); is_string && mask_name != "" {
+					qualified_tint["mask"] = vpack.canonicalize_resource_id(mod_id, mask_name, context.temp_allocator)
+				}
+				result[key] = qualified_tint
+			} else {
+				result[key] = value
+			}
 		case "light":
 			if light_string, is_string := value.(string); is_string {
 				result[key] = vpack.canonicalize_resource_id(mod_id, light_string, context.temp_allocator)
@@ -1090,6 +1170,8 @@ qualify_biome_object :: proc(mod_id: string, source: json.Object) -> json.Object
 			} else {
 				result[key] = value
 			}
+		case "particles":
+			result[key] = qualify_particle_emitters(mod_id, value)
 		case "structures":
 			if structures_array, is_array := value.(json.Array); is_array {
 				qualified_structures := make(json.Array, len(structures_array), context.temp_allocator)

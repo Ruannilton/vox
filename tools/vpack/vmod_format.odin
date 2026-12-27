@@ -29,6 +29,7 @@ VmodEntryKind :: enum u32 {
 	ECS_SYSTEM_JSON    = 19,
 	FLUID_JSON         = 20,
 	VEGETATION_JSON    = 21,
+	PARTICLE_JSON      = 22,
 }
 
 VmodHeader :: struct #packed {

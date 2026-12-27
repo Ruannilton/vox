@@ -5,7 +5,7 @@ use thiserror::Error;
 #[cfg(debug_assertions)]
 const DEFAULT_DEBUG_API_PORT: u16 = 8690;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CliOptions {
     pub record_enabled: bool,
     pub record_path: Option<PathBuf>,
@@ -21,6 +21,7 @@ pub struct CliOptions {
     pub check_content: bool,
     pub save_path: Option<PathBuf>,
     pub measurements_path: Option<PathBuf>,
+    pub time_of_day: Option<f32>,
     pub tracy: bool,
     #[cfg(debug_assertions)]
     pub journal_enabled: bool,
@@ -51,6 +52,7 @@ impl Default for CliOptions {
             check_content: false,
             save_path: None,
             measurements_path: None,
+            time_of_day: None,
             tracy: false,
             #[cfg(debug_assertions)]
             journal_enabled: false,
@@ -74,6 +76,8 @@ pub enum CliError {
         "Flags --save e --replay não podem ser usadas juntas: a repetição alteraria o mundo salvo"
     )]
     SaveWithReplay,
+    #[error("Flag --time-of-day exige um numero entre 0 e 1 (0,5 = meio-dia)")]
+    InvalidTimeOfDay,
     #[cfg(debug_assertions)]
     #[error("Flag {flag} exige um numero inteiro nao negativo")]
     InvalidNumberArgument { flag: &'static str },
@@ -158,6 +162,16 @@ impl CliOptions {
                         .get(index)
                         .ok_or(CliError::MissingPathArgument { flag: "--pack" })?;
                     options.pack_path_override = Some(PathBuf::from(value));
+                }
+                "--time-of-day" => {
+                    index += 1;
+                    options.time_of_day = Some(
+                        arguments
+                            .get(index)
+                            .and_then(|value| value.parse::<f32>().ok())
+                            .filter(|fraction| (0.0..=1.0).contains(fraction))
+                            .ok_or(CliError::InvalidTimeOfDay)?,
+                    );
                 }
                 "--tracy" => {
                     options.tracy = true;
