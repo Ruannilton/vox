@@ -55,12 +55,6 @@
       "max_terrain_y": 360
     },
     {
-      "structure": "cabana_de_pescador_savana",
-      "chance_per_mille": 14,
-      "min_terrain_y": 123,
-      "max_terrain_y": 125
-    },
-    {
       "structure": "masmorra",
       "chance_per_mille": 120,
       "min_terrain_y": 129,

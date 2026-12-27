@@ -45,8 +45,8 @@
     {
       "structure": "cabana_de_pescador_pantano",
       "chance_per_mille": 14,
-      "min_terrain_y": 123,
-      "max_terrain_y": 125
+      "min_terrain_y": 128,
+      "max_terrain_y": 131
     },
     {
       "structure": "labirinto_das_raizes",

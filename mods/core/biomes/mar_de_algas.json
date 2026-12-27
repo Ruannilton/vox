@@ -15,9 +15,15 @@
   "structures": [
     {
       "structure": "cabana_de_pescador_praia",
-      "chance_per_mille": 14,
-      "min_terrain_y": 123,
-      "max_terrain_y": 125
+      "chance_per_mille": 7,
+      "min_terrain_y": 122,
+      "max_terrain_y": 126
+    },
+    {
+      "structure": "cabana_de_pescador_pantano",
+      "chance_per_mille": 7,
+      "min_terrain_y": 122,
+      "max_terrain_y": 126
     }
   ],
   "atmosphere": {

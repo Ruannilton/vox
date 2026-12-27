@@ -4,7 +4,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 from mob_world_model import MAX_ACTIVE_MOBS, World, check, load_species, population, step_world
 
-SPECIES = ("herbivore_pilot", "raposa")
+SPECIES = ("coelho", "raposa")
 SEEDS = range(10)
 SIMULATED_HOURS = 8
 WARM_UP_SECONDS = 1800
@@ -47,7 +47,7 @@ def main():
         ),
         check("há caça em todas as sementes", all(result[5] > 0 for result in results)),
         check("há filhotes em todas as sementes", all(result[4] > 0 for result in results)),
-        check("o predador não passa a presa", all(result[2]["raposa"] < result[2]["herbivore_pilot"] for result in results)),
+        check("o predador não passa a presa", all(result[2]["raposa"] < result[2]["coelho"] for result in results)),
     ]
     return 0 if all(checks) else 1
 

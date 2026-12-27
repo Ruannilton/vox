@@ -1795,8 +1795,11 @@ mod tests {
         for path in biome_paths {
             let raw = std::fs::read_to_string(&path).expect("ler json do bioma");
             let value: serde_json::Value = serde_json::from_str(&raw).expect("parsear bioma json");
+            if value["underground"].as_bool().unwrap_or(false) {
+                continue;
+            }
             let name = value["name"].as_str().unwrap_or("");
-            if name == "oceano" {
+            if name == "mar_de_algas" {
                 ocean_biome_index = Some(biomes.len() as u32);
             }
             biomes.push(BiomeDefinition {
@@ -1810,8 +1813,8 @@ mod tests {
                 ..BiomeDefinition::default()
             });
         }
-        assert_eq!(biomes.len(), 8);
-        let ocean_index = ocean_biome_index.expect("bioma oceano deve existir");
+        assert_eq!(biomes.len(), 18);
+        let ocean_index = ocean_biome_index.expect("bioma do mar deve existir");
 
         let globals = BiomeGlobals {
             semente: 13388,

@@ -130,7 +130,7 @@ Junco em grupos na beira da água:
   "name": "junco",
   "block": "junco",
   "height": { "min": 1, "max": 3 },
-  "biomes": ["core:planicies"],
+  "biomes": ["core:prado_florido"],
   "soil": ["#soil", "core:sand"],
   "water_distance": { "max": 3 },
   "density": 0.35,

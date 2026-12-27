@@ -23,12 +23,12 @@ from common import (
 
 
 def t4_s1_plains_monolith_explore() -> tuple[bool, str]:
-    mono = MODS_CORE_DIR / "structures" / "stone_monolith.json"
-    plan = MODS_CORE_DIR / "biomes" / "planicies.json"
+    mono = MODS_CORE_DIR / "structures" / "poco_dos_desejos_prado.json"
+    plan = MODS_CORE_DIR / "biomes" / "prado_florido.json"
     if not mono.is_file() or not plan.is_file():
-        return False, "missing mods/core/structures/stone_monolith.json or planicies.json"
-    if "stone_monolith" not in plan.read_text(encoding="utf-8", errors="replace"):
-        return False, "planicies.json does not link stone_monolith"
+        return False, "missing mods/core/structures/poco_dos_desejos_prado.json or prado_florido.json"
+    if "poco_dos_desejos_prado" not in plan.read_text(encoding="utf-8", errors="replace"):
+        return False, "prado_florido.json does not link poco_dos_desejos_prado"
 
     vpack_path = BIN_DIR / "game.vpack"
     if not vpack_path.is_file():
@@ -46,7 +46,7 @@ def t4_s1_plains_monolith_explore() -> tuple[bool, str]:
 
 
 def t4_s2_crystal_lighting_telemetry() -> tuple[bool, str]:
-    mono = MODS_CORE_DIR / "structures" / "stone_monolith.json"
+    mono = MODS_CORE_DIR / "structures" / "poco_dos_desejos_prado.json"
     if not mono.is_file():
         return False, f"missing {mono}"
     before = snapshot_all_telemetry_jsons()
@@ -226,7 +226,7 @@ def t4_s6_full_teardown_zero_vuid_zero_leaks() -> tuple[bool, str]:
 
 def get_tests() -> list[TestCase]:
     return [
-        TestCase("T4_S1_plains_monolith_explore", 4, "FA6", "Spawn in planicies, walk & look around monoliths cleanly", t4_s1_plains_monolith_explore),
+        TestCase("T4_S1_plains_monolith_explore", 4, "FA6", "Spawn in prado_florido, walk & look around monoliths cleanly", t4_s1_plains_monolith_explore),
         TestCase("T4_S2_crystal_lighting_telemetry", 4, "FA6", "Explore monolith lighting and capture valid TelemetrySnapshot", t4_s2_crystal_lighting_telemetry),
         TestCase("T4_S3_player_structure_edits", 4, "FA6", "AddBlock/RemoveBlock/MouseButton edits flush with rejected=0", t4_s3_player_structure_edits),
         TestCase("T4_S4_coarse_to_full_lod_teleport", 4, "FA6", "Teleport across r=8..24 coarse/full LOD boundary and return", t4_s4_coarse_to_full_lod_teleport),

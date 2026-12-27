@@ -7,7 +7,8 @@ from landmarks import LANDMARKS
 from villages import write_villages
 
 ANY_LAND_HEIGHT = (129, 360)
-SHORE_HEIGHT = (123, 125)
+SHALLOW_SEABED = (122, 126)
+LOW_SHORE = (128, 131)
 THEMES = {
     "prado": Theme("prado", "mel", "creme", "palha", "reboco_creme", "enxaimel", "rosa", "grama", "oak_log", "oak_leaves", ("oxeye_daisy", "poppy", "cornflower", "trevo", "dandelion")),
     "floresta": Theme("floresta", "betula", "musgosa", "telha_musgo", "reboco_creme", "enxaimel_diagonal", "musgo", "grama", "birch_log", "birch_leaves", ("campanula", "violeta", "fern", "lily_of_the_valley"), "hera"),
@@ -30,7 +31,7 @@ HOUSES = {
     "casa_na_arvore": (tree_house, ("floresta", "outono", "fadas"), [("gnoma", 240, 1), ("esquilo", 120, 2), ("passaro_canoro", 100, 3)]),
     "moinho": (windmill, ("prado", "lavanda", "savana"), [("gnomo", 200, 1), ("galinha", 120, 2)]),
     "estufa": (greenhouse, ("prado", "floresta", "neve"), [("gnoma", 200, 1), ("borboleta", 100, 3)]),
-    "cabana_de_pescador": (fisher_hut, ("praia", "pantano", "savana"), []),
+    "cabana_de_pescador": (fisher_hut, ("praia", "pantano"), []),
 }
 LANDMARK_THEMES = {
     "circulo_de_cogumelos": ("fadas",), "circulo_de_pedras": ("serra", "lavanda"), "poco_dos_desejos": ("prado", "outono"), "santuario_da_floresta": ("floresta",),
@@ -62,7 +63,9 @@ BIOME_PLACES = {
     GELEIRA: ([], ["acampamento_neve", "torre_de_vigia_neve"]),
     PRAIA: ([], ["acampamento_praia"]),
 }
-SHORE_HOUSES = {PRAIA: "cabana_de_pescador_praia", MAR: "cabana_de_pescador_praia", PANTANO: "cabana_de_pescador_pantano", SAVANA: "cabana_de_pescador_savana"}
+SHORE_HOUSES = {
+    MAR: (["cabana_de_pescador_praia", "cabana_de_pescador_pantano"], SHALLOW_SEABED), PRAIA: (["cabana_de_pescador_praia"], LOW_SHORE), PANTANO: (["cabana_de_pescador_pantano"], LOW_SHORE),
+}
 LARGE_AREAS = {
     PRADO: [("aldeia_do_prado", 260), ("castelo_das_roseiras", 60), ("masmorra", 60)], ANTIGO: [("aldeia_da_copa", 220), ("labirinto_das_raizes", 160), ("castelo_engolido", 60)],
     BETULAS: [("aldeia_do_prado", 140), ("aldeia_da_copa", 120), ("masmorra", 120)], CEREJEIRAS: [("castelo_das_roseiras", 70), ("cripta_do_jardim", 160)],
@@ -117,8 +120,8 @@ def structures_by_biome() -> dict[str, list[dict]]:
     result: dict[str, list[dict]] = {}
     for biome, (houses, landmarks) in BIOME_PLACES.items():
         result[biome] = shared_chance(houses, HOUSE_CHANCE, ANY_LAND_HEIGHT) + shared_chance(landmarks, LANDMARK_CHANCE, ANY_LAND_HEIGHT)
-    for biome, house in SHORE_HOUSES.items():
-        result.setdefault(biome, []).extend(shared_chance([house], SHORE_CHANCE, SHORE_HEIGHT))
+    for biome, (names, heights) in SHORE_HOUSES.items():
+        result.setdefault(biome, []).extend(shared_chance(names, SHORE_CHANCE, heights))
     for biome, areas in LARGE_AREAS.items():
         for name, chance in areas:
             result[biome] += shared_chance([name], chance, ANY_LAND_HEIGHT)
