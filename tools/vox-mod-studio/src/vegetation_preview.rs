@@ -1076,7 +1076,7 @@ mod tests {
     use std::path::Path;
 
     use serde_json::json;
-    use vox_vpack::vegetation::VegetationContent;
+    use vox_vpack::vegetation::{VegetationContent, VegetationPlace};
 
     use super::*;
 
@@ -1102,10 +1102,36 @@ mod tests {
         project.vegetation.iter().position(|species| species.name() == name).unwrap()
     }
 
+    fn cave_place(compiled: &CompiledVegetation, asset: usize) -> Option<VegetationPlace> {
+        let species_index = compiled.asset_of_species.iter().position(|&index| index == asset)?;
+        let place = compiled.rules.species[species_index].place;
+        (place != VegetationPlace::Surface).then_some(place)
+    }
+
+    fn grows_in_cave(compiled: &CompiledVegetation, asset: usize, place: VegetationPlace) -> bool {
+        let block_count = compiled.block_names.len() as u32;
+        (0..compiled.biome_names.len() as u16).any(|biome| {
+            (0..256).any(|world_y| {
+                (0..16 * 16).any(|column| {
+                    let position = [column % 16, world_y, column / 16];
+                    (0..block_count).any(|support| {
+                        compiled
+                            .rules
+                            .cave_plant(SEED, biome, place, position, support)
+                            .is_some_and(|plant| {
+                                compiled.asset_of_species[usize::from(plant.species_index)] == asset
+                            })
+                    })
+                })
+            })
+        })
+    }
+
     #[test]
     fn every_core_species_grows_somewhere_in_its_map() {
         let project = core_project();
         let mut cache = VegetationTerrainCache::default();
+        let compiled = compile_project_vegetation(&project);
         let mut absent = Vec::new();
         for (asset, species) in project.vegetation.iter().enumerate() {
             let map = VegetationMapSource::collect(
@@ -1138,11 +1164,15 @@ mod tests {
                     .save(Path::new(&directory).join(format!("{}.png", species.name())))
                     .unwrap();
             }
-            if map.count_of(asset) == 0 {
+            let grows = match cave_place(&compiled, asset) {
+                Some(place) => grows_in_cave(&compiled, asset, place),
+                None => map.count_of(asset) > 0,
+            };
+            if !grows {
                 absent.push(species.name().to_string());
             }
         }
-        assert!(absent.is_empty(), "sem plantas no mapa: {absent:?}");
+        assert!(absent.is_empty(), "sem plantas no mapa ou na caverna: {absent:?}");
     }
 
     #[test]

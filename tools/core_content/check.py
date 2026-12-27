@@ -131,6 +131,15 @@ class Checker:
                 self.expect(local(plant["structure"]) in self.structures, f"{owner}: estrutura '{plant['structure']}' nao existe")
             for soil in plant.get("soil", []):
                 self.expect_block(soil, owner)
+            self.expect_soil_in_biomes(plant, owner)
+
+    def expect_soil_in_biomes(self, plant: dict, owner: str) -> None:
+        soils = plant.get("soil", [])
+        for biome_name in plant.get("biomes", []) if soils else []:
+            surface = local(self.biomes.get(local(biome_name), {}).get("surface_block", "air"))
+            surface_tags = self.blocks.get(surface, {}).get("tags", [])
+            accepted = any(soil[1:] in surface_tags if soil.startswith("#") else local(soil) == surface for soil in soils)
+            self.expect(accepted, f"{owner}: o chao de '{biome_name}' ('{surface}') nao e aceito por {soils}")
 
     def check_mobs(self) -> None:
         for name, mob in self.mobs.items():

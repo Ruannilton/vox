@@ -2482,8 +2482,9 @@ mod tests {
 
     #[test]
     fn load_real_vox_ini_and_profiling_ini() {
-        let vox_ini = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/vox.ini");
-        let cfg = Config::load(Some(&vox_ini)).expect("bin/vox.ini deve carregar");
+        let vox_ini = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vox.ini");
+        assert!(vox_ini.is_file(), "fixture vox.ini deve existir");
+        let cfg = Config::load(Some(&vox_ini)).expect("vox.ini deve carregar");
         assert!((8..=25).contains(&cfg.radius_vision));
         assert_eq!(cfg.radius_generation, 22);
         assert_eq!(cfg.radius_unload, 23);
@@ -2498,8 +2499,10 @@ mod tests {
             cfg.visible_capacity as u64 * 1024
         );
 
-        let prof_ini = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/vox_profiling.ini");
-        let prof_cfg = Config::load(Some(&prof_ini)).expect("bin/vox_profiling.ini deve carregar");
+        let prof_ini = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.agents/skills/vox-performance-analysis/resources/vox_profiling.ini");
+        assert!(prof_ini.is_file(), "vox_profiling.ini deve existir");
+        let prof_cfg = Config::load(Some(&prof_ini)).expect("vox_profiling.ini deve carregar");
         assert!(prof_cfg.visible_capacity > 0);
         assert!(prof_cfg.provisioned_device_bytes > 0);
     }

@@ -5,8 +5,7 @@
     "rasteira"
   ],
   "biomes": [
-    "vale_nevado",
-    "geleira_azul"
+    "vale_nevado"
   ],
   "density": 0.2,
   "group": {

@@ -62,9 +62,9 @@ def new_plants() -> list[Plant]:
         Plant("salvia_do_deserto", [DESERTO, SAVANA], 0.06, ["shrub", "nectar"], textures.shrub("plants/salvia_do_deserto", ["#4F5B4B", "#66745F", "#84927A", "#A5B099", "#C6CDB8"], palette.LAVENDERS, 5, 11), ground={"any": [SOIL_BELOW, SAND_BELOW]}, soil=["#sand", "#soil"], life_seconds=14400.0),
         Plant("edelvais", [SERRA, VALE], 0.08, flower, textures.flower("plants/edelvais", "daisy", ["#A9AEA6", "#C5C9C0", "#DDE0D8", "#EDEFE9", "#FBFBF7"], palette.GOLDS[3], greens, [(4, 9), (10, 8)])),
         Plant("genciana", [SERRA, VALE, PINHAL], 0.07, flower, textures.flower("plants/genciana", "cup", palette.TWILIGHT_BLUES, palette.CREAMS[4], forest, [(5, 9), (11, 7)])),
-        Plant("floco_da_neve", [VALE, PINHAL, GELEIRA], 0.12, flower, textures.flower("plants/floco_da_neve", "bell", ["#A9BBC4", "#C6D3DA", "#DDE7EB", "#F0F5F7", "#FFFFFF"], palette.GOLDS[3], fresh, [(4, 8), (8, 5), (12, 8)])),
+        Plant("floco_da_neve", [VALE, PINHAL], 0.12, flower, textures.flower("plants/floco_da_neve", "bell", ["#A9BBC4", "#C6D3DA", "#DDE7EB", "#F0F5F7", "#FFFFFF"], palette.GOLDS[3], fresh, [(4, 8), (8, 5), (12, 8)])),
         Plant("rosa_de_inverno", [VALE], 0.04, flower, textures.shrub("plants/rosa_de_inverno", forest, palette.OLD_ROSES, 6), life_seconds=14400.0),
-        Plant("capim_gelado", [VALE, GELEIRA], 0.2, ["edible_grass"], textures.tuft("plants/capim_gelado", ["#7E97A3", "#9FB4BD", "#BFD0D6", "#DCE7EA", "#F4F9FA"], 9, 8), neighbors=7),
+        Plant("capim_gelado", [VALE], 0.2, ["edible_grass"], textures.tuft("plants/capim_gelado", ["#7E97A3", "#9FB4BD", "#BFD0D6", "#DCE7EA", "#F4F9FA"], 9, 8), neighbors=7),
         Plant("taboa", [PANTANO, PRADO, ANTIGO, OUTONAL], 0.3, ["aquatic_plant"], textures.tuft("plants/taboa", greens, 15, 6, palette.WALNUTS[2:4]), vegetation=shore),
         Plant("violeta", [BETULAS, ANTIGO, CEREJEIRAS, FADAS], 0.14, flower, textures.flower("plants/violeta", "daisy", palette.LAVENDERS, palette.GOLDS[4], fresh, [(3, 10), (8, 9), (13, 11)])),
         Plant("primula", [BETULAS, PRADO, POMAR], 0.12, flower, textures.flower("plants/primula", "daisy", palette.GOLDS, palette.HONEYS[2], fresh, [(4, 9), (9, 7), (13, 10)])),
@@ -88,6 +88,12 @@ EXISTING_PLANT_BIOMES = {
     "lily_of_the_valley": [ANTIGO, FADAS, BETULAS], "oxeye_daisy": [PRADO, POMAR, LAVANDA], "poppy": [PRADO, POMAR, SAVANA],
     "short_dry_grass": [SAVANA, DESERTO, LAVANDA], "short_grass": [*MILD, PANTANO, SERRA, PINHAL], "cacto": [DESERTO],
     "brain_coral": [MAR], "bubble_coral": [MAR], "fire_coral": [MAR], "horn_coral": [MAR], "tube_coral": [MAR], "kelp": [MAR],
+}
+ANY_SOIL = ["#soil"]
+SOIL_OR_SAND = ["#soil", "#sand"]
+EXISTING_PLANT_SOILS = {
+    **dict.fromkeys(("azure_bluet", "blue_orchid", "bush", "brown_mushroom", "red_mushroom", "cornflower", "dandelion", "fern", "lily_of_the_valley", "oxeye_daisy", "poppy", "short_grass"), ANY_SOIL),
+    **dict.fromkeys(("dead_bush", "short_dry_grass"), SOIL_OR_SAND),
 }
 FORGOTTEN_FLOWERS = {
     "lilac": ([BETULAS, ANTIGO, FADAS], 0.03), "peony": ([CEREJEIRAS, PRADO], 0.05), "rose_bush": ([ANTIGO, POMAR, CEREJEIRAS], 0.03),
@@ -182,8 +188,9 @@ def update_existing_vegetation() -> None:
         entry = read_json(f"vegetation/{name}.json")
         entry["biomes"] = biomes
         entry.pop("altitude", None)
-        if entry.get("soil") == ["grama"]:
-            entry["soil"] = ["#soil"]
+        entry["soil"] = EXISTING_PLANT_SOILS.get(name, entry.get("soil", []))
+        if not entry["soil"]:
+            entry.pop("soil")
         write_json(f"vegetation/{name}.json", entry)
     for name, (biomes, density) in FORGOTTEN_FLOWERS.items():
         write_json(f"vegetation/{name}.json", {

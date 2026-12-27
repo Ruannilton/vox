@@ -14,8 +14,7 @@
   ],
   "density": 0.25,
   "soil": [
-    "grama",
-    "podzol"
+    "#soil"
   ],
   "near": [
     {

@@ -6,8 +6,7 @@
   ],
   "biomes": [
     "vale_nevado",
-    "pinhal_nevoento",
-    "geleira_azul"
+    "pinhal_nevoento"
   ],
   "density": 0.12,
   "group": {
