@@ -1,5 +1,6 @@
 pub use vox_config as config;
 
+pub mod biome_lookup;
 pub mod block_behaviors;
 pub mod camera;
 pub mod camera_chunk_tracker;
@@ -78,6 +79,7 @@ pub mod vulkan;
 pub mod wasm_aot_cache;
 pub mod wasm_ecs_runtime;
 pub mod wasm_runtime;
+pub mod world_clock;
 pub mod world_conditions;
 pub(crate) mod world_edits;
 pub(crate) mod world_regions;

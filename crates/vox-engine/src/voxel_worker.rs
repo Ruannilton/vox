@@ -177,6 +177,7 @@ pub(crate) fn worker_thread_process(
             break;
         }
         service_region_commands(&shared, &mut state);
+        service_biome_probes(&shared, &handles);
         #[cfg(debug_assertions)]
         crate::debug::api::world_queries::service_world_queries(&shared, &state);
         worker_service_frame(&shared, &handles, &mut state, &mut compute_telemetry);
@@ -204,6 +205,7 @@ pub(crate) fn worker_thread_process(
         if submitted_full
             || full_cursor_active
             || vegetation_has_work
+            || shared.biome_probe_bridge.has_pending()
             || state.coarse_lod.has_work(camera_chunk)
         {
             continue;
@@ -245,6 +247,45 @@ pub(crate) fn worker_thread_process(
         vegetation.wait_all_in_flight();
     }
     compute_telemetry.destroy(&handles.gpu.device);
+}
+
+fn service_biome_probes(shared: &VoxelEngineShared, handles: &WorkerGpuHandles) {
+    let tiles = shared.biome_probe_bridge.take_pending(2);
+    if tiles.is_empty() {
+        return;
+    }
+    let _zone = vox_tracy::zone_span("biome_probe_service");
+    let tile_size = crate::biome_lookup::BIOME_TILE_SIZE;
+    let stride = crate::biome_lookup::BIOME_SAMPLE_STRIDE;
+    let mut coords = Vec::with_capacity(tiles.len() * 64);
+    for tile in &tiles {
+        let origin_x = tile[0] * tile_size;
+        let origin_z = tile[1] * tile_size;
+        for gz in 0..8i32 {
+            for gx in 0..8i32 {
+                coords.push([origin_x + gx * stride, origin_z + gz * stride]);
+            }
+        }
+    }
+    let probed = handles.probe_worldgen_columns(&coords);
+    for (tile_index, tile) in tiles.into_iter().enumerate() {
+        let base = tile_index * 64;
+        let mut samples = Box::new(
+            [crate::biome_lookup::BiomeColumnSample {
+                height: 0,
+                biome_index: 0,
+            }; 64],
+        );
+        for sample_index in 0..64 {
+            if let Some(&(height, biome_index)) = probed.get(base + sample_index) {
+                samples[sample_index] = crate::biome_lookup::BiomeColumnSample {
+                    height,
+                    biome_index,
+                };
+            }
+        }
+        shared.biome_probe_bridge.publish_result(tile, samples);
+    }
 }
 
 fn service_region_commands(shared: &VoxelEngineShared, state: &mut WorkerState) {

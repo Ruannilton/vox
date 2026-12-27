@@ -65,6 +65,11 @@ pub struct VisibleSetEntry {
     pub storage_slot_index: u32,
 }
 
+pub struct ReloadWorldCapture {
+    voxels: VoxelCapture,
+    fluids: FluidCapture,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct WorldSnapshotMeta {
     pub publish_id: u64,
@@ -305,6 +310,7 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) quiet_regions: Mutex<Vec<RegionCoordinate>>,
     pub(crate) last_generate_us_bits: AtomicU64,
     pub(crate) last_pack_us_bits: AtomicU64,
+    pub(crate) biome_probe_bridge: Arc<crate::biome_lookup::BiomeProbeBridge>,
     #[cfg(debug_assertions)]
     pub(crate) debug_port: Arc<crate::debug::state::WorldDebugPort>,
 }
@@ -371,6 +377,10 @@ pub struct VoxelEngine {
 impl VoxelEngine {
     pub fn fluid_bridge(&self) -> Arc<crate::voxel_fluid_worker::FluidBridge> {
         Arc::clone(&self.shared.fluid_bridge)
+    }
+
+    pub(crate) fn biome_probe_bridge(&self) -> Arc<crate::biome_lookup::BiomeProbeBridge> {
+        Arc::clone(&self.shared.biome_probe_bridge)
     }
 
     #[cfg(debug_assertions)]
@@ -442,6 +452,7 @@ impl VoxelEngine {
             quiet_regions: Mutex::new(Vec::new()),
             last_generate_us_bits: AtomicU64::new(0),
             last_pack_us_bits: AtomicU64::new(0),
+            biome_probe_bridge: Arc::new(crate::biome_lookup::BiomeProbeBridge::new()),
             #[cfg(debug_assertions)]
             debug_port: Arc::new(crate::debug::state::WorldDebugPort::from_assets(assets)),
         });
@@ -523,6 +534,10 @@ impl VoxelEngine {
 
         let area_shared = Arc::clone(&shared);
         let large_areas = LargeAreaStream::spawn(move || worker_wake(&area_shared));
+        let biome_wake_shared = Arc::clone(&shared);
+        shared
+            .biome_probe_bridge
+            .set_wake_callback(Box::new(move || worker_wake(&biome_wake_shared)));
 
         let worker_state = WorkerState {
             config: config.clone(),
@@ -623,37 +638,54 @@ impl VoxelEngine {
         }
     }
 
-    pub fn capture_for_reload(&self) -> InitialEdits {
+    pub fn capture_for_reload(&self) -> ReloadWorldCapture {
         let _zone = vox_tracy::zone_span("streaming_capture_reload");
         let timeout = std::time::Duration::from_secs(5);
         let voxel_receiver = self.request_world_capture();
         let fluid_receiver = self.request_fluid_capture();
-        let voxel_capture = voxel_receiver.recv_timeout(timeout).unwrap_or_default();
-        let fluids: Vec<(ChunkCoordinate, Vec<crate::voxel_fluid::DormantFluidRun>)> =
-            fluid_receiver
-                .and_then(|receiver| receiver.recv_timeout(timeout).ok())
-                .map(|capture| capture.into_iter().collect())
-                .unwrap_or_default();
-        let chunks: HashMap<ChunkCoordinate, crate::world_edits::ChunkEdits> = voxel_capture
-            .chunks
-            .into_iter()
-            .map(|(coordinate, edits)| {
-                (
-                    coordinate,
-                    Arc::try_unwrap(edits).unwrap_or_else(|shared| (*shared).clone()),
-                )
-            })
-            .collect();
+        let voxels = voxel_receiver.recv_timeout(timeout).unwrap_or_default();
+        let fluids = fluid_receiver
+            .and_then(|receiver| receiver.recv_timeout(timeout).ok())
+            .unwrap_or_default();
         info!(
             "Streaming reload capturado: chunks_editados={} estruturas={} fluidos={}",
-            chunks.len(),
-            voxel_capture.spawned_structures.len(),
+            voxels.chunks.len(),
+            voxels.spawned_structures.len(),
             fluids.len()
         );
-        InitialEdits {
-            store: WorldEditStore::from_chunks(chunks),
-            fluids,
-            spawned_structures: voxel_capture.spawned_structures,
+        ReloadWorldCapture { voxels, fluids }
+    }
+
+    pub fn restore_from_reload(&self, captured: ReloadWorldCapture) {
+        let _zone = vox_tracy::zone_span("streaming_restore_reload");
+        let mut by_region: HashMap<RegionCoordinate, (VoxelCapture, FluidCapture)> =
+            HashMap::new();
+        for (coordinate, edits) in captured.voxels.chunks {
+            by_region
+                .entry(region_of_chunk(coordinate))
+                .or_default()
+                .0
+                .chunks
+                .insert(coordinate, edits);
+        }
+        for structure in captured.voxels.spawned_structures {
+            let chunk = voxel_chunk_and_index(structure.anchor).0;
+            by_region
+                .entry(region_of_chunk(chunk))
+                .or_default()
+                .0
+                .spawned_structures
+                .push(structure);
+        }
+        for (coordinate, runs) in captured.fluids {
+            by_region
+                .entry(region_of_chunk(coordinate))
+                .or_default()
+                .1
+                .insert(coordinate, runs);
+        }
+        for (region, (region_voxels, region_fluids)) in by_region {
+            self.restore_region(region, region_voxels, region_fluids);
         }
     }
 

@@ -22,6 +22,10 @@ const SURFACE_CACHE_OFFSCREEN_ALLOC_LIMIT: u32 = 4096;
 const SURFACE_CACHE_NEAR_DISTANCE_METERS: f32 = 24.0;
 const SURFACE_CACHE_MAX_RADIANCE: f32 = 16.0;
 const SURFACE_CACHE_MAX_ALBEDO: f32 = 0.85;
+const SURFACE_CACHE_MAX_HISTORY_STATIC: f32 = 64.0;
+const SURFACE_CACHE_MAX_HISTORY_FAST: f32 = 4.0;
+const SURFACE_CACHE_EPOCH_DELTA_THRESHOLD: f32 = 0.12;
+const SURFACE_CACHE_JUMP_DELTA_THRESHOLD: f32 = 0.35;
 
 pub struct SurfaceCacheBuffers {
     pub hash_table: GpuBuffer,
@@ -54,6 +58,11 @@ pub struct VoxelSurfaceCache {
     pending_global_reset: bool,
     player_light_anchor: Option<[f32; 3]>,
     frame_counter: u32,
+    previous_sky_state: Option<crate::world_clock::SkyState>,
+    lighting_epoch: u8,
+    accumulated_sky_delta: f32,
+    sky_change_rate: f32,
+    reset_for_sky_jump: bool,
 }
 
 impl SurfaceCacheBuffers {
@@ -249,6 +258,11 @@ impl VoxelSurfaceCache {
             pending_global_reset: false,
             player_light_anchor: None,
             frame_counter: 0,
+            previous_sky_state: None,
+            lighting_epoch: 0,
+            accumulated_sky_delta: 0.0,
+            sky_change_rate: 0.0,
+            reset_for_sky_jump: false,
         })
     }
 
@@ -302,6 +316,46 @@ impl VoxelSurfaceCache {
         self.pending_global_reset = true;
     }
 
+    pub fn update_sky_state(&mut self, sky_state: crate::world_clock::SkyState) -> f32 {
+        self.reset_for_sky_jump = false;
+        let frame_delta = if let Some(previous) = self.previous_sky_state {
+            let color_delta = vec3_distance(sky_state.primary_light_color, previous.primary_light_color)
+                + vec3_distance(sky_state.sky_zenith, previous.sky_zenith)
+                + vec3_distance(sky_state.sky_horizon, previous.sky_horizon);
+            let light_magnitude = vec3_length(sky_state.primary_light_color)
+                .max(vec3_length(previous.primary_light_color));
+            let direction_delta = vec3_distance(
+                sky_state.primary_light_direction,
+                previous.primary_light_direction,
+            ) * light_magnitude;
+            color_delta + direction_delta
+        } else {
+            0.0
+        };
+        self.previous_sky_state = Some(sky_state);
+        self.sky_change_rate = (frame_delta * 20.0)
+            .max(self.sky_change_rate * 0.92)
+            .clamp(0.0, 1.0);
+        if frame_delta >= SURFACE_CACHE_JUMP_DELTA_THRESHOLD {
+            self.lighting_epoch = self.lighting_epoch.wrapping_add(1);
+            self.accumulated_sky_delta = 0.0;
+            self.pending_global_reset = true;
+            self.reset_for_sky_jump = true;
+        } else {
+            self.accumulated_sky_delta += frame_delta;
+            if self.accumulated_sky_delta >= SURFACE_CACHE_EPOCH_DELTA_THRESHOLD {
+                self.lighting_epoch = self.lighting_epoch.wrapping_add(1);
+                self.accumulated_sky_delta =
+                    (self.accumulated_sky_delta - SURFACE_CACHE_EPOCH_DELTA_THRESHOLD).max(0.0);
+            }
+        }
+        self.sky_change_rate
+    }
+
+    pub fn did_reset_for_sky_jump(&self) -> bool {
+        self.reset_for_sky_jump
+    }
+
     pub fn clear_frame_dirty_spheres(&mut self) {
         self.dirty_spheres.clear();
     }
@@ -349,13 +403,18 @@ impl VoxelSurfaceCache {
                 self.frame_counter,
                 config.surface_cache_ray_budget,
                 dirty_count as u32,
-                flags | (SURFACE_CACHE_OFFSCREEN_ALLOC_LIMIT << 16),
+                // bits 0..8 = flags | bits 8..16 = lighting_epoch | bits 16..32 = offscreen_alloc_limit
+                flags
+                    | ((self.lighting_epoch as u32) << 8)
+                    | (SURFACE_CACHE_OFFSCREEN_ALLOC_LIMIT << 16),
             ],
             params_1: [
                 SURFACE_CACHE_NEAR_DISTANCE_METERS,
                 SURFACE_CACHE_MAX_RADIANCE,
                 SURFACE_CACHE_MAX_ALBEDO,
-                0.0,
+                SURFACE_CACHE_MAX_HISTORY_STATIC
+                    + (SURFACE_CACHE_MAX_HISTORY_FAST - SURFACE_CACHE_MAX_HISTORY_STATIC)
+                        * self.sky_change_rate,
             ],
             dirty_spheres: spheres,
         };
@@ -406,6 +465,14 @@ fn align_up(value: u64, alignment: u64) -> u64 {
     value.div_ceil(alignment) * alignment
 }
 
+fn vec3_length(vector: [f32; 3]) -> f32 {
+    (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt()
+}
+
+fn vec3_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    vec3_length([a[0] - b[0], a[1] - b[1], a[2] - b[2]])
+}
+
 fn player_light_changed(anchor: Option<[f32; 3]>, position: Option<[f32; 3]>) -> bool {
     match (anchor, position) {
         (Some(previous), Some(current)) => {
@@ -454,6 +521,11 @@ mod tests {
             pending_global_reset: false,
             player_light_anchor: None,
             frame_counter: 0,
+            previous_sky_state: None,
+            lighting_epoch: 0,
+            accumulated_sky_delta: 0.0,
+            sky_change_rate: 0.0,
+            reset_for_sky_jump: false,
         };
         for i in 0..40 {
             cache.push_dirty_sphere([i as f32, 0.0, 0.0], 4.0, 4, 64);
@@ -474,5 +546,46 @@ mod tests {
         assert!(!player_light_changed(Some(position), Some(position)));
         assert!(!player_light_changed(Some(position), Some([10.2, 64.0, -3.2])));
         assert!(player_light_changed(Some(position), Some([10.5, 64.0, -3.0])));
+    }
+
+    #[test]
+    fn surface_cache_tracks_rapid_day_to_night_sweep() {
+        let mut cache = VoxelSurfaceCache {
+            shader_module: vk::ShaderModule::null(),
+            mark_visible_pipeline: vk::Pipeline::null(),
+            build_schedule_pipeline: vk::Pipeline::null(),
+            wf_raygen_pipeline: vk::Pipeline::null(),
+            wf_finalize_ray_pipeline: vk::Pipeline::null(),
+            wf_intersect_pipeline: vk::Pipeline::null(),
+            wf_finalize_hit_pipeline: vk::Pipeline::null(),
+            wf_hit_shade_pipeline: vk::Pipeline::null(),
+            wf_finalize_shadow_pipeline: vk::Pipeline::null(),
+            wf_shadow_traverse_pipeline: vk::Pipeline::null(),
+            luxel_integrate_pipeline: vk::Pipeline::null(),
+            denoise_coplanar_pipeline: vk::Pipeline::null(),
+            buffers: None,
+            dirty_spheres: Vec::new(),
+            pending_global_reset: false,
+            player_light_anchor: None,
+            frame_counter: 0,
+            previous_sky_state: None,
+            lighting_epoch: 0,
+            accumulated_sky_delta: 0.0,
+            sky_change_rate: 0.0,
+            reset_for_sky_jump: false,
+        };
+        let mut max_rate = 0.0f32;
+        for frame in 0..=120u32 {
+            let t = frame as f32 / 120.0;
+            let day_fraction = 0.5 * (1.0 - t);
+            let sky = crate::world_clock::sky_state(day_fraction, 0);
+            max_rate = max_rate.max(cache.update_sky_state(sky));
+        }
+        assert!(max_rate > 0.2, "sky_change_rate too low: {max_rate}");
+        assert!(cache.lighting_epoch >= 2, "expected multiple epoch advances, got {}", cache.lighting_epoch);
+        let max_history_m = SURFACE_CACHE_MAX_HISTORY_STATIC
+            + (SURFACE_CACHE_MAX_HISTORY_FAST - SURFACE_CACHE_MAX_HISTORY_STATIC)
+                * cache.sky_change_rate;
+        assert!(max_history_m < 50.0, "expected tightened history cap, got {max_history_m}");
     }
 }

@@ -5,7 +5,7 @@ use thiserror::Error;
 #[cfg(debug_assertions)]
 const DEFAULT_DEBUG_API_PORT: u16 = 8690;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CliOptions {
     pub record_enabled: bool,
     pub record_path: Option<PathBuf>,
@@ -21,6 +21,7 @@ pub struct CliOptions {
     pub check_content: bool,
     pub save_path: Option<PathBuf>,
     pub measurements_path: Option<PathBuf>,
+    pub time_of_day: Option<f32>,
     pub tracy: bool,
     #[cfg(debug_assertions)]
     pub journal_enabled: bool,
@@ -51,6 +52,7 @@ impl Default for CliOptions {
             check_content: false,
             save_path: None,
             measurements_path: None,
+            time_of_day: None,
             tracy: false,
             #[cfg(debug_assertions)]
             journal_enabled: false,
@@ -80,6 +82,8 @@ pub enum CliError {
     #[cfg(debug_assertions)]
     #[error("Flag --debug-api-port exige uma porta entre 1 e 65535")]
     InvalidDebugApiPort,
+    #[error("Flag --time-of-day exige um número entre 0.0 e 1.0")]
+    InvalidTimeOfDay,
 }
 
 impl CliOptions {
@@ -158,6 +162,15 @@ impl CliOptions {
                         .get(index)
                         .ok_or(CliError::MissingPathArgument { flag: "--pack" })?;
                     options.pack_path_override = Some(PathBuf::from(value));
+                }
+                "--time-of-day" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .and_then(|value| value.parse::<f32>().ok())
+                        .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+                        .ok_or(CliError::InvalidTimeOfDay)?;
+                    options.time_of_day = Some(if value == 1.0 { 0.0 } else { value });
                 }
                 "--tracy" => {
                     options.tracy = true;
@@ -303,6 +316,28 @@ mod tests {
             .expect("parse deve suceder");
         assert!(parsed.tracy);
         assert!(!CliOptions::default().tracy);
+    }
+
+    #[test]
+    fn time_of_day_flag_is_parsed_and_validated() {
+        let parsed = CliOptions::parse_from_args(["--time-of-day", "0.25"].map(String::from))
+            .expect("parse deve suceder");
+        assert_eq!(parsed.time_of_day, Some(0.25));
+        let wrapped = CliOptions::parse_from_args(["--time-of-day", "1.0"].map(String::from))
+            .expect("parse deve suceder");
+        assert_eq!(wrapped.time_of_day, Some(0.0));
+        assert_eq!(CliOptions::default().time_of_day, None);
+        for args in [
+            &["--time-of-day"][..],
+            &["--time-of-day", "-0.1"],
+            &["--time-of-day", "1.2"],
+            &["--time-of-day", "abc"],
+        ] {
+            assert_eq!(
+                CliOptions::parse_from_args(args.iter().map(|argument| (*argument).to_owned())),
+                Err(CliError::InvalidTimeOfDay)
+            );
+        }
     }
 
     #[test]

@@ -10,12 +10,12 @@ use vox_mod_abi::{
 use crate::ecs::{MAX_NEIGHBOR_CASCADE_DEPTH, NeighborCascadeTracker, PendingWorldCommands};
 use crate::stateful_voxel::{DynamicVoxelLight, LastSimulatedTick, VoxelBlockId, VoxelPosition};
 use crate::tick_schedule::SimulationClock;
+use crate::world_clock::WorldClock;
 use crate::voxel_types::NEIGHBOR_OFFSETS;
 use crate::wasm_ecs_runtime::{BlockTagLookup, MirrorHandle};
 use crate::world_conditions::{SupportLostAction, WorldConditionCatalog};
 
 const TICKS_PER_SECOND: f32 = 60.0;
-const DAY_CYCLE_TICKS: f32 = 20_000.0;
 
 #[repr(C)]
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -215,6 +215,7 @@ pub(crate) fn fuel_burner_tick_system(
 
 pub(crate) fn light_animator_system(
     clock: Res<SimulationClock>,
+    world_clock: Option<Res<WorldClock>>,
     mut query: Query<(
         &VoxelPosition,
         &LightAnimator,
@@ -224,6 +225,11 @@ pub(crate) fn light_animator_system(
 ) {
     let _zone = vox_tracy::zone_span("light_animator_tick");
     let time_seconds = clock.tick as f32 / TICKS_PER_SECOND;
+    let day_fraction = world_clock
+        .as_deref()
+        .copied()
+        .unwrap_or_default()
+        .day_fraction(clock.tick);
     for (&VoxelPosition(coord), animator, mut light, burner_opt) in &mut query {
         if light.active == 0 {
             continue;
@@ -266,7 +272,8 @@ pub(crate) fn light_animator_system(
                 }
             }
             LIGHT_ANIM_DAY_NIGHT => {
-                let cycle = ((clock.tick as f32 / DAY_CYCLE_TICKS) * TAU + phase).sin();
+                let sun_angle = (day_fraction - 0.25) * TAU;
+                let cycle = (sun_angle + phase).sin();
                 let night_factor = (0.5 - 0.5 * cycle).clamp(0.0, 1.0);
                 (1.0 - animator.amplitude.clamp(0.0, 1.0)) + animator.amplitude.clamp(0.0, 1.0) * night_factor
             }
@@ -443,5 +450,47 @@ mod tests {
         for entity in entities {
             assert!(world.get::<DynamicVoxelLight>(entity).unwrap().intensity_scale > 0.0);
         }
+    }
+
+    #[test]
+    fn time_of_day_light_animator_tracks_world_clock() {
+        let mut world = World::new();
+        world.insert_resource(SimulationClock {
+            tick: 0,
+            ..Default::default()
+        });
+        world.insert_resource(WorldClock::from_settings(20, Some(0.0), None, false));
+        let lamp = world
+            .spawn((
+                VoxelPosition([0, 0, 0]),
+                LightAnimator {
+                    profile: LIGHT_ANIM_DAY_NIGHT,
+                    reserved: [0; 3],
+                    base_intensity: 1.0,
+                    base_range: 1.0,
+                    amplitude: 1.0,
+                    frequency_hz: 1.0,
+                    phase_offset: 0.0,
+                },
+                DynamicVoxelLight {
+                    intensity_scale: 0.0,
+                    range_scale: 1.0,
+                    flicker_boost: 0.0,
+                    active: 1,
+                },
+            ))
+            .id();
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(light_animator_system);
+        schedule.run(&mut world);
+        let midnight_intensity = world.get::<DynamicVoxelLight>(lamp).unwrap().intensity_scale;
+
+        world.resource_mut::<WorldClock>().fixed_fraction = Some(0.5);
+        schedule.run(&mut world);
+        let noon_intensity = world.get::<DynamicVoxelLight>(lamp).unwrap().intensity_scale;
+
+        assert!(midnight_intensity > 0.9, "midnight={midnight_intensity}");
+        assert!(noon_intensity < 0.1, "noon={noon_intensity}");
     }
 }

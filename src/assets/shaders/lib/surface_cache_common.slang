@@ -256,7 +256,12 @@ float4 sc_sample_face(
         return float4(0.0, 0.0, 0.0, 0.0);
     }
     uint pool_slot = hdr.pool_slot_and_priority & 0xFFFFFu;
+    uint current_epoch = (sc.params_0.w >> 8u) & 0xFFu;
     if ((hdr.meta & SC_TILE_FLAG_LOD_1X1) != 0u) {
+        uint luxel_epoch = (sc_luxels_1x1(sc)[pool_slot].stats_meta >> 24u) & 0xFFu;
+        if (((current_epoch - luxel_epoch) & 0xFFu) >= 2u) {
+            return float4(0.0, 0.0, 0.0, 0.0);
+        }
         float3 center_color = unpack_rgb9e5(sc_filtered_1x1(sc)[pool_slot]);
         if (use_nearest) {
             return float4(center_color, 1.0);
@@ -271,10 +276,14 @@ float4 sc_sample_face(
         float3 c11 = sc_fetch_coplanar_1x1(sc, voxel, face_id, center_color, sx, sy);
         return float4(lerp(lerp(c00, c10, wx), lerp(c01, c11, wx), wy), 1.0);
     }
+    int sample_lx = clamp(int(floor(uv.x * 4.0)), 0, 3);
+    int sample_ly = clamp(int(floor(uv.y * 4.0)), 0, 3);
+    uint sample_epoch = (sc_luxels_4x4(sc)[pool_slot * SURFACE_CACHE_LUXELS_PER_4X4 + uint(sample_ly) * 4u + uint(sample_lx)].stats_meta >> 24u) & 0xFFu;
+    if (((current_epoch - sample_epoch) & 0xFFu) >= 2u) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
     if (use_nearest) {
-        int lx = clamp(int(floor(uv.x * 4.0)), 0, 3);
-        int ly = clamp(int(floor(uv.y * 4.0)), 0, 3);
-        uint packed = sc_filtered_4x4(sc)[pool_slot * SURFACE_CACHE_LUXELS_PER_4X4 + uint(ly) * 4u + uint(lx)];
+        uint packed = sc_filtered_4x4(sc)[pool_slot * SURFACE_CACHE_LUXELS_PER_4X4 + uint(sample_ly) * 4u + uint(sample_lx)];
         return float4(unpack_rgb9e5(packed), 1.0);
     }
     float fx = uv.x * 4.0 - 0.5;

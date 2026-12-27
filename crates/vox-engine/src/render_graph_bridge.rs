@@ -150,6 +150,7 @@ pub struct WorldFrameInput<'a> {
     pub mob_shadow_discs: &'a [crate::voxel_types::MobShadowDisc],
     pub subvoxel_instances: &'a [crate::voxel_types::SubvoxelRenderInstance],
     pub camera_fluid_state: [f32; 4],
+    pub sky_state: crate::world_clock::SkyState,
 }
 
 impl RenderTargets {
@@ -438,6 +439,11 @@ where
         input.voxel_rt.invalidate_history();
     }
 
+    let sky_change_rate = input.surface_cache.update_sky_state(input.sky_state);
+    if sky_change_rate >= 0.99 && input.surface_cache.did_reset_for_sky_jump() {
+        input.voxel_rt.invalidate_history();
+    }
+
     update_light_globals(
         input.voxel_gpu,
         input.entity_light,
@@ -451,6 +457,8 @@ where
         input.render_extent,
         input.tick,
         input.current_time_seconds,
+        input.sky_state,
+        sky_change_rate,
         input.dynamic_voxel_lights,
     );
 
