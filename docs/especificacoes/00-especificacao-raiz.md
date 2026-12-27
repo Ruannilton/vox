@@ -54,7 +54,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 ## 4. Mundo, Streaming, Slots e Worker Thread
 
 - **Ownership na `voxel_worker`**: `active_chunks`, streaming incremental com histerese, completions B1, mirror C2, LOD coarse e publicação de visibilidade rodam exclusivamente na worker thread.
-- **Handoff worker → main**: triple-buffer `PublishSnapshotSlot` sem bloqueio; a main publica `(frame_index, camera_chunk)` e consome o snapshot pronto.
+- **Handoff worker → main**: triple-buffer `PublishSnapshotSlot` sem bloqueio; a main publica `(frame_index, camera_chunk)` e consome o snapshot pronto. O `camera_chunk` vem do `CameraChunkTracker`: só muda quando a câmera passa 2 voxels da divisa do chunk atual, para que oscilações na divisa não refaçam mirror, streaming e visibilidade.
 - **Ciclo de vida de slots (B1)**:
   - `1 claim = 1 lote = 1 valor de timeline` (`compute_timeline` para chunks `GENERATING` e `graphics_timeline` para `CACHED`/`RENDERABLE`; `coarse_timeline_semaphore` para LOD coarse).
   - Anti-ABA por `(coord, slot, generation)`: conclusões só são aceitas quando os três coincidem com o registro ativo.
