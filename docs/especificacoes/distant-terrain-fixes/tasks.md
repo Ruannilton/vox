@@ -6,9 +6,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dmh5h0`
-- **Atualizado em**: 2026-12-26 20:00
-- **Próximo passo**: medir a 0.1.149 no PC (`DTF-05`) e integrar à `main`. A branch inclui a `main` 0.1.148 e `coarse-foliage` (`CFL-04` depende da mesma medição)
-- **Bloqueios e achados**: conferido no PC em 0.1.145: frestas ausentes em (0, 260, 0) e poço de 16 blocos visível a 12 chunks, também depois de salvar e reabrir. A neblina sobre a água usava a distância do fundo; corrigida e conferida em 0.1.146, com 0 VUIDs e `untracked_frees` 0. A medição da 0.1.146 mostrou `lod_publish` em 2,54 ms contra 0,30 ms da `main`, porque as faces da borda eram refeitas em toda publicação; a 0.1.149 refaz só onde a lista visível muda. a nuvem não tem placa de vídeo. A causa das frestas foi deduzida do código e falta confirmar no jogo. As candidatas corrigidas: chunk full só `CACHED` com a histerese pedindo full; coarse escondido enquanto regenerava; coarse regenerado a partir de um slot full já reciclado, comum ao se teleportar logo depois de a vegetação marcar os chunks; e degraus sem face lateral na borda.
+- **Atualizado em**: 2026-12-26 23:00
+- **Próximo passo**: nenhum, concluída
+- **Bloqueios e achados**: conferido no PC na 0.1.149: sem frestas em (0, 260, 0), poço de 16 blocos visível a 12 chunks, neblina certa em terra e na água, 0 VUIDs e `untracked_frees` 0. Quadro médio de 4,44 ms contra 4,42 da `main` com a água nova; `lod_publish` em 0,32 contra 0,28 ms (p95 0,96 contra 0,72) e `Composite` em 0,64 contra 0,59 ms.
 
 ## Regras de Execução
 
@@ -41,7 +41,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Validação
 
-- [ ] **DTF-05 — Conferir no PC**
+- [x] **DTF-05 — Conferir no PC**
   - **Depende de**: `DTF-01`..`DTF-04`
   - **Escopo**: escavação vista de longe, ida e volta a (0, 260, 0), neblina e água no horizonte, `--validation` com `--full-teardown` e captura Tracy comparada com a `main`.
   - **Validação**: capturas de tela, 0 VUIDs, `untracked_frees = 0` e tempo de quadro.

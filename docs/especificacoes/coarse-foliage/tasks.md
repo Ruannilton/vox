@@ -6,9 +6,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-wz12kd`
-- **Atualizado em**: 2026-12-26 20:10
-- **Próximo passo**: `CFL-04` no PC, quando o Ruan liberar a máquina. Não integrar antes disso.
-- **Falta no PC**: duas capturas Tracy da versão nova comparadas com a `main`; execução com `--validation --full-teardown` (VUIDs, sincronização, `untracked_frees`, código de saída); `spirv-val` do SDK (`C:\VulkanSDK\1.4.363.0\Bin`).
+- **Atualizado em**: 2026-12-26 23:00
+- **Próximo passo**: nenhum, concluída. Integrada junto com `distant-terrain-fixes`
+- **Medido no PC (0.1.149, com `distant-terrain-fixes`)**: `multiblock_stamp_build_coarse` em 0,64 ms contra 0,76 da `main` com a água nova, VRAM igual (1028,9 MiB), 0 VUIDs, `untracked_frees` 0 e `spirv-val` do SDK sem falhas.
 - **Conferido no PC (`fce8192` contra a `main` `cd01299`, 0.1.140)**: em imagens paradas, as copas aparecem até o horizonte na planície, nos pinheiros e na vista de cima, sem buraco novo no terreno. Pinheiros distantes perdem parte do formato de cone, as copas ficam mais quadradas e, a cerca de 8 chunks, algumas árvores aparecem metade detalhadas e metade em blocos. A transição em movimento não foi avaliada.
 - **Base medida (`main` 0.1.140, duas capturas)**: quadro médio 3,90 / 3,95 ms, p99 8,92 / 8,91, p95 do teleporte distante 4,97 / 5,01, `LodWorkQueue` 0,141 ms, `multiblock_stamp_build_coarse` 0,586 / 0,605 ms em média, VRAM 882 MiB.
 - **Medido na nuvem (CPU)**: montar uma árvore custa 0,27 a 0,41 ms (`main`: 0,23 a 0,27) e um lote de 64 chunks 1,4 a 2,3 ms (`main`: 1,0 a 1,4), com 9.419 células em vez de 6.486. A máquina oscila; o peso no jogo depende da captura.
@@ -41,7 +41,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Conferência
 
-- [ ] **CFL-04 — Conferir no jogo**
+- [x] **CFL-04 — Conferir no jogo**
   - **Depende de**: `CFL-02`, `CFL-03`
   - **Escopo**: imagens antes e depois, `--validation`, `--full-teardown` e captura Tracy no PC.
   - **Validação**: critérios 3 a 5 do plano.

@@ -58,7 +58,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-68 | **Consumo estimado no computador do jogador** | Corrigir a estimativa de GPU e CPU com medições feitas durante o jogo |
-| BLK-85 | **Árvores distantes sem copa** | `is_coarse_opaque_full_cube` recusa blocos transparentes, e as folhas somem do LOD coarse; sobra o tronco. Implementado em `coarse-foliage`; falta medir e validar no PC |
 | BLK-90 | **`extract_tracy_data.py` falha com `-nan(ind)`** | O Tracy no Windows exporta esse texto no desvio padrão de zonas com uma amostra; tratar como zero |
 
 ### Otimização
@@ -105,7 +104,6 @@ O que falta em features já iniciadas, quase sempre validação e documentação
 
 - `lighting-feature-toggles` (`LFT-01`..`LFT-11` sem marcação, mas presets, painel `Graficos`, gravação no `vox.ini`, variantes do composite e buffers sob demanda já estão no código; conferir task a task e fazer a validação final).
 - `conservative-fluids` (`tasks.md` ainda marca `FLU-08`, `FLU-09`, `FLU-12`..`FLU-15` e `FLU-18` como abertas, embora parte delas exista no código; conferir task a task, replay `--full-teardown` e captura Tracy).
-- `distant-terrain-fixes` (`DTF-05` — conferência no PC e captura Tracy).
 - `game-launcher` (`GLN-05`, `GLN-07`..`GLN-10`, `GLN-12`, `GLN-15`..`GLN-17` — validações no PC e medições).
 - `world-saves` (`WSV-07` — conferir o clique em `Salvar mundo` no jogo).
 - `debug-web-api` (`DWA-09` — diferença de tempo de quadro e memória).
