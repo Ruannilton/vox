@@ -111,6 +111,11 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
   - Neblina baixa: integral fechada por altura em `lib/atmospheric_fog.slang`, com densidade por bioma e hora, apagada em interiores pela exposição ao céu. Opção `[graphics] ground_fog`.
   - Partículas: pool na GPU (`particles.slang`, `voxel_particles.rs`) alimentado por bioma, bloco, mob e pelo SDK (`particle_emitters.rs`). Opção `[graphics] particles`.
   - Formato: `.vpack` v15, seções `49 = BIOME_PROPERTIES` e `50 = PARTICLE_EFFECTS`, header `1224 B`, leitura v2–v14 preservada.
+- **Vento (`wind-simulation`)**: direção e força mudam com o tick do mundo e a região (`wind.rs`), multiplicadas por `atmosphere.wind` do bioma e pela altitude. A rajada viaja com o vento e tem a mesma fórmula na CPU e na GPU.
+  - Campo local (`wind_field.rs`, thread `vox-wind-field`): `64 × 32 × 64` células de 2 blocos em volta do jogador, com abrigo atrás de obstáculos e passagem por portas. Folhas e plantas não barram o vento.
+  - Empurrão: acima de 14 blocos/s, só onde o campo local alcança. Teto de 60% da caminhada no jogador, 3 blocos/s nos mobs terrestres e 4,5 nos voadores. Opção `[world] wind_push`.
+  - Desenho: balanço de plantas e folhas em `render.slang` e `heavy.slang`, partículas e ondulação da água, por `lib/wind.slang`. O estilo e a força do balanço ficam nos bits 2 a 7 de `BlockDefinition.biome_tint`.
+  - Mods: `wind_at`, mensagem `vox:wind_changed` e componentes `vox:wind_source` (até 64 ativas) e `vox:wind_resistance`.
 - **Shading, Iluminação e Wavefront Path Tracing + ReSTIR GI**:
   - `RenderTargets` único global (sem duplicação por `frames_in_flight`) + G-Buffer Mínimo de Guias (`depth[2]` `D32_SFLOAT` com reconstrução de `world_position` via `inv_view_projection_matrix`, `guide_normal_block[2]` `R32_UINT` com normal octaédrica 20 bits + `block_id` 12 bits, e `albedo_roughness` `R8G8B8A8_UNORM`), `DIRECT_RESERVOIR_BYTES = 16`, intermediários HDR em `B10G11R11_UFLOAT_PACK32` (fallback `RGBA16F`) e aliasing transiente VMA real no `vox-framegraph` (orçamento de tela em 1080p `~228,13 MiB <= 240 MiB`).
   - Iluminação unificada por entidades/Aura: `World-Space Light Grid 3D` + ReSTIR DI (early-out quando `active_light_count == 0` e filtro à-trous em cruz de 5 taps) + NEE estocástico no Wavefront PT (`legacy_block_light = false` por padrão).

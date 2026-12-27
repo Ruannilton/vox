@@ -7,8 +7,16 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-az0lz9`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: `WND-01`; build e testes pelo CI do GitHub, por pedido do Ruan
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `dc3c6d6`; nada foi implementado na engine. Decisões do Ruan (2026-12-27): vento muito forte pode empurrar jogador e mobs; direção e intensidade podem mudar com o tempo e a região. Em aberto: o ventilador (`WND-12`). Protótipo do campo local fora da engine, só com vento alinhado a um eixo: 50 a 85 ms por cálculo com 80 iterações em um núcleo de 2,1 GHz na nuvem; vento de 1% em casa fechada, 17% com uma porta e 33% com duas portas opostas. Sem a etapa de abrigo, o vento já volta a 45% a 4 blocos atrás da casa.
+- **Próximo passo**: abrir o jogo no PC do Ruan e medir (`WND-13`); decidir o ventilador (`WND-12`)
+- **Estado do código**: tudo de `WND-01` a `WND-11` está escrito. As tasks abertas esperam o que a nuvem não faz: `0 VUIDs`, `--full-teardown`, Tracy, capturas e replay.
+- **Decisões do Ruan (2026-12-27)**: vento muito forte pode empurrar jogador e mobs; direção e intensidade podem mudar com o tempo e a região; implementar com build e testes no CI do GitHub.
+- **Mudanças em relação ao plano inicial**:
+  - Vento regional avaliado uma vez por tick, na posição do jogador, e enviado pronto à GPU.
+  - Solver testado direto em Rust (`vox test wind_field`), sem cópia em Python. A simulação Python cobre rajada, constantes e limite do balanço.
+  - Opção em `[world] wind_push`, porque a seção `[gameplay]` não existe.
+  - Resistência do mob é o componente `vox:wind_resistance`, e não campo da espécie. O Mod Studio usa o editor genérico de componentes.
+  - Sem visualização de setas do vento.
+- **A conferir no jogo**: o deslocamento é só da posição projetada, então sombra e textura ficam no lugar de repouso; ver se há fresta entre folhas e blocos parados. `spirv-val` com o `slangc` da nuvem acusa `VUID-07054` em todos os mesh shaders, também na `main` sem esta mudança.
 
 ## Regras de Execução
 
@@ -20,12 +28,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Vento regional
 
-- [ ] **WND-01 — Criar a fórmula do vento regional**
+- [x] **WND-01 — Criar a fórmula do vento regional**
   - **Depende de**: —
   - **Escopo**: `wind.rs` e `lib/wind.slang` com `regional_wind` e a rajada, pelo tick do mundo; `tools/sim/wind_sim.py` com continuidade no tempo e no espaço e paridade com o shader.
   - **Validação**: `python tools/sim/wind_sim.py` e `vox test wind_regional`.
 
-- [ ] **WND-02 — Definir o vento por bioma**
+- [x] **WND-02 — Definir o vento por bioma**
   - **Depende de**: `WND-01`
   - **Escopo**: `atmosphere.wind` (`strength`, `gustiness`) no JSON do bioma, `.vpack`, limites, mistura na divisa e aumento com a altitude; valores nos biomas do `core`.
   - **Validação**: `python tools/sim/pack_sim.py` e `vox test biome_wind`.
@@ -37,14 +45,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Campo local
 
-- [ ] **WND-04 — Simular o campo em qualquer direção**
+- [x] **WND-04 — Simular o campo em qualquer direção**
   - **Depende de**: `WND-01`
-  - **Escopo**: estender `tools/sim/wind_sim.py`: abertura das faces, abrigo e correção de pressão nos 32 setores; casas com paredes de 1 bloco em posição par e ímpar, morro, túnel e janela que anda.
-  - **Validação**: `python tools/sim/wind_sim.py`, com os limites do critério de aceite 2 em todos os setores.
+  - **Escopo**: testes do solver em `wind_field.rs`: abertura das faces, abrigo e correção de pressão nos 32 setores; casa fechada em posição par e ímpar, portas opostas, parede, campo aberto e borda da janela.
+  - **Validação**: `vox test wind_field`, com os limites do critério de aceite 2 em todos os setores.
 
-- [ ] **WND-05 — Calcular o campo em thread própria**
+- [x] **WND-05 — Calcular o campo em thread própria**
   - **Depende de**: `WND-04`
-  - **Escopo**: `wind_field.rs`: cópia dos sólidos pela worker, pedido, cálculo, publicação sem bloqueio, tick de troca, mistura entre campos, `wind_at` e zonas Tracy.
+  - **Escopo**: `wind_field.rs`: cópia dos sólidos do mirror, pedido, cálculo, publicação sem bloqueio, tick de troca, mistura entre campos, `wind_at` e zonas Tracy.
   - **Validação**: `vox test wind_field` (casos da simulação, troca no mesmo tick em duas execuções e bloco editado).
 
 - [ ] **WND-06 — Enviar o campo à GPU e usar nas partículas**
@@ -56,13 +64,13 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - [ ] **WND-07 — Empurrar o jogador**
   - **Depende de**: `WND-05`
-  - **Escopo**: soma na velocidade em `ecs.rs`, limite, teto e `[gameplay] wind_push`.
-  - **Validação**: `vox test player_wind_push` (abaixo do limite, acima, andando contra, atrás de parede, submerso e opção desligada).
+  - **Escopo**: soma na velocidade em `ecs.rs`, limite, teto e `[world] wind_push`.
+  - **Validação**: `vox test wind_push` (abaixo do limite, teto e opção desligada) e, no jogo, andando contra, atrás de parede e submerso.
 
 - [ ] **WND-08 — Empurrar os mobs**
   - **Depende de**: `WND-05`
-  - **Escopo**: `mob.rs`, `wind_resistance` por espécie no `.vpack` e formulário do Mod Studio, seguindo `tools/vox-mod-studio/AGENTS.md`.
-  - **Validação**: `vox test mob_wind_push` (terrestre, voador, submerso e resistência total) e replay com posições iguais em duas execuções.
+  - **Escopo**: `mob.rs` e componente `vox:wind_resistance`.
+  - **Validação**: `vox test mob_wind_push` (terrestre, voador e resistência) e replay com posições iguais em duas execuções.
 
 ## Fase 4 — Plantas e água
 
@@ -78,10 +86,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 5 — Mods
 
-- [ ] **WND-11 — Expor o vento e as fontes ao SDK**
+- [x] **WND-11 — Expor o vento e as fontes ao SDK**
   - **Depende de**: `WND-05`
   - **Escopo**: import `world_wind_sample`, mensagem `vox:wind_changed` e componente `vox:wind_source` (posição, direção, alcance e força, até 64 ativas), somado em `wind_at` e na GPU.
-  - **Validação**: módulo WASM de teste e `vox test wind_source`.
+  - **Validação**: `vox test wind_source` e `vox test wasm_wind`.
 
 - [ ] **WND-12 — Criar o ventilador no `core`**
   - **Depende de**: `WND-11` e confirmação do Ruan

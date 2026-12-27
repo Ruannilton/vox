@@ -41,7 +41,7 @@ Item `BLK-119` do backlog, seção `evolucao`. Estudo que originou o plano: [Ven
 
 #### Vento regional
 
-- `regional_wind(seed, total_ticks, position) -> RegionalWind { velocity, gust }`, função pura e com o mesmo resultado na CPU e na GPU.
+- `regional_wind(seed, total_ticks, x, z) -> Vec2`, função pura, avaliada uma vez por tick na posição do jogador. A GPU recebe o valor pronto; só a rajada é calculada nos dois lados.
 - Direção e força vêm de ruído lento no tempo (minutos) e no espaço (cerca de 1.000 blocos).
 - `atmosphere.wind` do bioma, com `strength` e `gustiness`, multiplica a força. A mistura na divisa é a mesma dos tons de bioma. A altitude aumenta a força.
 - A rajada é um ruído que viaja com o vento e é aplicado na leitura, sem recalcular o campo.
@@ -50,7 +50,7 @@ Item `BLK-119` do backlog, seção `evolucao`. Estudo que originou o plano: [Ven
 #### Campo local
 
 - Grade de `64 × 32 × 64` células de 2 blocos, centrada no jogador e deslocada em passos de 8 células.
-- Entrada: mapa de sólidos do mirror (`MirrorChunkPage.solid`), copiado pela worker thread. Cada face da grade guarda a fração aberta (0 a 4 colunas de 2 blocos).
+- Entrada: mapa de sólidos do mirror (`MirrorChunkPage.solid`), copiado pela thread principal sob o lock de leitura do mirror, até 8 páginas por tick. Folhas e plantas com estilo de vento contam como abertas. Cada face da grade guarda a fração aberta (0 a 4 colunas de 2 blocos).
 - Cálculo em duas etapas: abrigo, marchando a favor do vento; depois correção de pressão com SOR red-black, para o ar não sumir nem surgir.
 - O campo é relativo (vento livre = 1). A força só multiplica, então mudar a força não recalcula nada. A direção é dividida em 32 setores, e a troca de setor mistura os dois últimos campos.
 - Recalcula quando muda o setor, a janela ou um bloco sólido dentro dela, no máximo 2 vezes por segundo.
@@ -62,14 +62,14 @@ Item `BLK-119` do backlog, seção `evolucao`. Estudo que originou o plano: [Ven
 - Só o que passa do limite empurra: `min((força − limite) × resposta, teto)`.
 - Valores iniciais, a ajustar no jogo: limite de 14 blocos/s e teto de 60% da velocidade de caminhada, para o jogador sempre conseguir avançar contra o vento.
 - No jogador, soma à velocidade do comando depois do ramo de água. Não se aplica submerso.
-- Nos mobs, a espécie tem `wind_resistance` de 0 a 1. Voadores sentem mais; submersos não sentem.
-- `[gameplay] wind_push = on | off`, ligado por padrão.
+- Nos mobs, o componente opcional `vox:wind_resistance` vai de 0 a 1. Voadores sentem mais; submersos não sentem.
+- `[world] wind_push = on | off`, ligado por padrão.
 
 #### Desenho
 
-- Campo `wind` do bloco: `style` (`blade`, `leaves`, `hanging`) e `strength`. Cabe nos bits livres de `BlockDefinition.biome_tint`; confirmar na `main` ao implementar.
-- O deslocamento depende só da posição do vértice no mundo, para folhas vizinhas continuarem coladas. Limite de 0,06 bloco em folhas e 0,25 no topo de plantas.
-- O balanço vai a zero antes de `lod.radius_full`.
+- Campo `wind` do bloco: `style` (`blade`, `leaves`, `hanging`) e `strength`. Fica nos bits 2 a 7 de `BlockDefinition.biome_tint`. Sem o campo, o estilo vem das tags do bloco.
+- O deslocamento depende só da posição do vértice no mundo, para folhas vizinhas continuarem coladas. Limite de 0,06 bloco em folhas e 0,22 no topo de plantas. Só a posição projetada muda.
+- O balanço some entre 40 e 60 blocos da câmera.
 
 ### Invariantes e limites
 

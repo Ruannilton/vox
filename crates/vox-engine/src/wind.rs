@@ -582,7 +582,7 @@ fn smooth(amount: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const TEST_SEED: u32 = 1337;
@@ -690,7 +690,7 @@ mod tests {
         assert!(uncovered.wind_at(Vec3::ZERO).velocity.x > 39.0);
     }
 
-    fn storm_source(strength: f32) -> WindState {
+    pub(crate) fn storm_source(strength: f32) -> WindState {
         let mut state = WindState::default();
         state.configure_runtime(true, false);
         state.advance(tick_with_sources(vec![candidate(WindSource {

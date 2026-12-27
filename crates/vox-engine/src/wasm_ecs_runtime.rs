@@ -5382,6 +5382,52 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
     }
 
     #[test]
+    fn wasm_wind_sample_reads_an_active_wind_source() {
+        let wat = r#"
+            (module
+              (import "engine" "register_system" (func $reg_sys (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+              (import "engine" "world_wind_sample"
+                (func $wind (param f32 f32 f32 i32) (result i32)))
+              (memory (export "memory") 1)
+              (func (export "mod_abi_version") (result i32) (i32.const 1))
+              (func (export "mod_scratch_ptr") (result i32) (i32.const 0))
+              (func (export "mod_scratch_cap") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_ptr") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_cap") (result i32) (i32.const 4096))
+              (func (export "mod_event_ptr") (result i32) (i32.const 8192))
+              (func (export "mod_event_cap") (result i32) (i32.const 4096))
+              (func (export "mod_frame_ptr") (result i32) (i32.const 12288))
+              (func (export "mod_init")
+                (call $reg_sys (i32.const 0) (i32.const 6) (i32.const 1) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0))
+              )
+              (func (export "mod_run_system") (param i32 i32) (result i32)
+                (i32.store (i32.const 16400) (call $wind (f32.const 5.5) (f32.const 4.5) (f32.const 4.5) (i32.const 16384)))
+                (i32.store (i32.const 16404) (call $wind (f32.const nan) (f32.const 4.5) (f32.const 4.5) (i32.const 16384)))
+                (i32.const 0)
+              )
+            )
+        "#;
+        let bytes = wat::parse_str(wat).unwrap();
+        let (mut world, mut fixed, mut post) = make_test_world();
+        world.insert_resource(crate::wind::tests::storm_source(20.0));
+
+        let mut manager = WasmEcsManager::default();
+        manager
+            .load_and_schedule_module(&mut world, &mut fixed, &mut post, "test", "wind", &bytes)
+            .unwrap();
+        post.run(&mut world);
+
+        let mod_arc = Arc::clone(&manager.mods[0]);
+        let instance = mod_arc.lock();
+        let mem = instance.memory.data(&instance.store);
+        let velocity_x = f32::from_le_bytes(mem[16384..16388].try_into().unwrap());
+        let valid = u32::from_le_bytes(mem[16400..16404].try_into().unwrap());
+        let invalid = u32::from_le_bytes(mem[16404..16408].try_into().unwrap());
+        assert!(velocity_x > 10.0);
+        assert_eq!([valid, invalid], [1, 0]);
+    }
+
+    #[test]
     fn wasm_voxel_get_provenance_reports_player_built_and_natural() {
         let wat = r#"
             (module

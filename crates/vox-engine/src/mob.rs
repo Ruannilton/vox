@@ -1745,6 +1745,59 @@ mod tests {
         assert_eq!(world.entity(mob).archetype().id(), archetype_before);
     }
 
+    fn drift_of_mob_in_wind(strength: f32, resistance: Option<f32>, aerial: bool) -> f32 {
+        let mut world = World::new();
+        world.insert_resource(FixedTimeAccumulator::default());
+        world.insert_resource(MobSpeciesCatalog::default());
+        world.insert_resource(PhysicsWorld::new());
+        world.insert_resource(VoxelColliderCache::default());
+        world.insert_resource(crate::wind::tests::storm_source(strength));
+        let mut mirror = MirrorManager::new(4, 2);
+        let page_index = mirror.acquire_page([0, 0, 0]).unwrap();
+        let page = &mut mirror.pool[page_index];
+        page.state = MirrorPageState::Materialized;
+        page.edit_seq = 1;
+        set_solid(page, 0, 0, 0);
+        world.resource_scope(|world, mut cache: bevy_ecs::prelude::Mut<VoxelColliderCache>| {
+            let mut physics = world.resource_mut::<PhysicsWorld>();
+            cache.sync_from_mirror(&mut physics, &mirror, [0, 0, 0], 4);
+            let _ = physics.step(0.0);
+        });
+        world.insert_resource(MirrorHandle(Arc::new(RwLock::new(mirror))));
+        let start = Vec3::new(6.5, 4.5, 4.5);
+        let mob = spawn_mob_entity(
+            &mut world,
+            MOB_SPECIES_HERBIVORE_ID,
+            start,
+            0.0,
+            MobVitals::default(),
+        )
+        .unwrap();
+        if let Some(resistance) = resistance {
+            world.entity_mut(mob).insert(WindResistance { resistance });
+        }
+        if aerial {
+            world.get_mut::<MobLocomotion>(mob).unwrap().locomotion_mode =
+                vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL;
+        }
+        let mut schedule = Schedule::default();
+        schedule.add_systems(mob_locomotion_system);
+        schedule.run(&mut world);
+        assert_eq!(world.get::<MobLocomotion>(mob).unwrap().frozen, 0);
+        world.get::<Transform>(mob).unwrap().position.x - start.x
+    }
+
+    #[test]
+    fn mob_wind_push_moves_exposed_mobs_only_in_strong_wind() {
+        let ground = drift_of_mob_in_wind(60.0, None, false);
+        let flying = drift_of_mob_in_wind(60.0, None, true);
+        assert!(ground > 0.01);
+        assert!(flying > ground);
+        assert!(drift_of_mob_in_wind(60.0, Some(0.5), false) < ground);
+        assert!(drift_of_mob_in_wind(60.0, Some(1.0), false).abs() < 1e-5);
+        assert!(drift_of_mob_in_wind(8.0, None, false).abs() < 1e-5);
+    }
+
     #[test]
     fn mob_reservation_table_enforces_ttl_and_exclusivity() {
         let mut world = World::new();

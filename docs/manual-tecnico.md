@@ -836,6 +836,19 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 
 ---
 
+## Vento (`wind-simulation`)
+
+- **Bioma** (`atmosphere.wind`): `strength` de `0` a `3` (padrão `1`) multiplica a força e `gustiness` de `0` a `1` (padrão `0.35`) define o tamanho das rajadas. O Mod Studio edita os dois junto da neblina.
+- **Bloco** (campo `wind`): `{ "style": "blade" | "leaves" | "hanging" | "none", "strength": 0..1 }`. `blade` prende a base e move o topo; `leaves` e `hanging` movem o bloco inteiro. Sem o campo, o estilo vem das tags: `leaves` vira `leaves`; `vine` vira `hanging`; `crop`, `edible_grass`, `flower`, `sapling`, `shrub` e `sprout` viram `blade`, exceto em cubos. Um bloco com estilo diferente de `none` deixa o vento passar.
+- **Fonte** (`vox:wind_source`): `direction`, `range`, `radius`, `strength` e `flags` (`1` = desligada, `2` = atravessa blocos). Com direção zero, sopra para todos os lados. Até 64 ativas.
+- **Resistência** (`vox:wind_resistance`): de `0` a `1`; com `1`, o mob não é empurrado.
+- **SDK**: `wind_at(posição)` devolve a velocidade no lugar e a do vento livre. `vox:wind_changed` avisa quando a direção ou a força muda de faixa.
+- **Configuração**: `[world] wind_push = on | off`.
+- **Medição (Tracy)**: `wind_tick` na thread principal e as zonas de `wind_field.rs` na thread `vox-wind-field`.
+- **Simulação**: `python tools/sim/wind_sim.py` confere constantes, rajada e limite do balanço; `vox test wind` confere abrigo, portas, fontes e empurrão.
+
+---
+
 ## 29. Subvoxels dinâmicos `16³` (`dynamic-subvoxels`)
 
 - **Dados e layout (`subvoxel_grid.rs`)**: `SubvoxelSlotGpu` (`10.768 B`, x-contíguo `x | (z<<4) | (y<<8)`) com `SubvoxelGridHeader` (`16 B`: `coarse_mask [u32; 2]` `4³`, tight sub-AABB e flags), `occupancy[128]` (1 bit), `color_rgb565` (16 bits sRGB decodificado para linear no shader; `color_rgb565_packed[2048]` no Slang para portabilidade BDA) e `alpha4[512]` (4 bits).
