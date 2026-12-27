@@ -1,0 +1,12 @@
+{
+  "name": "grama_nevada",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "grama_nevada",
+    "sides": "grama_nevada_lado",
+    "bottom": "terra_fertil"
+  },
+  "tags": [
+    "soil"
+  ]
+}

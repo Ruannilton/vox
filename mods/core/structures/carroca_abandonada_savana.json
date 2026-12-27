@@ -1,0 +1,96 @@
+{
+  "name": "carroca_abandonada_savana",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    4,
+    9
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:camundongo",
+      "mean_interval_seconds": 160.0,
+      "max_nearby": 2
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "acacia_log",
+    "B": "barril",
+    "C": "capim_dourado",
+    "D": "cerca_mel_z",
+    "E": "cesto_de_frutas",
+    "F": "grama",
+    "G": "hera",
+    "H": "papoula_do_deserto",
+    "I": "poste_mel",
+    "J": "short_grass",
+    "K": "sunflower",
+    "L": "tabuas_mel",
+    "M": "trilha_batida",
+    "N": "vaso"
+  },
+  "layers_y": [
+    [
+      "FFMMMFFF",
+      "FFMMMFFF",
+      "FFMMMFFF",
+      "FFMMMFFF",
+      "FFMMMFFF",
+      "FFMMMFFF",
+      "FFMMMFFF",
+      "FFMMMFFF",
+      "FFMMMFFF"
+    ],
+    [
+      "HH...KK.",
+      ".....GJ.",
+      "CA..IKA.",
+      "........",
+      "E.....H.",
+      "HK....HK",
+      ".A..I.A.",
+      ".HG.DH..",
+      "K...D.JJ"
+    ],
+    [
+      "........",
+      "........",
+      "..LLLL..",
+      "..LLLL..",
+      "..LLLL..",
+      "..LLLL..",
+      "..LLLL..",
+      "........",
+      "........"
+    ],
+    [
+      "........",
+      "........",
+      "..D..D..",
+      "..DNED..",
+      ".....D..",
+      "..DBBD..",
+      "..D..D..",
+      "........",
+      "........"
+    ]
+  ]
+}

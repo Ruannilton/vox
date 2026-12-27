@@ -1,0 +1,109 @@
+{
+  "name": "golem_de_musgo",
+  "rig": "core:golem_de_musgo",
+  "tags": [
+    "guardian",
+    "ruin_keeper"
+  ],
+  "half_extents": [
+    0.45,
+    0.95,
+    0.45
+  ],
+  "base_color_hex": "#83857D",
+  "hunger_decay_per_second": 0.0016,
+  "animation_map": {
+    "idle": "idle",
+    "walk": "walk",
+    "wander": "walk",
+    "graze": "graze",
+    "flee": "run",
+    "run": "run",
+    "attack": "attack",
+    "swim": "walk",
+    "drink": "graze",
+    "sleep": "sleep",
+    "death": "death"
+  },
+  "lifecycle": {
+    "baby_scale": 0.5,
+    "adult_after_seconds": 3600,
+    "max_age_seconds": 360000
+  },
+  "spawn": [
+    {
+      "soil": [
+        "pedra_musgosa",
+        "tijolo_ardosia",
+        "tijolo_creme",
+        "tronco_mae"
+      ],
+      "group": {
+        "min": 1,
+        "max": 2
+      },
+      "weight": 10,
+      "max_per_area": 4,
+      "area_radius": 64,
+      "layer": "cave"
+    },
+    {
+      "soil": [
+        "#ruin_stone"
+      ],
+      "group": {
+        "min": 1,
+        "max": 1
+      },
+      "weight": 3,
+      "max_per_area": 2,
+      "area_radius": 64
+    }
+  ],
+  "components": {
+    "vox:mob_ground_locomotion": {
+      "walk_speed": 1.1,
+      "flee_speed": 2.0,
+      "half_extents": [
+        0.45,
+        0.95,
+        0.45
+      ],
+      "max_step_up": 1,
+      "max_safe_drop": 3
+    },
+    "vox:mob_perception": {
+      "vision_radius": 14,
+      "hearing_radius": 7.0,
+      "block_scan_radius": 1,
+      "fov_cos": -1.0
+    },
+    "vox:mob_predation": {
+      "prey_mob_tag_hashes": [
+        "predator"
+      ],
+      "prey_mob_tag_count": 1,
+      "hunt_speed": 2.4,
+      "attack_reach": 2.0,
+      "attack_damage": 0.5,
+      "attack_interval_seconds": 0.9,
+      "satiety_gain": 0.8,
+      "give_up_seconds": 5.0
+    },
+    "vox:mob_needs": {
+      "thirst": 0.0,
+      "sleepiness": 0.1,
+      "thirst_per_second": 0.002,
+      "sleepiness_per_second": 0.0008,
+      "drink_seconds": 3.0,
+      "water_search_radius": 16.0,
+      "sleep_start_day_fraction": 0.3,
+      "sleep_end_day_fraction": 0.72,
+      "needs_flags": 2
+    },
+    "vox:mob_home": {
+      "home_radius": 6.0,
+      "home_flags": 6
+    }
+  }
+}

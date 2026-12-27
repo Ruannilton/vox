@@ -1,0 +1,263 @@
+{
+  "name": "gruta_de_cristal",
+  "kind": "wfc",
+  "random_yaw": false,
+  "events": [],
+  "anchor_offset": [
+    -48,
+    -24,
+    -48
+  ],
+  "piece_size": [
+    8,
+    6,
+    8
+  ],
+  "grid": [
+    12,
+    5,
+    12
+  ],
+  "carve_air": true,
+  "max_attempts": 48,
+  "oriented": [
+    "escada"
+  ],
+  "tags": [
+    "ruin"
+  ],
+  "weathering": true,
+  "border": {
+    "east": [
+      "rocha",
+      "ceu"
+    ],
+    "west": [
+      "rocha",
+      "ceu"
+    ],
+    "south": [
+      "rocha",
+      "ceu"
+    ],
+    "north": [
+      "rocha",
+      "ceu"
+    ],
+    "up": [
+      "ceu"
+    ],
+    "down": [
+      "rocha"
+    ]
+  },
+  "passages": [
+    "porta",
+    "salao",
+    "escada"
+  ],
+  "pieces": [
+    {
+      "weight": 40,
+      "allow_rotation": false,
+      "faces": {
+        "north": "rocha",
+        "east": "rocha",
+        "south": "rocha",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "rocha"
+      }
+    },
+    {
+      "weight": 40,
+      "allow_rotation": false,
+      "faces": {
+        "north": "ceu",
+        "east": "ceu",
+        "south": "ceu",
+        "west": "ceu",
+        "up": "ceu",
+        "down": "rocha"
+      }
+    },
+    {
+      "weight": 24,
+      "allow_rotation": true,
+      "faces": {
+        "north": "rocha",
+        "east": "porta",
+        "south": "rocha",
+        "west": "porta",
+        "up": "rocha",
+        "down": "rocha"
+      },
+      "terrain": "buried",
+      "structure": "gruta_de_cristal_corredor"
+    },
+    {
+      "weight": 14,
+      "allow_rotation": true,
+      "faces": {
+        "north": "rocha",
+        "east": "porta",
+        "south": "porta",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "rocha"
+      },
+      "terrain": "buried",
+      "structure": "gruta_de_cristal_curva"
+    },
+    {
+      "weight": 8,
+      "allow_rotation": true,
+      "faces": {
+        "north": "rocha",
+        "east": "porta",
+        "south": "porta",
+        "west": "porta",
+        "up": "rocha",
+        "down": "rocha"
+      },
+      "terrain": "buried",
+      "structure": "gruta_de_cristal_bifurcacao"
+    },
+    {
+      "weight": 3,
+      "allow_rotation": false,
+      "faces": {
+        "north": "porta",
+        "east": "porta",
+        "south": "porta",
+        "west": "porta",
+        "up": "rocha",
+        "down": "rocha"
+      },
+      "terrain": "buried",
+      "structure": "gruta_de_cristal_cruzamento"
+    },
+    {
+      "weight": 10,
+      "allow_rotation": false,
+      "faces": {
+        "north": "porta",
+        "east": "porta",
+        "south": "porta",
+        "west": "porta",
+        "up": "rocha",
+        "down": "rocha"
+      },
+      "terrain": "buried",
+      "min_count": 3,
+      "structure": "gruta_de_cristal_sala"
+    },
+    {
+      "weight": 8,
+      "allow_rotation": true,
+      "faces": {
+        "north": "rocha",
+        "east": "porta",
+        "south": "rocha",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "rocha"
+      },
+      "terrain": "buried",
+      "structure": "gruta_de_cristal_cela"
+    },
+    {
+      "weight": 4,
+      "allow_rotation": true,
+      "faces": {
+        "north": "rocha",
+        "east": "salao",
+        "south": "salao",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "rocha"
+      },
+      "terrain": "buried",
+      "structure": "gruta_de_cristal_salao_canto"
+    },
+    {
+      "weight": 4,
+      "allow_rotation": true,
+      "faces": {
+        "north": "porta",
+        "east": "salao",
+        "south": "salao",
+        "west": "salao",
+        "up": "rocha",
+        "down": "rocha"
+      },
+      "terrain": "buried",
+      "structure": "gruta_de_cristal_salao_lado"
+    },
+    {
+      "weight": 3,
+      "allow_rotation": true,
+      "faces": {
+        "north": "rocha",
+        "east": "porta",
+        "south": "rocha",
+        "west": "rocha",
+        "up": "escada",
+        "down": "rocha"
+      },
+      "terrain": "buried",
+      "min_count": 2,
+      "structure": "gruta_de_cristal_escada_base"
+    },
+    {
+      "weight": 3,
+      "allow_rotation": true,
+      "faces": {
+        "north": "rocha",
+        "east": "porta",
+        "south": "rocha",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "escada"
+      },
+      "terrain": "buried",
+      "structure": "gruta_de_cristal_escada_topo"
+    },
+    {
+      "weight": 6,
+      "allow_rotation": true,
+      "faces": {
+        "north": "rocha",
+        "east": "porta",
+        "south": "rocha",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "rocha"
+      },
+      "terrain": "buried",
+      "min_count": 1,
+      "max_count": 2,
+      "layers": [
+        0,
+        1
+      ],
+      "structure": "gruta_de_cristal_tesouro"
+    },
+    {
+      "weight": 1,
+      "allow_rotation": true,
+      "faces": {
+        "north": "ceu",
+        "east": "ceu",
+        "south": "ceu",
+        "west": "ceu",
+        "up": "ceu",
+        "down": "escada"
+      },
+      "terrain": "surface",
+      "min_count": 1,
+      "max_count": 1,
+      "structure": "gruta_de_cristal_entrada"
+    }
+  ]
+}

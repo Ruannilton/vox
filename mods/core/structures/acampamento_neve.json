@@ -1,0 +1,108 @@
+{
+  "name": "acampamento_neve",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    13,
+    4,
+    11
+  ],
+  "anchor_offset": [
+    -6,
+    0,
+    -5
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:raposa",
+      "mean_interval_seconds": 420.0,
+      "max_nearby": 1
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "barril",
+    "B": "cama_rosa_cabeceira_sul",
+    "C": "cama_rosa_pes",
+    "D": "capim_gelado",
+    "E": "cesto_de_frutas",
+    "F": "floco_da_neve",
+    "G": "grama_nevada",
+    "H": "laje_ardosia",
+    "I": "lanterna",
+    "J": "lareira_leste",
+    "K": "rosa_de_inverno",
+    "L": "short_grass",
+    "M": "spruce_log",
+    "N": "tabuas_nogueira",
+    "O": "telhado_palha_leste",
+    "P": "telhado_palha_oeste",
+    "Q": "trilha_batida",
+    "R": "varal_x"
+  },
+  "layers_y": [
+    [
+      "GGGGGGGGGGGGG",
+      "GGGGGGGGGGGGG",
+      "GGGGGGGGGGGGG",
+      "GGGQQQGGNNNNG",
+      "GGQQQQQGNNNNG",
+      "GGQQQQQGNNNNG",
+      "GGQQQQQGNNNNG",
+      "GGGQQQGGNNNNG",
+      "GGGGGGGGGGGGG",
+      "GGGGGGGGGGGGG",
+      "GGGGGGGGGGGGG"
+    ],
+    [
+      "D...L....L...",
+      "D..RRLA...D..",
+      "...K.....K.D.",
+      "K......O....P",
+      ".M.H.H.O.I..P",
+      "KM..J..O..C.P",
+      ".M.H.H.O.EB.P",
+      ".K.....O....P",
+      "LK.MMMKF..F.D",
+      "....D.....F..",
+      ".....K......K"
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      "........O..P.",
+      "........O..P.",
+      "........O..P.",
+      "........O..P.",
+      "........O..P.",
+      ".............",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      ".........OP..",
+      ".........OP..",
+      ".........OP..",
+      ".........OP..",
+      ".........OP..",
+      ".............",
+      ".............",
+      "............."
+    ]
+  ]
+}

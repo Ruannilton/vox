@@ -1,0 +1,126 @@
+{
+  "name": "ovelha",
+  "rig": "core:ovelha",
+  "tags": [
+    "prey",
+    "domestic",
+    "herbivore",
+    "fertilizer"
+  ],
+  "half_extents": [
+    0.42,
+    0.5,
+    0.42
+  ],
+  "base_color_hex": "#EFE6D4",
+  "hunger_decay_per_second": 0.0016,
+  "animation_map": {
+    "idle": "idle",
+    "walk": "walk",
+    "wander": "walk",
+    "graze": "graze",
+    "flee": "run",
+    "run": "run",
+    "attack": "attack",
+    "swim": "walk",
+    "drink": "graze",
+    "sleep": "sleep",
+    "death": "death"
+  },
+  "lifecycle": {
+    "baby_scale": 0.5,
+    "adult_after_seconds": 900,
+    "max_age_seconds": 9000
+  },
+  "spawn": [
+    {
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ],
+      "biomes": [
+        "prado_florido",
+        "charneca_de_lavanda",
+        "colinas_do_pomar"
+      ],
+      "group": {
+        "min": 2,
+        "max": 5
+      },
+      "weight": 9,
+      "max_per_area": 9,
+      "area_radius": 96
+    }
+  ],
+  "components": {
+    "vox:mob_ground_locomotion": {
+      "walk_speed": 1.8,
+      "flee_speed": 4.2,
+      "half_extents": [
+        0.42,
+        0.5,
+        0.42
+      ],
+      "max_step_up": 1,
+      "max_safe_drop": 3
+    },
+    "vox:mob_perception": {
+      "vision_radius": 14.0,
+      "hearing_radius": 7.0,
+      "block_scan_radius": 1,
+      "fov_cos": -1.0
+    },
+    "vox:mob_fear": {
+      "trigger_distance": 7.0,
+      "safe_distance": 13.0,
+      "fear_flags": 2,
+      "fear_mob_tag_hashes": [
+        "predator"
+      ],
+      "fear_mob_tag_count": 1
+    },
+    "vox:mob_diet": {
+      "edible_block_tag_hashes": [
+        "edible_grass"
+      ],
+      "edible_block_tag_count": 1,
+      "search_radius": 10,
+      "hunger_decay_per_second": 0.0018,
+      "graze_duration_seconds": 3.0,
+      "satiety_gain": 0.5,
+      "grazed_replacement_block_id": "core:terra",
+      "hysteresis_bonus": 0.25
+    },
+    "vox:mob_herd": {
+      "herd_radius": 12,
+      "cohesion": 0.7,
+      "alert_radius": 9.600000000000001,
+      "alert_max_hops": 2,
+      "companion_mob_tag_hash": "domestic"
+    },
+    "vox:mob_needs": {
+      "thirst": 0.0,
+      "sleepiness": 0.1,
+      "thirst_per_second": 0.002,
+      "sleepiness_per_second": 0.0008,
+      "drink_seconds": 3.0,
+      "water_search_radius": 16.0,
+      "sleep_start_day_fraction": 0.85,
+      "sleep_end_day_fraction": 0.22,
+      "needs_flags": 3
+    }
+  },
+  "reproduction": {
+    "min_satiety": 0.6,
+    "partner_radius": 12,
+    "cooldown_seconds": 1200,
+    "litter": {
+      "min": 1,
+      "max": 2
+    },
+    "max_per_area": 8,
+    "area_radius": 64
+  }
+}

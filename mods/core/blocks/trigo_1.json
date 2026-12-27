@@ -1,0 +1,50 @@
+{
+  "name": "trigo_1",
+  "mesh": "meshes/cultivo.json",
+  "texture": "plants/trigo_1",
+  "solid": false,
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "crop"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:trigo_2",
+      "mean_interval_seconds": 160.0
+    },
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:trigo_2",
+      "mean_interval_seconds": 480.0,
+      "condition": {
+        "block_at_offset": [
+          0,
+          -1,
+          0
+        ],
+        "tag": "fertile_soil"
+      }
+    }
+  ],
+  "placement_rules": {
+    "block_at_offset": [
+      0,
+      -1,
+      0
+    ],
+    "tag": "soil"
+  },
+  "support_rules": {
+    "condition": {
+      "block_at_offset": [
+        0,
+        -1,
+        0
+      ],
+      "tag": "soil"
+    },
+    "on_lost": "break"
+  }
+}

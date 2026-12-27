@@ -1,0 +1,20 @@
+{
+  "name": "orange_tulip",
+  "block": "orange_tulip",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "prado_florido",
+    "bosque_outonal"
+  ],
+  "density": 0.06,
+  "soil": [
+    "#soil"
+  ],
+  "group": {
+    "radius": 9,
+    "distance": 46,
+    "outside": 0.02
+  }
+}

@@ -5,5 +5,8 @@
     "top": "hay_block_top",
     "sides": "hay_block_side",
     "bottom": "hay_block_top"
-  }
+  },
+  "tags": [
+    "flammable"
+  ]
 }

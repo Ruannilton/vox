@@ -5,11 +5,13 @@
     "cogumelo"
   ],
   "biomes": [
-    "pantano"
+    "bosque_antigo",
+    "floresta_de_cogumelos",
+    "bosque_de_betulas"
   ],
   "density": 0.03,
   "soil": [
-    "podzol"
+    "#soil"
   ],
   "spacing": 3,
   "priority": 15,

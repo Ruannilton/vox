@@ -1,0 +1,17 @@
+{
+  "name": "galho_macieira",
+  "mesh": "builtin:cube",
+  "texture": "galho_macieira",
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "leaves"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:galho_macieira_florido",
+      "mean_interval_seconds": 900.0
+    }
+  ]
+}

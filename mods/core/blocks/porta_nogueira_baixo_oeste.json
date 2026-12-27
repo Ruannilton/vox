@@ -1,0 +1,9 @@
+{
+  "name": "porta_nogueira_baixo_oeste",
+  "mesh": "meshes/porta_oeste.json",
+  "texture": "porta_nogueira_baixo",
+  "solid": false,
+  "tags": [
+    "flammable"
+  ]
+}

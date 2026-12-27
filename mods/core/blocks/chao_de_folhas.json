@@ -1,0 +1,13 @@
+{
+  "name": "chao_de_folhas",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "chao_de_folhas",
+    "sides": "chao_de_folhas_lado",
+    "bottom": "terra_fertil"
+  },
+  "tags": [
+    "soil",
+    "fertile_soil"
+  ]
+}

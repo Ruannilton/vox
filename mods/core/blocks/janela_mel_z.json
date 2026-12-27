@@ -1,0 +1,10 @@
+{
+  "name": "janela_mel_z",
+  "mesh": "meshes/vidraca_z.json",
+  "texture": "janela_mel",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "transparent": true
+}

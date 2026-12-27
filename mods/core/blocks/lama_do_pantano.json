@@ -1,0 +1,9 @@
+{
+  "name": "lama_do_pantano",
+  "mesh": "builtin:cube",
+  "texture": "lama_do_pantano",
+  "tags": [
+    "soil",
+    "fertile_soil"
+  ]
+}

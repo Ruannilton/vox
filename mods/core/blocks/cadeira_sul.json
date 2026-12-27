@@ -1,0 +1,12 @@
+{
+  "name": "cadeira_sul",
+  "mesh": "meshes/cadeira_sul.json",
+  "texture": "mesa",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

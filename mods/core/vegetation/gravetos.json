@@ -1,0 +1,23 @@
+{
+  "name": "gravetos",
+  "block": "gravetos",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_antigo",
+    "pinhal_nevoento",
+    "bosque_outonal",
+    "bosque_de_betulas",
+    "pantano_dos_salgueiros"
+  ],
+  "density": 0.03,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

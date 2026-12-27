@@ -1,0 +1,21 @@
+{
+  "name": "large_fern",
+  "block": "large_fern",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_antigo",
+    "pinhal_nevoento",
+    "floresta_de_cogumelos"
+  ],
+  "density": 0.08,
+  "soil": [
+    "#soil"
+  ],
+  "group": {
+    "radius": 9,
+    "distance": 46,
+    "outside": 0.02
+  }
+}

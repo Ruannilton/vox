@@ -1,0 +1,12 @@
+{
+  "name": "cerca_mel_x",
+  "mesh": "meshes/cerca_x.json",
+  "texture": "tabuas_mel",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "escada_creme_oeste",
+  "mesh": "meshes/escada_oeste.json",
+  "texture": "tijolo_creme",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

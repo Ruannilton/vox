@@ -1,0 +1,8 @@
+{
+  "name": "chapeu_marrom",
+  "mesh": "builtin:cube",
+  "texture": "chapeu_marrom",
+  "tags": [
+    "leaves"
+  ]
+}

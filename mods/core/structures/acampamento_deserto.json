@@ -1,0 +1,112 @@
+{
+  "name": "acampamento_deserto",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    11,
+    4,
+    13
+  ],
+  "anchor_offset": [
+    -5,
+    0,
+    -6
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:raposa",
+      "mean_interval_seconds": 420.0,
+      "max_nearby": 1
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "acacia_log",
+    "B": "barril",
+    "C": "cama_crepusculo_cabeceira_oeste",
+    "D": "cama_crepusculo_pes",
+    "E": "cesto_de_frutas",
+    "F": "laje_creme",
+    "G": "lanterna",
+    "H": "lareira_sul",
+    "I": "sand",
+    "J": "tabuas_nogueira",
+    "K": "telhado_palha_norte",
+    "L": "telhado_palha_sul",
+    "M": "trilha_batida",
+    "N": "varal_z"
+  },
+  "layers_y": [
+    [
+      "IIIIIIIIIII",
+      "IIIIIIIIIII",
+      "IIIIMMMIIII",
+      "IIIMMMMMIII",
+      "IIIMMMMMIII",
+      "IIIMMMMMIII",
+      "IIIIMMMIIII",
+      "IIIIIIIIIII",
+      "IIIJJJJJIII",
+      "IIIJJJJJIII",
+      "IIIJJJJJIII",
+      "IIIJJJJJIII",
+      "IIIIIIIIIII"
+    ],
+    [
+      "...........",
+      "....AAA....",
+      "...........",
+      "..A.F.F..N.",
+      "..A..H...N.",
+      "..A.F.F....",
+      ".........B.",
+      "...LLLLL...",
+      "...........",
+      "....E.G....",
+      "....CD.....",
+      "...........",
+      "...KKKKK..."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...LLLLL...",
+      "...........",
+      "...........",
+      "...KKKKK...",
+      "..........."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...LLLLL...",
+      "...KKKKK...",
+      "...........",
+      "..........."
+    ]
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "red_tulip",
+  "block": "red_tulip",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "prado_florido",
+    "colinas_do_pomar"
+  ],
+  "density": 0.07,
+  "soil": [
+    "#soil"
+  ],
+  "group": {
+    "radius": 9,
+    "distance": 46,
+    "outside": 0.02
+  }
+}

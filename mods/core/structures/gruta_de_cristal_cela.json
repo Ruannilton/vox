@@ -1,0 +1,84 @@
+{
+  "name": "gruta_de_cristal_cela",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cristal_suave",
+    "B": "pedra_ardosia",
+    "C": "seixos",
+    "D": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "BBBDBBBB",
+      "BDDDDDDB",
+      "BDDDDDDB",
+      "BDDDDDDD",
+      "BDDDDDDD",
+      "BDDDDDDB",
+      "BDDDDDDB",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBBBBBB",
+      "BA.....B",
+      "D......B",
+      "B.......",
+      "B.......",
+      "B......B",
+      "BD....CB",
+      "BBBBBBBB"
+    ],
+    [
+      "BDBBBBBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "B......B",
+      "B......D",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBDBBBB",
+      "D......B",
+      "B......B",
+      "B.......",
+      "D.......",
+      "B......B",
+      "B......B",
+      "BBBBBBBB"
+    ],
+    [
+      "DBBBBBBB",
+      "B......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "BBBBBBBB"
+    ],
+    [
+      "BBDBBBBB",
+      "DBBBBBBB",
+      "BBBBDBBB",
+      "DBBBDBBB",
+      "BBBDBBBB",
+      "BBBDBBBB",
+      "BBBDBDBB",
+      "BBBBBBBB"
+    ]
+  ]
+}

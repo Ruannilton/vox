@@ -1,0 +1,9 @@
+{
+  "name": "tapete_rosa",
+  "mesh": "meshes/tapete.json",
+  "texture": "tecido_rosa",
+  "solid": false,
+  "tags": [
+    "flammable"
+  ]
+}

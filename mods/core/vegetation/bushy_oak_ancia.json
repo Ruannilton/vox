@@ -1,0 +1,31 @@
+{
+  "name": "bushy_oak_ancia",
+  "structure": "bushy_oak_ancia",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "prado_florido",
+    "bosque_antigo",
+    "colinas_do_pomar"
+  ],
+  "density": 0.0006,
+  "spacing": 10,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 10
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "porta_cerejeira_baixo_sul",
+  "mesh": "meshes/porta_sul.json",
+  "texture": "porta_cerejeira_baixo",
+  "solid": false,
+  "tags": [
+    "flammable"
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "name": "muda_retorcida",
+  "mesh": "builtin:cross",
+  "texture": "plants/muda_retorcida",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "tags": [
+    "sapling"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:sapling_growth",
+      "structure": "core:dead_gnarled_tree",
+      "replaceable_tag": "leaves",
+      "mean_interval_seconds": 1800.0
+    },
+    {
+      "ticker": "vox:sapling_growth",
+      "structure": "core:dead_gnarled_tree",
+      "replaceable_tag": "leaves",
+      "mean_interval_seconds": 5400.0,
+      "condition": {
+        "block_at_offset": [
+          0,
+          -1,
+          0
+        ],
+        "tag": "fertile_soil"
+      }
+    },
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:flor_murcha",
+      "mean_interval_seconds": 9000.0
+    }
+  ],
+  "placement_rules": {
+    "any": [
+      {
+        "block_at_offset": [
+          0,
+          -1,
+          0
+        ],
+        "tag": "soil"
+      },
+      {
+        "block_at_offset": [
+          0,
+          -1,
+          0
+        ],
+        "tag": "sand"
+      }
+    ]
+  },
+  "support_rules": {
+    "condition": {
+      "any": [
+        {
+          "block_at_offset": [
+            0,
+            -1,
+            0
+          ],
+          "tag": "soil"
+        },
+        {
+          "block_at_offset": [
+            0,
+            -1,
+            0
+          ],
+          "tag": "sand"
+        }
+      ]
+    },
+    "on_lost": "break"
+  }
+}

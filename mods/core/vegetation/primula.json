@@ -1,0 +1,21 @@
+{
+  "name": "primula",
+  "block": "primula",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_de_betulas",
+    "prado_florido",
+    "colinas_do_pomar"
+  ],
+  "density": 0.12,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

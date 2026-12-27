@@ -1,0 +1,82 @@
+{
+  "name": "gruta_de_cristal_corredor",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_ardosia",
+    "B": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "AABAABAA",
+      "AAAAABAA",
+      "BAAAAAAA",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAAAAAAA"
+    ],
+    [
+      "AAABAAAA",
+      "AAAAAAAA",
+      "AAAABAAA",
+      "........",
+      "........",
+      "BAABAAAA",
+      "AAAAAABA",
+      "AAAAAAAA"
+    ],
+    [
+      "BAAAAAAA",
+      "ABBAAAAA",
+      "ABAAAAAA",
+      "........",
+      "........",
+      "AAAAABAA",
+      "AABAAAAA",
+      "AAAABAAB"
+    ],
+    [
+      "ABAAAAAA",
+      "AAAAAAAA",
+      "ABAAAAAA",
+      "........",
+      "........",
+      "AAAAAAAB",
+      "AAAAAABA",
+      "BAAAAAAA"
+    ],
+    [
+      "AAAAAAAA",
+      "AAAAABAA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAAABBAA",
+      "AAAAAAAA",
+      "AAAAAAAB"
+    ],
+    [
+      "AAAAAABA",
+      "AAAAAAAA",
+      "AAAAAAAB",
+      "ABAAAAAA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "ABAAAAAA",
+      "AAAAAABB"
+    ]
+  ]
+}

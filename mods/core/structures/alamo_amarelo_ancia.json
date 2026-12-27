@@ -1,0 +1,48 @@
+{
+  "name": "alamo_amarelo_ancia",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "log": "core:poplar_log",
+    "leaves": "core:yellow_poplar_leaves"
+  },
+  "params": {
+    "tree_style": 11.0,
+    "min_height": 17.0,
+    "max_height": 27.0,
+    "leaf_cluster_radius": 4.0,
+    "min_trunk_radius": 2.0,
+    "max_trunk_radius": 2.0,
+    "min_branches": 3.0,
+    "max_branches": 6.0,
+    "max_offset_xz": 8.0,
+    "max_offset_y": 34.0,
+    "canopy_start_frac": 0.2,
+    "root_chance": 1.0
+  },
+  "tags": [
+    "tree"
+  ],
+  "max_extents": [
+    17,
+    39,
+    17
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:poplar_sapling",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
+}

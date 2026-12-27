@@ -1,0 +1,9 @@
+{
+  "name": "escada_ardosia_oeste",
+  "mesh": "meshes/escada_oeste.json",
+  "texture": "tijolo_ardosia",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

@@ -5,29 +5,27 @@
     "arvore"
   ],
   "biomes": [
-    "planicies"
+    "prado_florido",
+    "bosque_antigo",
+    "colinas_do_pomar"
   ],
-  "density": 0.006,
+  "density": 0.003,
   "spacing": 10,
   "soil": [
-    "grama"
+    "#soil"
   ],
-  "altitude": {
-    "min": 132,
-    "max": 200
-  },
   "slope": {
-    "max": 1.5
-  },
-  "group": {
-    "radius": 34,
-    "distance": 150,
-    "outside": 0.04
+    "max": 1.6
   },
   "avoid": [
     {
       "tag": "arvore",
-      "radius": 8
+      "radius": 10
     }
-  ]
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
 }

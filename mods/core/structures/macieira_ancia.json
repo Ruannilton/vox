@@ -1,0 +1,50 @@
+{
+  "name": "macieira_ancia",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "log": "core:tronco_macieira",
+    "leaves": "core:folhas_macieira",
+    "accent": "core:galho_macieira_com_frutos"
+  },
+  "params": {
+    "tree_style": 0.0,
+    "min_height": 6.0,
+    "max_height": 9.0,
+    "leaf_cluster_radius": 4.0,
+    "min_trunk_radius": 2.0,
+    "max_trunk_radius": 2.0,
+    "min_branches": 3.0,
+    "max_branches": 5.0,
+    "max_offset_xz": 10.0,
+    "max_offset_y": 17.0,
+    "canopy_start_frac": 0.45,
+    "accent_chance": 0.12,
+    "root_chance": 1.0
+  },
+  "tags": [
+    "tree"
+  ],
+  "max_extents": [
+    21,
+    22,
+    21
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:muda_macieira",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
+}

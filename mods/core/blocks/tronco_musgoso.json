@@ -1,0 +1,20 @@
+{
+  "name": "tronco_musgoso",
+  "mesh": "builtin:cube",
+  "texture": {
+    "sides": "tronco_musgoso",
+    "top": "tronco_musgoso_topo",
+    "bottom": "tronco_musgoso_topo"
+  },
+  "tags": [
+    "dead_log",
+    "shelter"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:air",
+      "mean_interval_seconds": 10800.0
+    }
+  ]
+}

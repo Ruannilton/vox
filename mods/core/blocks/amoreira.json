@@ -1,0 +1,61 @@
+{
+  "name": "amoreira",
+  "mesh": "builtin:cross",
+  "texture": "plants/amoreira",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "tags": [
+    "shrub"
+  ],
+  "placement_rules": {
+    "block_at_offset": [
+      0,
+      -1,
+      0
+    ],
+    "tag": "soil"
+  },
+  "support_rules": {
+    "condition": {
+      "block_at_offset": [
+        0,
+        -1,
+        0
+      ],
+      "tag": "soil"
+    },
+    "on_lost": "break"
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:block_spread",
+      "radius": 3,
+      "max_neighbors_in_radius": 4,
+      "mean_interval_seconds": 1800.0
+    },
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:flor_murcha",
+      "mean_interval_seconds": 14400.0
+    },
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:amoreira_com_frutos",
+      "mean_interval_seconds": 900.0
+    },
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:amoreira_com_frutos",
+      "mean_interval_seconds": 2700.0,
+      "condition": {
+        "block_at_offset": [
+          0,
+          -1,
+          0
+        ],
+        "tag": "fertile_soil"
+      }
+    }
+  ]
+}

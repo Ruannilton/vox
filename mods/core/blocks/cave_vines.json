@@ -4,5 +4,8 @@
   "texture": "cave_vines",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "tags": [
+    "vine"
+  ]
 }

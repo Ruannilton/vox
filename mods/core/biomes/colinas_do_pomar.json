@@ -1,0 +1,140 @@
+{
+  "name": "colinas_do_pomar",
+  "climate": {
+    "temperature": 0.36,
+    "humidity": 0.21
+  },
+  "base_height": 195.8,
+  "ideal_height": 0.53,
+  "height_weight": 1.1,
+  "surface_block": "grama",
+  "subsurface_block": "terra_fertil",
+  "deep_block": "pedra",
+  "subsurface_depth": 10,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 5.0,
+      "frequency": 0.014,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 1.75,
+      "frequency": 0.042,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "chale_prado",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "casa_do_apicultor_prado",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "estufa_prado",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "poco_dos_desejos_prado",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "carroca_abandonada_prado",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "colmeia_silvestre_prado",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "arco_florido_cerejeira",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "aldeia_do_prado",
+      "chance_per_mille": 260,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "castelo_das_roseiras",
+      "chance_per_mille": 60,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "cripta_do_jardim",
+      "chance_per_mille": 80,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      1.15,
+      1.05,
+      0.78
+    ],
+    "foliage": [
+      1.06,
+      1.04,
+      0.84
+    ],
+    "water": [
+      1,
+      1,
+      1
+    ],
+    "sky": [
+      1.02,
+      1,
+      0.98
+    ],
+    "fog": {
+      "color": [
+        0.82,
+        0.8,
+        0.7
+      ],
+      "density": 0.006,
+      "base": 196,
+      "height": 12
+    }
+  },
+  "particles": [
+    {
+      "effect": "polen",
+      "density": 0.22,
+      "time_of_day": {
+        "from": 0.3,
+        "to": 0.74
+      }
+    },
+    {
+      "effect": "petalas",
+      "density": 0.06
+    }
+  ]
+}

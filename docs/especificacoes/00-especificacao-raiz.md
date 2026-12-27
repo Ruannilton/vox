@@ -164,7 +164,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 - **Mobs — Ciclo de vida (`mob-lifecycle`, `mob_lifecycle.rs`)**: `lifecycle` (filhote, adulto, idade máxima) e `reproduction` (par saciado, ninhada, intervalo e limite por área). Com `health` em zero o mob toca `death`, é removido e emite `vox:mob_died` com causa e autor. `commands.spawn_mob` e `VOX_CMD_SPAWN_MOB` criam mobs completos pelo SDK.
 - **Mobs — Ações e relações (`mob-behavior-actions`, `mob_ai/`, `mob_herd.rs`)**: 11 ações (`idle`, `wander`, `graze`, `flee`, `chase`, `attack`, `follow`, `drink`, `sleep`, `go_to`, `shelter`) escolhidas por urgência, com os componentes `vox:mob_predation`, `vox:mob_herd`, `vox:mob_needs` e `vox:mob_home`.
 - **Mobs — Água (`mob-aquatic-locomotion`, `mob_aquatic.rs`)**: `habitat` `land`, `water` ou `amphibious` e `vox:mob_aquatic_locomotion`. Peixe fora d'água morre; mob terrestre boia e procura a margem.
-- **Espécies do `core`**: `herbivore_pilot`, `raposa`, `morcego`, `peixe_prateado` e `sapo`, todas com regras de nascimento.
+- **Conteúdo do `core` (`core-living-world`, `tools/core_content/`)**: 18 biomas de superfície e 2 de caverna, 45 espécies, 829 blocos, casas, marcos, 3 vilas, 4 dungeons e 2 castelos, gerados por código. `mods/core/ecs/` tem 15 sistemas de interação (polinização, sementes, sucessão do solo, morte e queda de árvores, zeladores e defesas). `herbivore_pilot` não nasce mais no mundo. Guia: `docs/obsidian/conteudo-do-core.md`.
 
 ---
 

@@ -1,0 +1,8 @@
+{
+  "name": "enxaimel_cruzado",
+  "mesh": "builtin:cube",
+  "texture": "enxaimel_cruzado",
+  "tags": [
+    "flammable"
+  ]
+}

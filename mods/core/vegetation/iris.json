@@ -1,0 +1,26 @@
+{
+  "name": "iris",
+  "block": "iris",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "pantano_dos_salgueiros",
+    "bosque_de_cerejeiras",
+    "prado_florido",
+    "bosque_antigo"
+  ],
+  "density": 0.3,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ],
+  "water_distance": {
+    "max": 4
+  },
+  "priority": 30
+}

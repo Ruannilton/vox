@@ -1,0 +1,84 @@
+{
+  "name": "cripta_do_jardim_sala",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_creme",
+    "B": "tijolo_creme",
+    "C": "tijolo_musgosa",
+    "D": "velas"
+  },
+  "layers_y": [
+    [
+      "ABBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "CBBBBBBB",
+      "BBBBBAAB"
+    ],
+    [
+      "BBB..BAB",
+      "BAD...AB",
+      "B......B",
+      "........",
+      "........",
+      "B......B",
+      "AA...DAB",
+      "BBB..BAB"
+    ],
+    [
+      "ABA..BBB",
+      "BA....AB",
+      "B......B",
+      "........",
+      "........",
+      "B......B",
+      "BA....AB",
+      "BBB..CBC"
+    ],
+    [
+      "BAC..BBB",
+      "BA....AB",
+      "B......B",
+      "........",
+      "........",
+      "B......B",
+      "CA....AC",
+      "AAA..BBB"
+    ],
+    [
+      "ABBBBBBA",
+      "BA....AC",
+      "B......B",
+      "B......B",
+      "C......B",
+      "B......B",
+      "BA....AB",
+      "BBBBBBBB"
+    ],
+    [
+      "ABBCBBBB",
+      "BBBBBBBA",
+      "CBCBBBBC",
+      "AABBBBBB",
+      "BBCBBBBB",
+      "BCBBBBBB",
+      "BBBBBBBB",
+      "CBBBBBCA"
+    ]
+  ]
+}

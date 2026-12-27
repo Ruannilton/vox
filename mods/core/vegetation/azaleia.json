@@ -1,0 +1,31 @@
+{
+  "name": "azaleia",
+  "structure": "azaleia",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "bosque_de_cerejeiras",
+    "clareira_das_fadas",
+    "bosque_antigo"
+  ],
+  "density": 0.002,
+  "spacing": 9,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 9
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

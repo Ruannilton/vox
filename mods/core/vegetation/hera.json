@@ -1,0 +1,21 @@
+{
+  "name": "hera",
+  "block": "hera",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_antigo",
+    "serra_musgosa",
+    "bosque_de_cerejeiras"
+  ],
+  "density": 0.06,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

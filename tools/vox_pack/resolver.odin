@@ -7,6 +7,8 @@ import "core:slice"
 import "core:strings"
 import vpack "../vpack"
 
+BLOCK_COUNT_WARNING :: 3000
+
 EMPTY_FLUID_NAME :: "core:empty"
 WATER_FLUID_NAME :: "core:water"
 WATER_FLUID_ID :: 1
@@ -1501,6 +1503,14 @@ assign_block_ids :: proc(resolved: ^ResolvedPack, loaded_mods: []LoadedMod, prev
 		if block.assigned_id > max_assigned_id {
 			max_assigned_id = block.assigned_id
 		}
+	}
+
+	if len(resolved.blocks) > BLOCK_COUNT_WARNING {
+		fmt.eprintfln(
+			"vox-pack AVISO: {} blocos carregados; o formato aceita ate {}",
+			len(resolved.blocks),
+			vpack.MAX_BLOCK_ID,
+		)
 	}
 
 	resize(&resolved.block_id_order, int(max_assigned_id) + 1)

@@ -1,0 +1,83 @@
+{
+  "name": "labirinto_das_raizes_bifurcacao",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "musgo_denso",
+    "B": "terra_fertil",
+    "C": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "CCCCCCCC",
+      "ABCACCCA",
+      "CACCBCAB",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AACAACAB",
+      "ACAAAACC",
+      "CCBAACCC"
+    ],
+    [
+      "CCCCCBCC",
+      "CCCACCCA",
+      "CCACCCCA",
+      "........",
+      "........",
+      "AAC..BBC",
+      "BCC..ACB",
+      "CCC..CCC"
+    ],
+    [
+      "CCAACCCC",
+      "CCCCBCCC",
+      "ACCCACCC",
+      "........",
+      "........",
+      "CCC..CCC",
+      "CCC..CCC",
+      "CCC..CCC"
+    ],
+    [
+      "CCBCCACC",
+      "CCBCCCCC",
+      "BCACCCBC",
+      "........",
+      "........",
+      "ACC..CCC",
+      "CCC..CBC",
+      "CCC..CCC"
+    ],
+    [
+      "CCCCCBCC",
+      "CCACBCCC",
+      "ABACBCCB",
+      "ACCBCCCC",
+      "ACCACCAC",
+      "CCCCCACC",
+      "CACCACBC",
+      "CCCCCCCC"
+    ],
+    [
+      "CCCCCBCB",
+      "CBCACCCC",
+      "BCCACCBA",
+      "CCBCACCC",
+      "CCACCCCC",
+      "ACCCBCCC",
+      "CCCCCACC",
+      "CBCCCCAC"
+    ]
+  ]
+}

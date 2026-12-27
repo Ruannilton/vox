@@ -1,0 +1,20 @@
+{
+  "name": "petalas_caidas",
+  "block": "petalas_caidas",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_de_cerejeiras",
+    "clareira_das_fadas"
+  ],
+  "density": 0.28,
+  "group": {
+    "radius": 20,
+    "distance": 28,
+    "outside": 0.1
+  },
+  "soil": [
+    "#soil"
+  ]
+}

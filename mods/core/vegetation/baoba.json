@@ -1,0 +1,25 @@
+{
+  "name": "baoba",
+  "structure": "baoba",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "savana_dourada"
+  ],
+  "density": 0.0006,
+  "spacing": 26,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 14
+    }
+  ],
+  "priority": 200
+}

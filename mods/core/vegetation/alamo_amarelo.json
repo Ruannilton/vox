@@ -1,0 +1,29 @@
+{
+  "name": "alamo_amarelo",
+  "structure": "alamo_amarelo",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "bosque_outonal"
+  ],
+  "density": 0.0036,
+  "spacing": 7,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 7
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

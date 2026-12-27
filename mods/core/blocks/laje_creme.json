@@ -1,0 +1,9 @@
+{
+  "name": "laje_creme",
+  "mesh": "meshes/laje.json",
+  "texture": "tijolo_creme",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

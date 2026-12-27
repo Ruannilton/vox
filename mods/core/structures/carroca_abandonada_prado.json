@@ -1,0 +1,94 @@
+{
+  "name": "carroca_abandonada_prado",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    9,
+    4,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:camundongo",
+      "mean_interval_seconds": 160.0,
+      "max_nearby": 2
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "barril",
+    "B": "cerca_mel_x",
+    "C": "cesto_de_frutas",
+    "D": "cornflower",
+    "E": "dandelion",
+    "F": "grama",
+    "G": "hera",
+    "H": "oak_log",
+    "I": "oxeye_daisy",
+    "J": "poppy",
+    "K": "poste_mel",
+    "L": "short_grass",
+    "M": "tabuas_mel",
+    "N": "trevo",
+    "O": "trilha_batida",
+    "P": "vaso"
+  },
+  "layers_y": [
+    [
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "OOOOOOOOO",
+      "OOOOOOOOO",
+      "OOOOOOOOO",
+      "FFFFFFFFF",
+      "FFFFFFFFF"
+    ],
+    [
+      "J..D...JL",
+      ".EHL.EHD.",
+      "EG..E..ID",
+      "..K...KBB",
+      ".........",
+      ".......G.",
+      "J.H.EEHJD",
+      "L..NCLD.."
+    ],
+    [
+      ".........",
+      ".........",
+      "..MMMMM..",
+      "..MMMMM..",
+      "..MMMMM..",
+      "..MMMMM..",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      "..BBBBB..",
+      "...C.A...",
+      "...P.A...",
+      "..BB.BB..",
+      ".........",
+      "........."
+    ]
+  ]
+}

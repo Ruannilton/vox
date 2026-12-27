@@ -1,0 +1,79 @@
+{
+  "name": "circulo_de_cogumelos_fadas",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    11,
+    2,
+    11
+  ],
+  "anchor_offset": [
+    -5,
+    0,
+    -5
+  ],
+  "tags": [
+    "sacred"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:fada",
+      "mean_interval_seconds": 200.0,
+      "max_nearby": 2
+    },
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:cogumelinho",
+      "mean_interval_seconds": 160.0,
+      "max_nearby": 3
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cogumelo_lampada",
+    "B": "cogumelo_lilas",
+    "C": "cogumelo_luminoso",
+    "D": "cogumelo_mel",
+    "E": "flor_da_lua",
+    "F": "musgo_denso",
+    "G": "red_mushroom",
+    "H": "trevo",
+    "I": "violeta"
+  },
+  "layers_y": [
+    [
+      "....FFF....",
+      "..FFFFFFF..",
+      ".FFFFFFFFF.",
+      ".FFFFFFFFF.",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      ".FFFFFFFFF.",
+      ".FFFFFFFFF.",
+      "..FFFFFFF..",
+      "....FFF...."
+    ],
+    [
+      "......I....",
+      "....BHD....",
+      "...CE..G.H.",
+      ".G..H.E.IC.",
+      "......H....",
+      "ED.HIA...G.",
+      ".IEE.I..EH.",
+      ".BE....H.C.",
+      "..EC...BE..",
+      "..E.G.D....",
+      "....E......"
+    ]
+  ]
+}

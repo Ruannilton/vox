@@ -2229,6 +2229,7 @@ pub struct DependencyAssets {
     pub available: BTreeSet<String>,
     pub textures: BTreeMap<String, TextureAsset>,
     pub vmeshes: BTreeMap<String, MeshAsset>,
+    pub json_meshes: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -2521,6 +2522,25 @@ impl ModProject {
         }
     }
 
+    pub(crate) fn has_mesh(&self, reference: &str) -> bool {
+        if !reference.ends_with(".json") {
+            return self.find_mesh(reference).is_some();
+        }
+        match reference.split_once(':') {
+            Some((namespace, _)) if namespace != self.manifest.id => {
+                self.dependency_assets.json_meshes.contains(reference)
+            }
+            Some((_, path)) => self.has_own_json_mesh(path),
+            None => self.has_own_json_mesh(reference),
+        }
+    }
+
+    fn has_own_json_mesh(&self, path: &str) -> bool {
+        self.raw_json_meshes
+            .iter()
+            .any(|mesh| mesh.relative_path == path)
+    }
+
     fn is_unverifiable_reference(&self, reference: &str) -> bool {
         reference.split_once(':').is_some_and(|(namespace, _)| {
             self.manifest
@@ -2614,7 +2634,7 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
             });
         }
         if let BlockMeshSpec::Vmesh(path) = &block.mesh
-            && project.find_mesh(path).is_none()
+            && !project.has_mesh(path)
         {
             issues.push(missing_resource_issue(project, block, "malha", path));
         }

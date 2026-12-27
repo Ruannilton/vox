@@ -5,22 +5,26 @@
     "arvore"
   ],
   "biomes": [
-    "gelado",
-    "montanhoso"
+    "serra_musgosa",
+    "vale_nevado"
   ],
   "density": 0.0015,
   "spacing": 16,
-  "altitude": {
-    "min": 175,
-    "max": 235
-  },
+  "soil": [
+    "#soil"
+  ],
   "slope": {
     "max": 2.5
   },
   "avoid": [
     {
       "tag": "arvore",
-      "radius": 9
+      "radius": 14
     }
-  ]
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
 }

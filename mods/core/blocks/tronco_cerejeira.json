@@ -1,0 +1,13 @@
+{
+  "name": "tronco_cerejeira",
+  "mesh": "builtin:cube",
+  "texture": {
+    "sides": "tronco_cerejeira",
+    "top": "tronco_cerejeira_topo",
+    "bottom": "tronco_cerejeira_topo"
+  },
+  "tags": [
+    "log",
+    "flammable"
+  ]
+}

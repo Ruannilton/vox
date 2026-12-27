@@ -8,10 +8,10 @@ MOBS_FOLDER = Path(__file__).resolve().parents[2] / "mods/core/mobs"
 PICKS = 40_000
 TOLERANCE = 0.15
 SITES = (
-    ("planície de dia", {"layer": "surface", "biome": "planicies", "soil": "grama", "day": 0.5, "water": 40}),
-    ("planície à noite", {"layer": "surface", "biome": "planicies", "soil": "grama", "day": 0.9, "water": 40}),
-    ("pântano na margem", {"layer": "surface", "biome": "pantano", "soil": "podzol", "day": 0.5, "water": 3}),
-    ("água do pântano", {"layer": "water", "biome": "pantano", "soil": "", "day": 0.5, "water": 0}),
+    ("planície de dia", {"layer": "surface", "biome": "prado_florido", "soil": "grama", "day": 0.5, "water": 40}),
+    ("planície à noite", {"layer": "surface", "biome": "prado_florido", "soil": "grama", "day": 0.9, "water": 40}),
+    ("pântano na margem", {"layer": "surface", "biome": "pantano_dos_salgueiros", "soil": "lama_do_pantano", "day": 0.5, "water": 3}),
+    ("água do pântano", {"layer": "water", "biome": "pantano_dos_salgueiros", "soil": "", "day": 0.5, "water": 0}),
     ("caverna", {"layer": "cave", "biome": "gruta_de_musgo", "soil": "moss_block", "day": 0.5, "water": 40}),
 )
 
@@ -46,7 +46,7 @@ def accepts(rule, site):
         and ("biomes" not in rule or site["biome"] in rule["biomes"])
         and ("soil" not in rule or site["soil"] in rule["soil"])
         and ("time_of_day" not in rule or is_inside_day_range(site["day"], rule["time_of_day"]))
-        and (distance is None or distance["min"] <= site["water"] <= distance["max"])
+        and (distance is None or distance.get("min", 0) <= site["water"] <= distance.get("max", 32))
     )
 
 

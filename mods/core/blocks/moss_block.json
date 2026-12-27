@@ -1,5 +1,9 @@
 {
   "name": "moss_block",
   "mesh": "builtin:cube",
-  "texture": "moss_block"
+  "texture": "moss_block",
+  "tags": [
+    "fertile_soil",
+    "soil"
+  ]
 }

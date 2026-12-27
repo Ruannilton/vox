@@ -1,0 +1,21 @@
+{
+  "name": "sunflower",
+  "block": "sunflower",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "prado_florido",
+    "colinas_do_pomar",
+    "savana_dourada"
+  ],
+  "density": 0.04,
+  "soil": [
+    "#soil"
+  ],
+  "group": {
+    "radius": 9,
+    "distance": 46,
+    "outside": 0.02
+  }
+}

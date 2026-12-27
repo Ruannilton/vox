@@ -1,0 +1,49 @@
+{
+  "name": "cerejeira",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "log": "core:tronco_cerejeira",
+    "leaves": "core:folhas_cerejeira"
+  },
+  "params": {
+    "tree_style": 0.0,
+    "min_height": 6.0,
+    "max_height": 11.0,
+    "leaf_cluster_radius": 3.0,
+    "min_trunk_radius": 1.0,
+    "max_trunk_radius": 2.0,
+    "min_branches": 4.0,
+    "max_branches": 7.0,
+    "max_offset_xz": 11.0,
+    "max_offset_y": 19.0,
+    "canopy_start_frac": 0.4,
+    "sub_branch_chance": 0.5,
+    "root_chance": 0.3
+  },
+  "tags": [
+    "tree"
+  ],
+  "max_extents": [
+    23,
+    24,
+    23
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:cherry_sapling",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
+}

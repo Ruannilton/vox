@@ -1,0 +1,12 @@
+{
+  "name": "laje_mel",
+  "mesh": "meshes/laje.json",
+  "texture": "tabuas_mel",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "name": "pinhal_nevoento",
+  "climate": {
+    "temperature": -0.55,
+    "humidity": 0.46
+  },
+  "base_height": 185.6,
+  "ideal_height": 0.45,
+  "height_weight": 0.8,
+  "surface_block": "podzol",
+  "subsurface_block": "terra",
+  "deep_block": "pedra",
+  "subsurface_depth": 8,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 3.4,
+      "frequency": 0.022,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 1.19,
+      "frequency": 0.066,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "cabana_do_lenhador_serra",
+      "chance_per_mille": 6,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "torre_de_vigia_serra",
+      "chance_per_mille": 4,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "acampamento_serra",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "circulo_de_pedras_serra",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "masmorra",
+      "chance_per_mille": 160,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "gruta_de_cristal",
+      "chance_per_mille": 80,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "castelo_engolido",
+      "chance_per_mille": 40,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      0.78,
+      0.95,
+      0.92
+    ],
+    "foliage": [
+      0.78,
+      0.95,
+      0.9
+    ],
+    "water": [
+      0.92,
+      1,
+      1.03
+    ],
+    "sky": [
+      1,
+      1.01,
+      1.01
+    ],
+    "fog": {
+      "color": [
+        0.72,
+        0.8,
+        0.84
+      ],
+      "density": 0.024,
+      "base": 186,
+      "height": 16
+    }
+  },
+  "particles": [
+    {
+      "effect": "folhas",
+      "density": 0.05
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "janela_cerejeira_z",
+  "mesh": "meshes/vidraca_z.json",
+  "texture": "janela_cerejeira",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "transparent": true
+}

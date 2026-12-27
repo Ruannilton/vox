@@ -1,0 +1,122 @@
+{
+  "name": "bosque_de_cerejeiras",
+  "climate": {
+    "temperature": 0.01,
+    "humidity": 0.67
+  },
+  "base_height": 161.3,
+  "ideal_height": 0.26,
+  "height_weight": 0.8,
+  "surface_block": "grama",
+  "subsurface_block": "terra",
+  "deep_block": "pedra",
+  "subsurface_depth": 8,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 3.0,
+      "frequency": 0.018,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 1.05,
+      "frequency": 0.054,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "chale_cerejeira",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "casa_do_apicultor_cerejeira",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "arco_florido_cerejeira",
+      "chance_per_mille": 4,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "coreto_cerejeira",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "ponte_de_pedra_floresta",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "castelo_das_roseiras",
+      "chance_per_mille": 70,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "cripta_do_jardim",
+      "chance_per_mille": 160,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      1.02,
+      1.06,
+      0.9
+    ],
+    "foliage": [
+      1.0,
+      1.04,
+      0.92
+    ],
+    "water": [
+      1.0,
+      0.98,
+      1.05
+    ],
+    "sky": [
+      1.05,
+      0.98,
+      1.02
+    ],
+    "fog": {
+      "color": [
+        0.87,
+        0.77,
+        0.8
+      ],
+      "density": 0.01,
+      "base": 161,
+      "height": 12
+    }
+  },
+  "particles": [
+    {
+      "effect": "petalas",
+      "density": 0.4
+    },
+    {
+      "effect": "brilho_de_fada",
+      "density": 0.08,
+      "time_of_day": {
+        "from": 0.8,
+        "to": 0.22
+      }
+    }
+  ]
+}

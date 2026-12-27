@@ -1,0 +1,83 @@
+{
+  "name": "gruta_de_cristal_salao_canto",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cristal_suave",
+    "B": "pedra_ardosia",
+    "C": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "BBBBBBCB",
+      "BCCCCCCC",
+      "BCCCCCCC",
+      "BCCCCCCC",
+      "BCCCCCCC",
+      "BCCCCCCC",
+      "BCCCCCCC",
+      "BCCCCCCC"
+    ],
+    [
+      "BBCBBCCB",
+      "BA......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.....A.",
+      "B......."
+    ],
+    [
+      "BBBBBCBB",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "C......."
+    ],
+    [
+      "BBBBBBBB",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "C......."
+    ],
+    [
+      "BBBBBBBB",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B......."
+    ],
+    [
+      "BBBCBBBC",
+      "BBBBBBBB",
+      "CBBBBBBC",
+      "BCBBBBBB",
+      "BCBBBBCC",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB"
+    ]
+  ]
+}

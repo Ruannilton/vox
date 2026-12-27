@@ -1,0 +1,12 @@
+{
+  "name": "cadeira_leste",
+  "mesh": "meshes/cadeira_leste.json",
+  "texture": "mesa",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

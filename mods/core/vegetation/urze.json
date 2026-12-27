@@ -1,0 +1,21 @@
+{
+  "name": "urze",
+  "block": "urze",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "charneca_de_lavanda",
+    "serra_musgosa",
+    "pinhal_nevoento"
+  ],
+  "density": 0.22,
+  "group": {
+    "radius": 16,
+    "distance": 40,
+    "outside": 0.03
+  },
+  "soil": [
+    "#soil"
+  ]
+}

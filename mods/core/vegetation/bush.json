@@ -5,12 +5,15 @@
     "arbusto"
   ],
   "biomes": [
-    "planicies",
-    "planicies 2"
+    "prado_florido",
+    "colinas_do_pomar",
+    "bosque_antigo",
+    "savana_dourada",
+    "bosque_outonal"
   ],
   "density": 0.02,
   "soil": [
-    "grama"
+    "#soil"
   ],
   "spacing": 4,
   "priority": 30,

@@ -14,71 +14,70 @@
   ],
   "palette": {
     ".": "core:air",
-    "B": "stone_bricks",
-    "C": "cracked_stone_bricks",
-    "K": "cobblestone",
-    "M": "mossy_stone_bricks"
+    "A": "musgo_denso",
+    "B": "pedra_musgosa",
+    "C": "tijolo_musgosa"
   },
   "layers_y": [
     [
-      "BBBKKBBB",
-      "BBBKKBBB",
-      "BBBKKCBB",
-      "KKKKKKKK",
-      "KKKKKKKK",
-      "BBBKKBBB",
-      "BBBKKBBB",
-      "BBBKKBCB"
+      "CCCBBCCC",
+      "CCCBBCCC",
+      "CCCBBBCC",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "CCCBBCCC",
+      "CCCBBCCC",
+      "CCCBBCBC"
     ],
     [
-      "BBM..BBB",
-      "BMB..MBB",
-      "BCB..CBC",
+      "CCA..CCC",
+      "CAC..ACC",
+      "CBC..BCB",
       "........",
       "........",
-      "CBB..BBB",
-      "BBB..CBM",
-      "BMB..BCC"
+      "BCC..CCC",
+      "CCC..BCA",
+      "CAC..CBB"
     ],
     [
-      "BBM..BBB",
-      "BBB..BBB",
-      "BBC..BBC",
+      "CCA..CCC",
+      "CCC..CCC",
+      "CCB..CCB",
       "........",
       "........",
-      "BBB..BBB",
-      "BBB..BMB",
-      "BBB..BBB"
+      "CCC..CCC",
+      "CCC..CAC",
+      "CCC..CCC"
     ],
     [
-      "BMM..CBM",
-      "BBB..BMB",
-      "BBB..BBB",
+      "CAA..BCA",
+      "CCC..CAC",
+      "CCC..CCC",
       "........",
       "........",
-      "MBM..MBM",
-      "MMB..MCB",
-      "BBB..BBB"
+      "ACA..ACA",
+      "AAC..ABC",
+      "CCC..CCC"
     ],
     [
-      "BBBBBCCB",
-      "BBBMMBMB",
-      "CBBBBCBM",
-      "BBMMBBBM",
-      "BBBBBBMB",
-      "BBMCBBBB",
-      "BBBBMCMM",
-      "BMBBBBBB"
+      "CCCCCBBC",
+      "CCCAACAC",
+      "BCCCCBCA",
+      "CCAACCCA",
+      "CCCCCCAC",
+      "CCABCCCC",
+      "CCCCABAA",
+      "CACCCCCC"
     ],
     [
-      "BBBBBCBB",
-      "BMBCMMBB",
-      "CBBBBBBB",
-      "BCBBBBBB",
-      "BBBCBCCB",
-      "BBMMCBMM",
-      "BBBBMCCM",
-      "MBBBCBBB"
+      "CCCCCBCC",
+      "CACBAACC",
+      "BCCCCCCC",
+      "CBCCCCCC",
+      "CCCBCBBC",
+      "CCAABCAA",
+      "CCCCABBA",
+      "ACCCBCCC"
     ]
   ]
 }

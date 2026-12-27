@@ -1,0 +1,12 @@
+{
+  "name": "cumeeira_palha_x",
+  "mesh": "meshes/cumeeira_x.json",
+  "texture": "palha",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

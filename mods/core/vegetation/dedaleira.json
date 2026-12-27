@@ -1,0 +1,21 @@
+{
+  "name": "dedaleira",
+  "block": "dedaleira",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_antigo",
+    "bosque_de_cerejeiras",
+    "serra_musgosa"
+  ],
+  "density": 0.08,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

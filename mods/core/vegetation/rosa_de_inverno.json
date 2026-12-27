@@ -1,0 +1,19 @@
+{
+  "name": "rosa_de_inverno",
+  "block": "rosa_de_inverno",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "vale_nevado"
+  ],
+  "density": 0.04,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

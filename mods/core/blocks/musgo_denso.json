@@ -1,0 +1,12 @@
+{
+  "name": "musgo_denso",
+  "mesh": "builtin:cube",
+  "texture": "musgo_denso",
+  "tags": [
+    "soil",
+    "fertile_soil"
+  ],
+  "biome_tint": {
+    "kind": "grass"
+  }
+}

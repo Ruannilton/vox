@@ -5,12 +5,22 @@
     "rasteira"
   ],
   "biomes": [
-    "planicies",
-    "planicies 2"
+    "bosque_antigo",
+    "bosque_de_betulas",
+    "bosque_de_cerejeiras",
+    "bosque_outonal",
+    "clareira_das_fadas",
+    "floresta_de_cogumelos",
+    "prado_florido",
+    "colinas_do_pomar",
+    "charneca_de_lavanda",
+    "pantano_dos_salgueiros",
+    "serra_musgosa",
+    "pinhal_nevoento"
   ],
   "density": 0.4,
   "soil": [
-    "grama"
+    "#soil"
   ],
   "group": {
     "radius": 26,

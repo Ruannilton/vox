@@ -1,0 +1,20 @@
+{
+  "name": "samambaia_dourada",
+  "block": "samambaia_dourada",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_outonal",
+    "savana_dourada"
+  ],
+  "density": 0.12,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

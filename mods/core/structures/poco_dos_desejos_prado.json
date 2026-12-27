@@ -1,0 +1,113 @@
+{
+  "name": "poco_dos_desejos_prado",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    9,
+    6,
+    9
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "palette": {
+    ".": "core:air",
+    "A": "cornflower",
+    "B": "cristal_suave",
+    "C": "cumeeira_palha_x",
+    "D": "dandelion",
+    "E": "floreira_x",
+    "F": "grama",
+    "G": "lanterna_suspensa",
+    "H": "oxeye_daisy",
+    "I": "poppy",
+    "J": "poste_mel",
+    "K": "short_grass",
+    "L": "tabuas_mel",
+    "M": "telhado_palha_norte",
+    "N": "telhado_palha_sul",
+    "O": "tijolo_creme",
+    "P": "trilha_batida",
+    "Q": "vaso"
+  },
+  "layers_y": [
+    [
+      "FFFPPPFFF",
+      "FFPPPPPFF",
+      "FPPPPPPPF",
+      "PPPOOOPPP",
+      "PPPOOOPPP",
+      "PPPOOOPPP",
+      "FPPPPPPPF",
+      "FFPPPPPFF",
+      "FFFPPPFFF"
+    ],
+    [
+      "IKI...HK.",
+      "DI.....D.",
+      "A.Q...Q..",
+      "...OOO...",
+      "...OBO...",
+      "...OOO...",
+      "I..E.E...",
+      ".H.....HA",
+      "I.....DK."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "...J.J...",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "...JGJ...",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      "..NNNNN..",
+      "..LLLLL..",
+      "..MMMMM..",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "..CCCCC..",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ]
+  ]
+}

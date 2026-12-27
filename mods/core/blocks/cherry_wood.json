@@ -5,5 +5,8 @@
     "top": "cherry_log",
     "sides": "cherry_log",
     "bottom": "cherry_log"
-  }
+  },
+  "tags": [
+    "log"
+  ]
 }

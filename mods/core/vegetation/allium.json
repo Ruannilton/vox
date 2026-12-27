@@ -1,0 +1,20 @@
+{
+  "name": "allium",
+  "block": "allium",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "prado_florido",
+    "charneca_de_lavanda"
+  ],
+  "density": 0.07,
+  "soil": [
+    "#soil"
+  ],
+  "group": {
+    "radius": 9,
+    "distance": 46,
+    "outside": 0.02
+  }
+}

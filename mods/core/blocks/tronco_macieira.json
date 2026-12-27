@@ -1,0 +1,13 @@
+{
+  "name": "tronco_macieira",
+  "mesh": "builtin:cube",
+  "texture": {
+    "sides": "tronco_macieira",
+    "top": "tronco_macieira_topo",
+    "bottom": "tronco_macieira_topo"
+  },
+  "tags": [
+    "log",
+    "flammable"
+  ]
+}

@@ -1,0 +1,26 @@
+PRADO = "prado_florido"
+ANTIGO = "bosque_antigo"
+BETULAS = "bosque_de_betulas"
+CEREJEIRAS = "bosque_de_cerejeiras"
+OUTONAL = "bosque_outonal"
+FADAS = "clareira_das_fadas"
+COGUMELOS = "floresta_de_cogumelos"
+PINHAL = "pinhal_nevoento"
+POMAR = "colinas_do_pomar"
+LAVANDA = "charneca_de_lavanda"
+PANTANO = "pantano_dos_salgueiros"
+SAVANA = "savana_dourada"
+DESERTO = "deserto_florido"
+SERRA = "serra_musgosa"
+VALE = "vale_nevado"
+GELEIRA = "geleira_azul"
+PRAIA = "praia_das_conchas"
+MAR = "mar_de_algas"
+
+FORESTS = [ANTIGO, BETULAS, CEREJEIRAS, OUTONAL, FADAS, COGUMELOS]
+MEADOWS = [PRADO, POMAR, LAVANDA]
+MILD = FORESTS + MEADOWS
+COLD = [PINHAL, VALE, SERRA]
+WARM = [SAVANA, DESERTO]
+GREEN_LAND = MILD + COLD + [PANTANO, SAVANA]
+LAND = GREEN_LAND + [DESERTO, PRAIA]

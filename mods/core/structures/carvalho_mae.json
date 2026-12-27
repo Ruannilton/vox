@@ -1,0 +1,53 @@
+{
+  "name": "carvalho_mae",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "log": "core:tronco_mae",
+    "leaves": "core:folhas_mae",
+    "vines": "core:barba_de_velho",
+    "accent": "core:folhas_mae_luminosas"
+  },
+  "params": {
+    "tree_style": 10.0,
+    "min_height": 20.0,
+    "max_height": 25.0,
+    "leaf_cluster_radius": 5.0,
+    "min_trunk_radius": 3.0,
+    "max_trunk_radius": 3.0,
+    "min_branches": 9.0,
+    "max_branches": 12.0,
+    "max_offset_xz": 15.0,
+    "max_offset_y": 33.0,
+    "canopy_start_frac": 0.42,
+    "vine_length": 6.0,
+    "vine_chance": 0.12,
+    "use_vine_block": 1.0,
+    "accent_chance": 0.015
+  },
+  "tags": [
+    "tree"
+  ],
+  "max_extents": [
+    31,
+    38,
+    31
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:muda_carvalho_mae",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 7200.0
+    }
+  ]
+}

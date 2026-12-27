@@ -1,0 +1,10 @@
+{
+  "name": "folhas_baoba",
+  "mesh": "builtin:cube",
+  "texture": "folhas_baoba",
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "leaves"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "portao_mel_z",
+  "mesh": "meshes/portao_z.json",
+  "texture": "tabuas_mel",
+  "solid": false,
+  "tags": [
+    "flammable"
+  ]
+}

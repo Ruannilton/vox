@@ -1,0 +1,84 @@
+{
+  "name": "labirinto_das_raizes_escada_topo",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cogumelo_lampada",
+    "B": "musgo_denso",
+    "C": "terra_fertil",
+    "D": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "BDDBDDDD",
+      "CB.....D",
+      "DB.....B",
+      "DBBBBBBB",
+      "DBBBBBBB",
+      "CBBBBBBD",
+      "DBBBBBBD",
+      "DDDDCCDD"
+    ],
+    [
+      "BDDDBDDD",
+      "D......D",
+      "D......D",
+      "B.......",
+      "D.......",
+      "D......D",
+      "D.....AC",
+      "DDCDDBDD"
+    ],
+    [
+      "DDDDDDDD",
+      "D......D",
+      "B......B",
+      "D.......",
+      "D.......",
+      "D......D",
+      "D......D",
+      "DBDDDDBD"
+    ],
+    [
+      "DDBDDDBD",
+      "D......D",
+      "D......D",
+      "D.......",
+      "D.......",
+      "C......B",
+      "D......D",
+      "CDDDCBDD"
+    ],
+    [
+      "DDDDCDDD",
+      "B......D",
+      "D......D",
+      "D......D",
+      "D......D",
+      "D......D",
+      "D......B",
+      "BDDBDDDD"
+    ],
+    [
+      "DDDDDDDD",
+      "DDDDDDBD",
+      "DDDDBCDB",
+      "BBDBCCDC",
+      "DDDDDDDD",
+      "DDDCDBCC",
+      "DBDDDDDD",
+      "DDCBDDDB"
+    ]
+  ]
+}

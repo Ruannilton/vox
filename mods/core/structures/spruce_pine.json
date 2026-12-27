@@ -31,5 +31,18 @@
     "root_chance": 0.44999998807907104,
     "tier_spacing": 2.5999999046325684,
     "tree_style": 1.0
-  }
+  },
+  "tags": [
+    "tree"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:spruce_sapling",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
 }

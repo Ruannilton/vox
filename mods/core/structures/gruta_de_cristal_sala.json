@@ -1,0 +1,83 @@
+{
+  "name": "gruta_de_cristal_sala",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cristal_suave",
+    "B": "pedra_ardosia",
+    "C": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "CBBCCBBB",
+      "BCCCCCCB",
+      "BCCCCCCB",
+      "CCCCCCCC",
+      "CCCCCCCC",
+      "BCCCCCCB",
+      "BCCCCCCB",
+      "BBBCCCCB"
+    ],
+    [
+      "BBB..BCB",
+      "BCA...CB",
+      "B......B",
+      "........",
+      "........",
+      "B......B",
+      "CC...ACB",
+      "BBB..BCB"
+    ],
+    [
+      "CBC..BBB",
+      "BC....CB",
+      "B......B",
+      "........",
+      "........",
+      "B......B",
+      "BC....CB",
+      "BBB..BBB"
+    ],
+    [
+      "BCB..BBB",
+      "BC....CB",
+      "B......B",
+      "........",
+      "........",
+      "B......B",
+      "BC....CB",
+      "CCC..BBB"
+    ],
+    [
+      "CBBBBBBC",
+      "BC....CB",
+      "B......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "BC....CB",
+      "BBBBBBBB"
+    ],
+    [
+      "CBBBBBBB",
+      "BBBBBBBC",
+      "BBBBBBBB",
+      "CCBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBC"
+    ]
+  ]
+}

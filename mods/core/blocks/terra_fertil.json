@@ -1,0 +1,9 @@
+{
+  "name": "terra_fertil",
+  "mesh": "builtin:cube",
+  "texture": "terra_fertil",
+  "tags": [
+    "soil",
+    "fertile_soil"
+  ]
+}

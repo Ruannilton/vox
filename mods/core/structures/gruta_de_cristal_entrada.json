@@ -1,0 +1,83 @@
+{
+  "name": "gruta_de_cristal_entrada",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cristal_suave",
+    "B": "pedra_ardosia",
+    "C": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "BBBBBBBB",
+      "BC.....B",
+      "BC.....B",
+      "BCCCCCCC",
+      "BCCCCCCC",
+      "BCCCCCCB",
+      "BCCCCCCB",
+      "BBBBBBBB"
+    ],
+    [
+      "BCBCBBBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "B......C",
+      "C.....AB",
+      "BBBBCBBB"
+    ],
+    [
+      "BBBBBBBB",
+      "B......C",
+      "B......B",
+      "B.......",
+      "B.......",
+      "B......B",
+      "B......B",
+      "BBBBBCBB"
+    ],
+    [
+      "BBBBBBBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "B......C",
+      "B......B",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBBBBBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "B......B",
+      "B......B",
+      "BBBBBBBB"
+    ],
+    [
+      "B.C.C.B.",
+      ".......B",
+      "B.......",
+      ".......B",
+      "B......B",
+      ".......B",
+      "B.......",
+      ".B.C.B.B"
+    ]
+  ]
+}

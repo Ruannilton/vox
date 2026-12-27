@@ -1,0 +1,12 @@
+{
+  "name": "ninho",
+  "mesh": "meshes/ninho.json",
+  "texture": "ninho",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "shelter"
+  ]
+}

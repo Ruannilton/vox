@@ -1,0 +1,83 @@
+{
+  "name": "cripta_do_jardim_corredor",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_creme",
+    "B": "tijolo_creme",
+    "C": "tijolo_musgosa"
+  },
+  "layers_y": [
+    [
+      "BBABBACB",
+      "BCBBBABB",
+      "ABBBCBBC",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBCCBB",
+      "BBCBBBBB"
+    ],
+    [
+      "BBBACBBB",
+      "BBBCBBBB",
+      "BCBCABBB",
+      "........",
+      "........",
+      "ABBABCBB",
+      "BBBBBBAB",
+      "BBCCBBBB"
+    ],
+    [
+      "ABBBBCCB",
+      "BAABBBBB",
+      "BABBBBBB",
+      "........",
+      "........",
+      "BBBBBABB",
+      "CBACBCBB",
+      "BBBBABCA"
+    ],
+    [
+      "BABBBBBB",
+      "BBBBBBBB",
+      "BACBBCBB",
+      "........",
+      "........",
+      "BBBBBBBA",
+      "BBBBBCAB",
+      "ABBBBBBB"
+    ],
+    [
+      "BBBCBBBB",
+      "CBBBBABB",
+      "CBBBBCBB",
+      "BBBBBCBB",
+      "BBBBBBCB",
+      "BBBBAABB",
+      "BBBBBBCB",
+      "CCCBBBBA"
+    ],
+    [
+      "BBBCBCAC",
+      "BBBBCBBB",
+      "BBBBCBBA",
+      "BABBBBBB",
+      "BBBBBBBB",
+      "BBCCBBBB",
+      "BABBBBBB",
+      "BBCBBBAA"
+    ]
+  ]
+}

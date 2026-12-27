@@ -1,0 +1,22 @@
+{
+  "name": "cogumelo_mel",
+  "block": "cogumelo_mel",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_outonal",
+    "floresta_de_cogumelos",
+    "bosque_antigo",
+    "pinhal_nevoento"
+  ],
+  "density": 0.06,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

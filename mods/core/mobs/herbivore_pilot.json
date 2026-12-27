@@ -77,31 +77,21 @@
     "max_per_area": 12,
     "area_radius": 48
   },
-  "spawn": [
-    {
-      "biomes": [
-        "planicies",
-        "planicies 2",
-        "montanhoso"
-      ],
-      "soil": [
-        "grama"
-      ],
-      "group": {
-        "min": 2,
-        "max": 4
-      },
-      "weight": 10,
-      "max_per_area": 10,
-      "area_radius": 96
-    }
-  ],
+  "spawn": [],
   "particles": [
     {
       "effect": "polen",
       "rate": 0.8,
-      "offset": [0, 0.6, 0],
-      "area": [0.8, 0.6, 0.8],
+      "offset": [
+        0,
+        0.6,
+        0
+      ],
+      "area": [
+        0.8,
+        0.6,
+        0.8
+      ],
       "time_of_day": {
         "from": 0.3,
         "to": 0.74

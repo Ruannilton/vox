@@ -1,0 +1,12 @@
+{
+  "name": "escada_cerejeira_oeste",
+  "mesh": "meshes/escada_oeste.json",
+  "texture": "tabuas_cerejeira",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

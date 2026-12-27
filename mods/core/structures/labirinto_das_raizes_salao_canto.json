@@ -1,0 +1,86 @@
+{
+  "name": "labirinto_das_raizes_salao_canto",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "barba_de_velho",
+    "B": "cogumelo_lampada",
+    "C": "musgo_denso",
+    "D": "ninho",
+    "E": "terra_fertil",
+    "F": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "FCFFFFEF",
+      "FCCCCCCC",
+      "FCCCCCCC",
+      "FCCCCCCC",
+      "FCCCCCCC",
+      "CCCCCCCC",
+      "FCCCCCCC",
+      "FCCCCCCC"
+    ],
+    [
+      "CFEFCEEF",
+      "FB....D.",
+      "C.......",
+      "F.......",
+      "F.......",
+      "C.......",
+      "C.......",
+      "F......."
+    ],
+    [
+      "CFFFCEFF",
+      "C.......",
+      "F.......",
+      "F.......",
+      "F.......",
+      "F.......",
+      "F.......",
+      "E......."
+    ],
+    [
+      "FFFFFFFF",
+      "F.......",
+      "F.......",
+      "F.......",
+      "C.......",
+      "F.......",
+      "F.......",
+      "E......."
+    ],
+    [
+      "FFFFFFCF",
+      "FA....A.",
+      "F.......",
+      "C.......",
+      "F.......",
+      "F.......",
+      "C.......",
+      "F......."
+    ],
+    [
+      "FFFEFFFE",
+      "FCFFFFFF",
+      "EFFFFFFE",
+      "FECCFFFF",
+      "FEFCFFEE",
+      "FFFFCCCF",
+      "FFFFCFFF",
+      "FCFCFCFC"
+    ]
+  ]
+}

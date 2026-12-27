@@ -1,0 +1,169 @@
+{
+  "name": "colmeia_silvestre_prado",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    9,
+    11,
+    9
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "tags": [
+    "home"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:abelha",
+      "mean_interval_seconds": 50.0,
+      "max_nearby": 6
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "colmeia_de_palha",
+    "B": "cornflower",
+    "C": "dandelion",
+    "D": "grama",
+    "E": "oak_leaves",
+    "F": "oak_log",
+    "G": "oxeye_daisy",
+    "H": "poppy",
+    "I": "short_grass",
+    "J": "trevo"
+  },
+  "layers_y": [
+    [
+      "DDDDDDDDD",
+      "DDDDDDDDD",
+      "DDDDDDDDD",
+      "DDDDDDDDD",
+      "DDDDFDDDD",
+      "DDDDDDDDD",
+      "DDDDDDDDD",
+      "DDDDDDDDD",
+      "DDDDDDDDD"
+    ],
+    [
+      "IGH.BHCIJ",
+      "GHJBBI.H.",
+      "H.JCCCG.J",
+      "BG.GGCB..",
+      "B.J.FHJ..",
+      "CHCCJHJCB",
+      "...I....J",
+      "C..IIIG.C",
+      ".BC.CCBHJ"
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....F....",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....F....",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....F.A..",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "...AFFF..",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      "...EEE...",
+      "...EFEE..",
+      "...EEE...",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      "...EEE...",
+      "..EEEEE..",
+      ".EEEEEE..",
+      ".EEEFEEE.",
+      "..EEEEEE.",
+      "..EEEEE..",
+      "....EE...",
+      "........."
+    ],
+    [
+      ".........",
+      "...EEEE..",
+      "..EEEEEE.",
+      ".EEEEEEE.",
+      ".EEEEEEE.",
+      ".EEEEEEE.",
+      ".EEEEEE..",
+      "...EEE...",
+      "........."
+    ],
+    [
+      ".........",
+      "...EEE...",
+      "..EEEEE..",
+      ".EEEEEE..",
+      ".EEEEEEE.",
+      ".EEEEEEE.",
+      "..EEEEE..",
+      "....E....",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      "....E....",
+      "...EEE...",
+      "..EEEE...",
+      "...EEE...",
+      ".........",
+      ".........",
+      "........."
+    ]
+  ]
+}

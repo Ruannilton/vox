@@ -1,0 +1,84 @@
+{
+  "name": "labirinto_das_raizes_entrada",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cogumelo_lampada",
+    "B": "musgo_denso",
+    "C": "terra_fertil",
+    "D": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "DDDDDBBD",
+      "DB.....D",
+      "DB.....D",
+      "DBBBBBBB",
+      "DBBBBBBB",
+      "DBBBBBBD",
+      "DBBBBBBD",
+      "DDDDBDDD"
+    ],
+    [
+      "DCDCDBDD",
+      "D......D",
+      "D......D",
+      "D.......",
+      "D.......",
+      "D......C",
+      "C.....AD",
+      "DBBDCDDD"
+    ],
+    [
+      "DDDDDDDD",
+      "D......C",
+      "D......D",
+      "D.......",
+      "B.......",
+      "B......D",
+      "B......D",
+      "DDDBDCDB"
+    ],
+    [
+      "DDDDDDDD",
+      "D......D",
+      "D......D",
+      "D.......",
+      "D.......",
+      "B......C",
+      "D......D",
+      "DDDDDDDD"
+    ],
+    [
+      "DDDBDDDB",
+      "D......D",
+      "D......B",
+      "D.......",
+      "D.......",
+      "D......D",
+      "D......D",
+      "DBDDDDDD"
+    ],
+    [
+      "D.C.C.B.",
+      ".......D",
+      "D.......",
+      ".......D",
+      "B......D",
+      ".......B",
+      "D.......",
+      ".D.C.D.D"
+    ]
+  ]
+}

@@ -34,5 +34,18 @@
     "tree_style": 2.0,
     "vine_chance": 0.41999998688697815,
     "vine_length": 6.0
-  }
+  },
+  "tags": [
+    "tree"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:muda_salgueiro",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
 }

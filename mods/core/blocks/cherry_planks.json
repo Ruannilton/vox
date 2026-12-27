@@ -1,5 +1,8 @@
 {
   "name": "cherry_planks",
   "mesh": "builtin:cube",
-  "texture": "cherry_planks"
+  "texture": "cherry_planks",
+  "tags": [
+    "flammable"
+  ]
 }

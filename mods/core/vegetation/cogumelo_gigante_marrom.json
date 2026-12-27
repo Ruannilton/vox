@@ -1,0 +1,29 @@
+{
+  "name": "cogumelo_gigante_marrom",
+  "structure": "cogumelo_gigante_marrom",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "floresta_de_cogumelos"
+  ],
+  "density": 0.004,
+  "spacing": 11,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 11
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

@@ -5,5 +5,8 @@
     "top": "poplar_log_top",
     "sides": "poplar_log",
     "bottom": "poplar_log_top"
-  }
+  },
+  "tags": [
+    "log"
+  ]
 }

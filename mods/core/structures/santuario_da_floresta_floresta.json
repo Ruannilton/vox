@@ -1,0 +1,164 @@
+{
+  "name": "santuario_da_floresta_floresta",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    13,
+    7,
+    13
+  ],
+  "anchor_offset": [
+    -6,
+    0,
+    -6
+  ],
+  "tags": [
+    "sacred"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:espirito_da_floresta",
+      "mean_interval_seconds": 400.0,
+      "max_nearby": 1
+    },
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:fada",
+      "mean_interval_seconds": 260.0,
+      "max_nearby": 1
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "campanula",
+    "B": "fern",
+    "C": "flor_da_lua",
+    "D": "folhas_mae",
+    "E": "folhas_mae_luminosas",
+    "F": "hera",
+    "G": "laje_musgosa",
+    "H": "musgo_denso",
+    "I": "pilar_musgosa",
+    "J": "tijolo_musgosa",
+    "K": "trevo",
+    "L": "tronco_mae",
+    "M": "vaso",
+    "N": "velas",
+    "O": "violeta"
+  },
+  "layers_y": [
+    [
+      ".....HHH.....",
+      "...HHHHHHH...",
+      "..HHHJJJHHH..",
+      ".HHHJJJJJHHH.",
+      ".HHJJJJJJJHH.",
+      "HHJJJJJJJJJHH",
+      "HHJJJJJJJJJHH",
+      "HHJJJJJJJJJHH",
+      ".HHJJJJJJJHH.",
+      ".HHHJJJJJHHH.",
+      "..HHHJJJHHH..",
+      "...HHHHHHH...",
+      ".....HHH....."
+    ],
+    [
+      "......KA.....",
+      "...BB...KB...",
+      "....A...OO...",
+      "....I...I....",
+      "..B.FGGG.....",
+      "OC..GGGGG..BK",
+      "..I.NGLGN.IAK",
+      ".B..GGGGG.FC.",
+      ".....MGM...B.",
+      ".O..I...I.OA.",
+      "..K.F...KOB..",
+      "...A..AA.....",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      "....I...I....",
+      ".............",
+      ".............",
+      "..I...L...I..",
+      ".............",
+      ".............",
+      "....I...I....",
+      ".............",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      "....I...I....",
+      ".............",
+      ".............",
+      "..I...E...I..",
+      ".............",
+      ".............",
+      "....I...I....",
+      ".............",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      "....J...J....",
+      ".............",
+      ".............",
+      "..J.......J..",
+      ".............",
+      ".............",
+      "....J...J....",
+      ".............",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      "....JJJJJ....",
+      "...JJ...JJ...",
+      "..JJ.....JJ..",
+      "..J.......J..",
+      "..J.......J..",
+      "..J.......J..",
+      "..JJ.....JJ..",
+      "...JJ...JJ...",
+      "....JJJJJ....",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      "....DDDDD....",
+      "...DDDDDDD...",
+      "..DDD...DDD..",
+      "..DD.....DD..",
+      "..DD.....DD..",
+      "..DD.....DD..",
+      "..DDD...DDD..",
+      "...DDDDDDD...",
+      "....DDDDD....",
+      ".............",
+      "............."
+    ]
+  ]
+}

@@ -1,5 +1,8 @@
 {
   "name": "pale_moss_block",
   "mesh": "builtin:cube",
-  "texture": "pale_moss_block"
+  "texture": "pale_moss_block",
+  "tags": [
+    "soil"
+  ]
 }
