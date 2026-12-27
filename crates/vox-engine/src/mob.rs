@@ -586,7 +586,7 @@ impl MobSpeciesSpec {
             return self.habitat == MobHabitat::Land;
         };
         let body_height = (self.half_extents.y * 2.0).ceil().max(1.0) as i32;
-        fluid.is_water_known()
+        fluid.is_water_known(feet_voxel)
             && (0..body_height).all(|offset| {
                 let voxel = [feet_voxel[0], feet_voxel[1] + offset, feet_voxel[2]];
                 self.habitat.accepts_water(fluid.sample_at(voxel).mass > 0)
@@ -1727,8 +1727,9 @@ mod tests {
         world.insert_resource(collider_cache);
         world.insert_resource(MirrorHandle(Arc::new(RwLock::new(mirror))));
         let fluid = Arc::new(FluidBridge::new());
-        if let Some(surface_y) = water_surface_y {
-            fluid.publish_uniform_water(surface_y);
+        match water_surface_y {
+            Some(surface_y) => fluid.publish_uniform_water(surface_y),
+            None => fluid.mark_water_streamed(),
         }
         world.insert_resource(FluidHandle(fluid));
         world.spawn((

@@ -511,6 +511,14 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn hydrology_window_reach(&self) -> u32 {
+        crate::hydrology_window_reach(self.full_radius_unload.max(self.lod_radius_coarse_unload))
+    }
+
+    pub fn hydrology_window_side(&self) -> u32 {
+        crate::hydrology_window_side(self.hydrology_window_reach())
+    }
+
     pub fn load(config_path: Option<&Path>) -> Result<Self, ConfigError> {
         let target_path = config_path.unwrap_or_else(|| Path::new(CONFIG_DEFAULT_PATH));
         let mut configuration = Config::default();
@@ -1587,8 +1595,9 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
             * (8 + (configuration.fluid_gpu_slots.min(visible as u32) as u64) * 4096)
             * 4;
         let micro_ring_bytes = (configuration.fluid_micro_particle_capacity as u64) * 32;
-        let hydrology_tiles_bytes = 16 * 128 * 128 * 8;
-        let settled_surfaces_bytes = crate::SETTLED_SURFACES_BYTES;
+        let hydrology_side = configuration.hydrology_window_side();
+        let hydrology_tiles_bytes = crate::hydrology_tiles_bytes(hydrology_side);
+        let settled_surfaces_bytes = crate::settled_surfaces_bytes(hydrology_side);
         meso_pool_bytes
             + meso_wq_bytes
             + micro_ring_bytes

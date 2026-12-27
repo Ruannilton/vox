@@ -1859,8 +1859,7 @@
           <p>Estes pontos são conhecidos e estão no backlog do projeto:</p>
 
           <ul>
-            <li>A água gerada existe até <code>1.024</code> blocos da origem do mundo (<code>BLK-61</code>).</li>
-            <li>Corpos com mais de <code>32.768</code> células não passam pelo nivelamento automático (<code>BLK-62</code>).</li>
+            <li>Rios e lagos terminam em margem a cada <code>2.048</code> blocos, na divisa entre as áreas calculadas separadamente.</li>
             <li>A queda-d'água entre os patamares de um rio ainda não aparece (<code>BLK-60</code>).</li>
           </ul>
         </section>
@@ -1899,9 +1898,9 @@
 }</pre>
           </div>
 
-          <div class="callout is-amber">
-            <span class="callout-title">Cuidado ao adicionar um segundo líquido</span>
-            <p>A geração do mundo sempre usa o líquido de número <code>1</code>, e hoje o <code>vox-pack</code> não garante que esse número seja da água quando o pacote tem outros líquidos. No pacote usado para testar os exemplos deste guia, a lava ficou com o número <code>1</code> e a água com o <code>2</code>. Use líquidos próprios só para experimentar, até o <code>BLK-72</code> ser resolvido.</p>
+          <div class="callout">
+            <span class="callout-title">Mais de um líquido no mesmo pacote</span>
+            <p>A água (<code>core:water</code>) tem sempre o número <code>1</code>, que a geração do mundo usa. Os outros líquidos recebem números a partir do <code>2</code>, guardados no <code>game.idmap.json</code> para não mudarem entre montagens.</p>
           </div>
         </section>
 

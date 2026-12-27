@@ -567,9 +567,11 @@ Capacidades derivadas (log de config efetiva): `coarse_visible_capacity = esfera
 
 Bindings 34–39 do set 0 (jobs, occupancy, materiais u16, headers, ring de visíveis, fila). Geração `lod_generate` (compute, timeline de semaphore própria do coarse, lotes/`chunks_per_batch` compartilhados na worker); fila `build_coarse_work_queue`/`finalize_coarse_work_queue` e mesh `build_coarse_region_mesh` no `lod.slang`, com fragment full compartilhado. Convenção de push constants do coarse: `batch_job_offset` = base do ring de visíveis (entradas), `edit_job_offset` = base da fatia da fila do frame (words), nos passes compute e gráfico. Greedy por região 2³ com teto por construção (48 quads = 192v/96t ≤ 256/192); posições múltiplas de 4 u, `uv=(-1,-1)` (triplanar), `block_id` real.
 
+Blocos recortados (`TRANSPARENT`, sólidos, sem `TRANSLUCENT`, `FULL_CUBE`) ocupam a célula a partir de `COARSE_CUTOUT_MIN_VOXELS = 6` voxels. A regra é a mesma em `lod_block_coverage` (GPU) e `coarse_coverage` (CPU). O bit `19` de `MeshVertex.transition` marca a malha coarse e desliga o descarte por alfa em `shade_voxel`, porque a face do terreno atrás da célula já foi removida. Na palavra de `coarse_stamp_cells`, o bit `9` faz o stamp escrever só em célula vazia; as folhas o usam para não trocar o material do terreno.
+
 ### 17.3 Transição, E1 e fallback
 
-Transição: máquina na worker (`coarse_lod_update_transitions` antes dos dois publishes); início só com full RENDERABLE + coarse CACHED; peso 0..255 recomputado por frame (republish forçado durante a janela) e gravado nos rings por `frame_index`; Bayer 4×4 complementar idêntico no pre-pass e no principal; reversão na banda reinicia o sentido oposto mantendo o progresso; teleporte/recenter (salto > `radius_full`) cancela todas. E1: feedback `applied>0` marca dirty por job; regen em **slot novo** agregando do slot full (edições materializadas), swap atômico + aposentadoria gráfica; se o full some durante a regen, fallback worldgen (edição pode se perder nessa janela — registrado); edição coarse-only fica pendente no E1 com contador/log stale, sem escrita direta nas células.
+Transição: máquina na worker (`coarse_lod_update_transitions` antes dos dois publishes); início só com full RENDERABLE + coarse CACHED; peso 0..255 recomputado por frame (republish forçado durante a janela) e gravado nos rings por `frame_index`; Bayer 4×4 complementar idêntico no pre-pass e no principal; reversão na banda reinicia o sentido oposto mantendo o progresso; teleporte/recenter (salto > `radius_full`) cancela todas. E1: feedback `applied>0` marca dirty por job; regen em **slot novo** agregando do slot full (edições materializadas), swap atômico + aposentadoria gráfica; a origem é escolhida no envio do lote: slot full, vazio ou, se o full já foi descarregado, worldgen com a máscara de alterações (`COARSE_EDIT_MASK_WORDS_PER_JOB = 1.024` palavras por job, no fim do binding `49`); o slot full lido só é liberado depois do lote (`RetiringSlot.release_coarse_value`); edição coarse-only fica pendente no E1 com contador/log stale, sem escrita direta nas células.
 
 ### 17.4 Instrumentação e debug
 
@@ -608,7 +610,7 @@ Para evitar enviar para os mesh shaders geometria oculta atrás de montanhas e p
 - **`BlockDefinition` (80 B):** `emitter_def_index` @40 (`0` = não emissor; `1..255` em `light_emitter_definitions` Set 0 binding 40).
 - **`LightEmitterDefinition` (80 B, `#assert`):** `color`, `intensity`, `local_offset`, `range`, `direction`, `type_and_flags`, `shape_params`, `anim_params`.
 - **`LightInstance` (64 B, `#assert`):** `position`, `range`, `color_intensity`, `packed_meta` (`bits 0..3` tipo | `bits 4..11` flags | `bits 12..31` `stable_id`), `param_vec`, `param_scalar`, `emitter_voxel`, `packed_extra`. API CPU: `voxel_light_submit_entity(LightInstance)` (usada pela tocha dinâmica `F6` e futuros mobs/NPCs).
-- **`LightGlobals` (176 B, `#assert`):** inclui `params.x = shadow_max_distance`, `params.w = time_seconds`, `counts = {dynamic_entity_count, debug_mode, entity_light_flags, max_light_instances}`, `entity_grid_origin_cell`, `entity_grid_dims` e `viewport_and_frame`.
+- **`LightGlobals` (192 B, `#assert`):** inclui `params.x = shadow_max_distance`, `params.w = time_seconds`, `counts = {dynamic_entity_count, debug_mode, entity_light_flags, max_light_instances}`, `entity_grid_origin_cell`, `entity_grid_dims`, `viewport_and_frame` e `distance_fog = {inicio, fim}` da neblina, em unidades do mundo.
 
 ### 19.2 Descoberta B1, World-Space Light Grid 3D e `light_id_table`
 
@@ -766,8 +768,24 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **GPU**: `vegetation_candidates.slang` recebe o endereço dos pedidos, das regras e do resultado por `VegetationGlobals` (binding `51`, `64 B`); cada regra é um `VegetationSiteRule` de `80 B`. Saída de `12 KB` por área, `64` áreas por lote, `3` lotes em voo.
 - **Pipeline**: compilado na thread `vegetation_pipeline`, sem atrasar a abertura; as plantas aparecem quando ele fica pronto. O resultado vai para `cache/pipelines.vkcache`, o cache de todos os pipelines da engine, que evita recompilar na próxima abertura mesmo quando o cache do driver está cheio. Apagar o arquivo é seguro.
 - **Limites**: `64` espécies por bioma, raio e `spacing` até `32`, `group.distance` até `512`, altura do bloco até `8`.
-- **Água**: a distância usa os dados hidrológicos, com precisão de cerca de 2 blocos e alcance de 32. Só há rios e lagos até `1024` blocos da origem (`BLK-61`).
-- **Profundidade (`water_depth`)**: a CPU filtra as candidatas ao receber a área (`restrict_to_water`), com o nível de `GeneratedWater` coluna a coluna. Nenhuma área é pedida antes de a água do mundo assentar (`water_settlement`). Planta não sólida colocada em chunk pronto não acorda a simulação de fluidos.
+- **Água**: a distância usa os dados hidrológicos, com precisão de cerca de 2 blocos e alcance de 32.
+- **Profundidade (`water_depth`)**: a CPU filtra as candidatas ao receber a área (`restrict_to_water`), com o nível de `GeneratedWater` coluna a coluna. Nenhuma área é pedida antes de a água da região em volta assentar (`water_settlement`). Planta não sólida colocada em chunk pronto não acorda a simulação de fluidos.
 - **Editor**: aba `Vegetação` do Mod Studio (`vegetation_model.rs`, `vegetation_rules.rs`, `vegetation_preview.rs`). Uma faixa nova do formato entra em `VEGETATION_RANGE_FIELDS`; formulário, gravação e validação saem dessa tabela. Com `VOX_VEGETATION_MAPS=<pasta>`, o teste `every_core_species_grows_somewhere_in_its_map` grava o mapa de cada espécie em PNG.
 - **Simulação**: `python tools/sim/vegetation_sim.py` compara a decisão local com a escolha gulosa do mundo inteiro.
 - **Medição (Tracy)**: `vegetation_update`, `vegetation_resolve`, `vegetation_submit`, `vegetation_collect`, `vegetation_apply`, `vegetation_compose`, `vegetation_stage` e `vegetation_pipeline_create`.
+
+---
+
+## Água gerada em todo o mundo (`water-streaming`)
+
+- **Blocos hidrológicos**: o mundo é dividido em blocos fixos de 4×4 regiões (2048×2048 colunas), calculados pela thread `vox-hydrology` (`voxel_hydrology_stream.rs`). O bloco `(0, 0)` cobre as regiões `-2..=1`. O resultado depende só da coordenada do bloco e da seed, nunca da ordem em que o jogador explora.
+- **Ordem do trabalho**: o bloco mais próximo da câmera vem primeiro; em cada bloco, o terreno (rios e lagos escavados) sai antes da água assentada. Medido no container de 4 núcleos: cerca de 0,6 s para o terreno e de 4 a 5 s para a água.
+- **Emenda entre blocos**: a borda de cada bloco (4 colunas de largura) não é escavada, então rios e lagos terminam em margem natural a cada 2048 colunas, em `x` ou `z` igual a `-1024 + 2048 × n`. Colunas da borda abaixo do nível do mar contam como oceano dos dois lados.
+- **Janela na GPU**: `RegionTileTable` (`voxel_hydrology_window.rs`) guarda as regiões ao redor da câmera em uma grade toroidal. `hydrology_window_side` (`vox-config`) calcula o lado a partir dos raios; com a configuração padrão são 7×7 regiões, 6,1 MiB de hidrologia e 24,5 MiB de água assentada, contados no orçamento de VRAM.
+- **Espera pelo terreno**: chunks full, coarse e vegetação só são gerados quando as regiões até 576 colunas em volta estão prontas. Uma posição da grade só muda de região depois que nenhum lote ou quadro em voo a lê.
+- **Simulação**: comandos de fluido em regiões ainda sem água assentada esperam na ordem em que chegaram. Regiões distantes saem da memória quando não têm mais chunks simulados; a água igual à gerada é descartada e só a alterada é guardada.
+- **Memória RAM**: cerca de 18 MB por bloco, com no máximo 9 blocos na configuração padrão.
+- **Mundos já salvos**: além de 1024 colunas da origem, o terreno passa a ter rios e lagos. As edições salvas continuam nas mesmas posições.
+- **Lagos grandes**: o nivelamento trabalha por colunas e aceita corpos de até 1.048.576 células, desde que ocupem no máximo metade das páginas de fluido.
+- **IDs de fluidos**: `core:water` é sempre o ID 1. Os demais ficam no `game.idmap.json` com o prefixo `fluid/`, e IDs de fluidos ausentes ficam reservados.
+- **Medição (Tracy)**: `hydrology_carve_block`, `water_settlement`, `hydrology_window_update`, `fluid_follow_hydrology` e `settled_water_upload`.

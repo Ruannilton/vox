@@ -1316,6 +1316,7 @@ impl VoxApp {
                 self.frame_index as u32,
                 completed_graphics_value,
                 next_graphics_value,
+                chunk_coordinate_from_world(camera_position.into()),
                 &fluid_bridge,
             );
         }

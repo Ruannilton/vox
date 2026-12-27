@@ -488,7 +488,7 @@ mod tests {
             structure_palette_entries: Vec::new(),
             structure_params: Vec::new(),
             wfc_areas: Vec::new(),
-            hydrology_tiles: HashMap::new(),
+            hydrology_tiles: Default::default(),
             structure_voxels: Vec::new(),
             biome_structures: Vec::new(),
             biome_globals: BiomeGlobals::default(),
