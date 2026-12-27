@@ -137,6 +137,7 @@ pub struct WorldFrameInput<'a> {
     pub mob_poses: &'a [crate::voxel_types::BoneTransform],
     pub mob_render_instances: &'a [crate::voxel_types::MobRenderInstance],
     pub mob_shadow_discs: &'a [crate::voxel_types::MobShadowDisc],
+    pub subvoxel_instances: &'a [crate::voxel_types::SubvoxelRenderInstance],
     pub camera_fluid_state: [f32; 4],
 }
 
@@ -4467,6 +4468,10 @@ where
                 (frame_slot as usize) * (input.voxel_gpu.rt_globals_alignment as usize),
             ) as *mut RtGlobals;
             (*rt_dst).fluid_globals_address = fluid_addr;
+            (*rt_dst).subvoxel_globals_address = input
+                .voxel_gpu
+                .subvoxel_gpu
+                .globals_address_for_frame(input.gpu, input.frame_index);
         }
     }
 

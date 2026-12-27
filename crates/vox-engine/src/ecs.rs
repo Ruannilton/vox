@@ -391,6 +391,12 @@ impl EcsWorld {
         world.insert_resource(DynamicMessageBus::default());
         world.insert_resource(EventRouter::default());
         world.insert_resource(WasmEcsManager::default());
+        world.insert_resource(crate::subvoxel_pool::SubvoxelShapePool::new(
+            crate::config::SUBVOXEL_MAX_SHAPES_DEFAULT,
+        ));
+        world.insert_resource(crate::subvoxel_render::SubvoxelGeneratorRegistry::default());
+        world.insert_resource(crate::subvoxel_render::SubvoxelWorldIndex::default());
+        world.insert_resource(crate::subvoxel_render::SubvoxelRenderBuffer::default());
         let component_registry = ComponentRegistry::with_native_components(&mut world);
         world.insert_resource(component_registry);
 
@@ -404,6 +410,8 @@ impl EcsWorld {
         world.add_observer(on_remove_physics_handle);
         world.add_observer(on_add_voxel_position);
         world.add_observer(on_remove_voxel_position);
+        world.add_observer(crate::subvoxel_render::on_add_subvoxel_instance_state);
+        world.add_observer(crate::subvoxel_render::on_remove_subvoxel_instance_state);
 
         let mut fixed_schedule = Schedule::default();
         configure_fixed_tick_sets(&mut fixed_schedule);
@@ -450,6 +458,7 @@ impl EcsWorld {
                 extract_render_pose_system,
                 crate::mob_render::extract_mob_render_instances_system,
                 extract_mob_render_proxies_system,
+                crate::subvoxel_render::sync_subvoxel_render_instances_system,
             )
                 .chain(),
         );
@@ -671,6 +680,47 @@ impl EcsWorld {
             }
         }
         actions
+    }
+
+    pub fn configure_subvoxel_pool(&mut self, max_shapes: u32) {
+        self.world
+            .insert_resource(crate::subvoxel_pool::SubvoxelShapePool::new(max_shapes));
+    }
+
+    pub fn subvoxel_render_instances(&self) -> &[crate::voxel_types::SubvoxelRenderInstance] {
+        self.world
+            .resource::<crate::subvoxel_render::SubvoxelRenderBuffer>()
+            .instances
+            .as_slice()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_subvoxel_gpu(
+        &mut self,
+        gpu: &crate::vulkan::GpuContext,
+        command_buffer: ash::vk::CommandBuffer,
+        frame_index: u32,
+        completed_graphics_timeline: u64,
+        next_graphics_timeline: u64,
+        subvoxel_gpu: &crate::subvoxel_pool::SubvoxelGpu,
+        render_radius_chunks: u32,
+    ) -> u32 {
+        self.world
+            .resource_mut::<crate::subvoxel_render::SubvoxelRenderBuffer>()
+            .last_submitted_timeline = next_graphics_timeline;
+        {
+            let mut pool = self
+                .world
+                .resource_mut::<crate::subvoxel_pool::SubvoxelShapePool>();
+            pool.collect_completed(completed_graphics_timeline);
+            subvoxel_gpu.record_pending_uploads(gpu, command_buffer, frame_index, &mut pool);
+        }
+        let instances = self
+            .world
+            .resource::<crate::subvoxel_render::SubvoxelRenderBuffer>()
+            .instances
+            .as_slice();
+        subvoxel_gpu.write_frame_instances(gpu, frame_index, instances, render_radius_chunks)
     }
 
     pub fn trigger_cycle_selected_block(&mut self, delta: i32, from_mouse_wheel: bool) {

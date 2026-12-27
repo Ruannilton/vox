@@ -119,6 +119,7 @@ pub struct VoxelGpu {
     pub mob_indirect_draw: GpuBuffer,
     pub mob_pose_capacity: usize,
     pub mob_render_instance_capacity: usize,
+    pub subvoxel_gpu: crate::subvoxel_pool::SubvoxelGpu,
     pub fluid_gpu: Option<crate::voxel_fluid_gpu::VoxelFluidGpu>,
     pub fluid_render_shader_module: vk::ShaderModule,
     pub fluid_particles_shader_module: vk::ShaderModule,
@@ -972,6 +973,7 @@ impl VoxelGpu {
             mob_indirect_draw,
             mob_pose_capacity: MAX_MOB_POSE_BONES,
             mob_render_instance_capacity: MAX_MOB_PROXY_INSTANCES,
+            subvoxel_gpu: crate::subvoxel_pool::SubvoxelGpu::create(gpu, config)?,
             fluid_gpu: if config.fluids_enabled {
                 Some(crate::voxel_fluid_gpu::VoxelFluidGpu::create(
                     gpu,
@@ -1349,6 +1351,7 @@ impl VoxelGpu {
         if let Some(mut fluid_gpu) = self.fluid_gpu.take() {
             fluid_gpu.destroy(gpu);
         }
+        self.subvoxel_gpu.destroy(gpu);
         self.mob_indirect_draw.destroy(gpu);
         self.mob_visible_meshlets.destroy(gpu);
         self.mob_shadow_discs.destroy(gpu);

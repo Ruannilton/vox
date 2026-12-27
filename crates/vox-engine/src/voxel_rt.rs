@@ -269,7 +269,7 @@ impl VoxelRt {
             gi_reservoirs_temp_address,
             mob_shadow_discs_address: 0,
             fluid_globals_address: 0,
-            fluid_reserved: 0,
+            subvoxel_globals_address: 0,
         };
         unsafe {
             let dst = voxel_gpu

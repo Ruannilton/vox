@@ -1299,6 +1299,23 @@ impl VoxApp {
                 &fluid_bridge,
             );
         }
+        {
+            let completed_graphics_value = unsafe {
+                gpu.device
+                    .get_semaphore_counter_value(gpu.graphics_timeline)
+                    .unwrap_or(0)
+            };
+            let next_graphics_value = self.total_frames.saturating_add(1);
+            self.ecs.sync_subvoxel_gpu(
+                gpu,
+                frame.command_buffer,
+                self.frame_index as u32,
+                completed_graphics_value,
+                next_graphics_value,
+                &voxel_gpu.subvoxel_gpu,
+                self.config.subvoxel_render_radius,
+            );
+        }
 
         let mut world_input = WorldFrameInput {
             gpu,
@@ -1330,6 +1347,7 @@ impl VoxApp {
             mob_poses: self.ecs.mob_render_poses(),
             mob_render_instances: self.ecs.mob_render_instances(),
             mob_shadow_discs: self.ecs.mob_shadow_discs(),
+            subvoxel_instances: self.ecs.subvoxel_render_instances(),
             camera_fluid_state: self.ecs.sample_camera_fluid_state(
                 current_time_seconds,
                 engine_state.voxel_assets.biomes.globals.sea_level,

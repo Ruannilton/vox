@@ -6,8 +6,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: antigravity/dynamic-subvoxels
-- **Atualizado em**: 2026-12-27 00:00
-- **Próximo passo**: SUBV-04 — Implementar SubvoxelShapePool CPU com cache LRU, refcount e anti-ABA.
+- **Atualizado em**: 2026-12-27 00:10
+- **Próximo passo**: SUBV-07 — Criar biblioteca Slang src/assets/shaders/lib/subvoxel_dda.slang e structs GPU.
 - **Bloqueios e achados**: —
 
 ## Regras de Execução
@@ -46,21 +46,21 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — `SubvoxelShapePool` CPU/GPU, Cache LRU e Instâncias ECS
 
-- [ ] **SUBV-04 — Implementar `SubvoxelShapePool` CPU com cache LRU, refcount e anti-ABA**
+- [x] **SUBV-04 — Implementar `SubvoxelShapePool` CPU com cache LRU, refcount e anti-ABA**
   - **Depende de**: `SUBV-01`, `SUBV-03`
   - **Escopo**:
     - Criar `crates/vox-engine/src/subvoxel_pool.rs` (exportar em `lib.rs`): `SubvoxelShapeId { slot, generation }`, `SubvoxelCacheKey { generator_hash, seed_bucket, params_hash }`, deduplicação via mapa de chaves + fila LRU para slots com `refcount == 0`, aposentadoria adiada por valor de `graphics_timeline` (Regras 4 e 5) e fila de uploads dirty (`PendingSubvoxelUpload`).
     - Adicionar testes unitários para refcount, reuso LRU, proteção anti-ABA, limite `max_shapes` cheio e liberação somente após confirmação da timeline.
   - **Validação**: `vox test subvoxel_pool`.
 
-- [ ] **SUBV-05 — Alocar buffers BDA GPU de subvoxels e staging ring com paridade Tracy**
+- [x] **SUBV-05 — Alocar buffers BDA GPU de subvoxels e staging ring com paridade Tracy**
   - **Depende de**: `SUBV-03`, `SUBV-04`
   - **Escopo**:
     - `crates/vox-engine/src/voxel_types.rs`: adicionar `SubvoxelRenderInstance` (`32 B`), `SubvoxelHashEntry` (`16 B`), `SubvoxelGlobals` (`96 B`) com asserts de tamanho/alinhamento e substituir `RtGlobals.fluid_reserved` por `subvoxel_globals_address`.
     - `crates/vox-engine/src/voxel_gpu.rs`: alocar `subvoxel_shape_pool_buffer` (device-local), staging ring de uploads por `frames_in_flight`, ring host-visible de `SubvoxelRenderInstance`, filas de culling (`opaque_outside`, `opaque_inside`, `translucent`, `indirect_cmds`), `subvoxel_hash_table` e `subvoxel_globals_buffer` via `GpuBuffer`; destruir todos em `VoxelGpu::destroy` garantindo `untracked_frees = 0`.
   - **Validação**: `cargo check --bin vox` e `vox test voxel_types`.
 
-- [ ] **SUBV-06 — Criar `SubvoxelWorldIndex`, componentes ECS e extração para `WorldFrameInput`**
+- [x] **SUBV-06 — Criar `SubvoxelWorldIndex`, componentes ECS e extração para `WorldFrameInput`**
   - **Depende de**: `SUBV-04`, `SUBV-05`
   - **Escopo**:
     - Criar `crates/vox-engine/src/subvoxel_render.rs` (exportar em `lib.rs`): componentes `SubvoxelRecipe` (`32 B`) e `SubvoxelInstanceState { shape_id, rotation_yaw }`, recurso `SubvoxelWorldIndex` (mapa `[i32; 3] → Entity` e por chunk, mantido por Observers), registro de geradores procedurais nativos/WASM e sistema `sync_subvoxel_render_instances_system` (zona Tracy `subvoxel_pool_sync`) que materializa receitas sob demanda, drena uploads pendentes e gera o slice `subvoxel_instances` para `WorldFrameInput`.
