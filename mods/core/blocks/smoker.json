@@ -8,5 +8,13 @@
     "back": "smoker_side",
     "left": "smoker_side",
     "right": "smoker_side"
-  }
+  },
+  "particles": [
+    {
+      "effect": "fumaca",
+      "rate": 2.5,
+      "offset": [0, 0.65, 0],
+      "area": [0.35, 0.1, 0.35]
+    }
+  ]
 }

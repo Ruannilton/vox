@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-lobe0s` (as quatro features na mesma branch, a pedido do Ruan)
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `GFG-01`
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`day-night-cycle`](../day-night-cycle/plan.md), [`biome-tint`](../biome-tint/plan.md).
+- **Próximo passo**: falta compilar e testar o código já juntado com a `main` 0.1.168 (com o Ruan), conferir no jogo e medir (Tracy, `0 VUIDs`, custo de GPU)
+- **Bloqueios e achados**: Código completo. Neblina usa o mapa de biomas de `biome-tint`. O arquivo `fog_sim.py` passou em 2026-12-27 com erro abaixo de 0,01%.
 
 ## Regras de Execução
 
@@ -20,7 +20,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Modelo
 
-- [ ] **GFG-01 — Simular a integral da neblina**
+- [x] **GFG-01 — Simular a integral da neblina**
   - **Depende de**: —
   - **Escopo**: `tools/sim/fog_sim.py`: integral fechada contra soma numérica, com raio horizontal, para cima e para baixo.
   - **Validação**: `python tools/sim/fog_sim.py`: erro abaixo de 1% e nenhum valor inválido com raio horizontal.

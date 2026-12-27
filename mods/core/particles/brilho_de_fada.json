@@ -1,0 +1,12 @@
+{
+  "texture": "particle_spark",
+  "lifetime": [4, 8],
+  "velocity": [0, 0.06, 0],
+  "spread": 0.25,
+  "wind": 0.05,
+  "sway": 0.4,
+  "size": [0.08, 0.15],
+  "color": [1, 0.88, 0.5],
+  "opacity": 0.95,
+  "glow": 1.8
+}

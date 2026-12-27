@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-lobe0s` (as quatro features na mesma branch, a pedido do Ruan)
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `SKC-01`
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`day-night-cycle`](../day-night-cycle/plan.md).
+- **Próximo passo**: falta compilar e testar o código já juntado com a `main` 0.1.168 (com o Ruan), conferir no jogo e medir (Tracy, `0 VUIDs`, custo de GPU)
+- **Bloqueios e achados**: Código completo. Cor e hora vêm do `day-night-cycle` da `main`. As nuvens não entram na luz indireta. Simulações `clouds_sim.py` aprovadas em 2026-12-27.
 
 ## Regras de Execução
 
@@ -25,7 +25,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `voxel_clouds.rs` com ruído repetível, semente e curva de cobertura; `tools/sim/clouds_sim.py` com o mesmo resultado.
   - **Validação**: `python tools/sim/clouds_sim.py` e `vox test voxel_clouds`.
 
-- [ ] **SKC-02 — Simular o percurso na camada**
+- [x] **SKC-02 — Simular o percurso na camada**
   - **Depende de**: `SKC-01`
   - **Escopo**: DDA na camada em Python: câmera abaixo, dentro e acima; limite de passos.
   - **Validação**: `clouds_sim.py`: nenhum raio passa de 48 passos nem pula célula.

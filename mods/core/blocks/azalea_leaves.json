@@ -3,5 +3,8 @@
   "mesh": "builtin:cube",
   "texture": "azalea_leaves",
   "transparent": true,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "biome_tint": {
+    "kind": "foliage"
+  }
 }

@@ -166,6 +166,17 @@ unsafe extern "C" {
     pub fn world_detonate(
         params_ptr: u32,
     ) -> u32;
+    fn particles_emit(
+        name_ptr: u32,
+        name_len: u32,
+        position_x: f32,
+        position_y: f32,
+        position_z: f32,
+        velocity_x: f32,
+        velocity_y: f32,
+        velocity_z: f32,
+        count: u32,
+    ) -> u32;
     fn world_spawn_structure(
         structure_id: u32,
         anchor_x: i32,
@@ -359,6 +370,21 @@ unsafe fn spatial_apply_radial_impulse(
 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn world_detonate(_params_ptr: u32) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+unsafe fn particles_emit(
+    _name_ptr: u32,
+    _name_len: u32,
+    _position_x: f32,
+    _position_y: f32,
+    _position_z: f32,
+    _velocity_x: f32,
+    _velocity_y: f32,
+    _velocity_z: f32,
+    _count: u32,
+) -> u32 {
     0
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -1583,6 +1609,26 @@ pub mod world {
                 rotation_yaw,
                 replaceable_tag_hash,
             ) != 0
+        }
+    }
+}
+
+pub mod particles {
+    use super::*;
+
+    pub fn emit(effect_name: &str, position: [f32; 3], velocity: [f32; 3], count: u32) -> u32 {
+        unsafe {
+            particles_emit(
+                effect_name.as_ptr() as u32,
+                effect_name.len() as u32,
+                position[0],
+                position[1],
+                position[2],
+                velocity[0],
+                velocity[1],
+                velocity[2],
+                count,
+            )
         }
     }
 }

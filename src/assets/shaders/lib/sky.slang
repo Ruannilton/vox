@@ -14,6 +14,7 @@ float3 evaluate_sky_atmosphere(float3 view_dir) {
         float ground_t = saturate(-dir.y * 2.5);
         base_sky = lerp(light_globals.sky_horizon.rgb, light_globals.ambient_ground.rgb, ground_t);
     }
+    base_sky *= light_globals.sky_tint.rgb;
     float3 sun_dir = normalize(light_globals.celestial_sun_direction.xyz);
     float glow_strength = light_globals.sky_glow_color.w;
     if (glow_strength > 0.001) {

@@ -1,0 +1,12 @@
+{
+  "texture": "particle_dot",
+  "lifetime": [6, 11],
+  "velocity": [0, 0.09, 0],
+  "spread": 0.08,
+  "wind": 0.18,
+  "sway": 0.14,
+  "size": [0.035, 0.07],
+  "color": [0.68, 0.86, 0.6],
+  "opacity": 0.7,
+  "glow": 0.12
+}

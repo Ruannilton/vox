@@ -65,6 +65,10 @@ LIGHT_FLAG_LOCAL_ROTATION :: u32(1) << 5
 LIGHT_FLAG_FLICKER :: u32(1) << 6
 LIGHT_FLAG_AURA_BOX :: u32(1) << 7
 
+BIOME_TINT_KIND_GRASS :: u32(1)
+BIOME_TINT_KIND_FOLIAGE :: u32(2)
+BIOME_TINT_FACE_SHIFT :: u32(8)
+
 BIOME_DEFAULT_SEED :: u32(1337)
 BIOME_DEFAULT_DISTORTION :: f32(24)
 BIOME_DEFAULT_TRANSITION_THRESHOLD :: f32(0.15)
@@ -94,7 +98,7 @@ VMOD_MAGIC :: [4]u8{'V', 'M', 'O', 'D'}
 VMOD_VERSION :: u32(1)
 
 VPCK_MAGIC :: [4]u8{'V', 'P', 'C', 'K'}
-VPCK_VERSION :: u32(14)
+VPCK_VERSION :: u32(15)
 
 MAX_FLUID_ID :: 255
 // bit 0 = OCEAN_DEFAULT | bit 1 = EXTINGUISH_FIRE | bit 2 = DAMAGING | bit 3 = WAVE_ANIMATION
@@ -185,8 +189,10 @@ BlockDefinition :: struct {
 	base_roughness:      f32,
 	base_metallic:       f32,
 	volume_absorption:   f32,
-	padding_5:           u32,
-	padding_6:           u32,
+	// bits 0..2 = tipo (0 nenhum, 1 grama, 2 folhagem) | bits 8..14 = faces +X,-X,+Y,-Y,+Z,-Z
+	biome_tint:          u32,
+	// 0 = sem mascara | n = camada de textura n - 1
+	biome_tint_mask:     u32,
 }
 
 PhysicsDefinition :: struct {

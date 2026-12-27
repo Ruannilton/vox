@@ -1,7 +1,10 @@
 use crate::config::{
-    Config, ConfigError, RENDER_QUALITY_PRESETS, RenderQualityPreset, ao_mode_name,
-    derive_and_validate, direct_light_mode_name, gi_mode_name, gi_quality_name, lighting_mode_name,
-    parse_ini, shadow_mode_name, surface_cache_filter_name, texture_filter_name,
+    CLOUD_COVERAGE_MAX, CLOUD_COVERAGE_MIN, CLOUD_HEIGHT_MAX, CLOUD_HEIGHT_MIN, CLOUD_SPEED_MAX,
+    CLOUD_SPEED_MIN, CLOUD_THICKNESS_MAX, CLOUD_THICKNESS_MIN, Config, ConfigError,
+    RENDER_QUALITY_PRESETS, RenderQualityPreset, ao_mode_name, cloud_mode_name,
+    derive_and_validate, direct_light_mode_name, gi_mode_name, gi_quality_name,
+    ground_fog_name, lighting_mode_name, parse_ini, particle_mode_name, shadow_mode_name,
+    surface_cache_filter_name, texture_filter_name,
 };
 
 const MAX_VISION_RADIUS: u32 = 25;
@@ -27,6 +30,9 @@ const PRESET_SETTINGS: &[(&str, &str)] = &[
     ("lighting", "render_scale"),
     ("streaming", "shadow_distance"),
     ("streaming", "vision_limit"),
+    ("graphics", "clouds"),
+    ("graphics", "ground_fog"),
+    ("graphics", "particles"),
 ];
 
 const LIGHTING_MODES: &[SettingChoice] = &[
@@ -69,6 +75,20 @@ const TEXTURE_FILTERS: &[SettingChoice] = &[
     choice("nearest", "Pixelado"),
     choice("nearest_mip_linear", "Pixelado com transição suave"),
     choice("trilinear", "Suave"),
+];
+
+const CLOUD_MODES: &[SettingChoice] = &[
+    choice("off", "Desligadas"),
+    choice("simple", "Sem sombra no chão"),
+    choice("full", "Completas"),
+];
+
+const GROUND_FOG_MODES: &[SettingChoice] = &[choice("off", "Desligada"), choice("on", "Ligada")];
+
+const PARTICLE_MODES: &[SettingChoice] = &[
+    choice("off", "Desligadas"),
+    choice("low", "Poucas"),
+    choice("full", "Completas"),
 ];
 
 const WORLD_FIXED_TIME_CHOICES: &[SettingChoice] = &[
@@ -436,6 +456,27 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         integer(0, 60, 1),
     ),
     basic(
+        "graphics",
+        "clouds",
+        "Nuvens",
+        SettingGroup::Image,
+        SettingKind::Choice(CLOUD_MODES),
+    ),
+    basic(
+        "graphics",
+        "ground_fog",
+        "Neblina junto ao chão",
+        SettingGroup::Image,
+        SettingKind::Choice(GROUND_FOG_MODES),
+    ),
+    basic(
+        "graphics",
+        "particles",
+        "Partículas no ar",
+        SettingGroup::Image,
+        SettingKind::Choice(PARTICLE_MODES),
+    ),
+    basic(
         "world",
         "day_length_minutes",
         "Duração do dia (minutos)",
@@ -448,6 +489,34 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         "Hora fixa do mundo",
         SettingGroup::World,
         SettingKind::Choice(WORLD_FIXED_TIME_CHOICES),
+    ),
+    basic(
+        "world",
+        "cloud_height",
+        "Altura das nuvens",
+        SettingGroup::World,
+        integer(CLOUD_HEIGHT_MIN, CLOUD_HEIGHT_MAX, 16),
+    ),
+    basic(
+        "world",
+        "cloud_thickness",
+        "Espessura das nuvens",
+        SettingGroup::World,
+        integer(CLOUD_THICKNESS_MIN, CLOUD_THICKNESS_MAX, 4),
+    ),
+    basic(
+        "world",
+        "cloud_coverage",
+        "Cobertura de nuvens (%)",
+        SettingGroup::World,
+        integer(CLOUD_COVERAGE_MIN, CLOUD_COVERAGE_MAX, 5),
+    ),
+    basic(
+        "world",
+        "cloud_speed",
+        "Velocidade das nuvens (blocos por minuto)",
+        SettingGroup::World,
+        integer(CLOUD_SPEED_MIN, CLOUD_SPEED_MAX, 12),
     ),
 ];
 
@@ -633,6 +702,13 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("compute", "batches_in_flight") => SettingValue::Integer(configuration.batches_in_flight),
         ("sync", "frames_in_flight") => SettingValue::Integer(configuration.frames_in_flight),
         ("save", "autosave_minutes") => SettingValue::Integer(configuration.autosave_minutes),
+        ("graphics", "clouds") => choice_value(cloud_mode_name(features.clouds)),
+        ("graphics", "ground_fog") => choice_value(ground_fog_name(features.ground_fog)),
+        ("graphics", "particles") => choice_value(particle_mode_name(features.particles)),
+        ("world", "cloud_height") => SettingValue::Integer(configuration.cloud_height),
+        ("world", "cloud_thickness") => SettingValue::Integer(configuration.cloud_thickness),
+        ("world", "cloud_coverage") => SettingValue::Integer(configuration.cloud_coverage),
+        ("world", "cloud_speed") => SettingValue::Integer(configuration.cloud_speed),
         ("world", "day_length_minutes") => {
             SettingValue::Integer(configuration.world_day_length_minutes)
         }
@@ -731,8 +807,9 @@ pub(crate) fn apply_values(
     values: &[(&str, &str, String)],
 ) -> Result<Config, ConfigError> {
     let mut text = format!(
-        "[lighting]\ngi_mode={}\n",
-        gi_mode_name(configuration.render_features.gi_mode)
+        "[lighting]\ngi_mode={}\n[graphics]\nclouds={}\n",
+        gi_mode_name(configuration.render_features.gi_mode),
+        cloud_mode_name(configuration.render_features.clouds)
     );
     for (section, key, value) in values {
         text.push_str(&format!("[{section}]\n{key}={value}\n"));

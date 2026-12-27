@@ -368,6 +368,8 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 			volume_absorption = clamp(f32(absorption_num), 0.0, 16.0)
 		}
 
+		biome_tint, biome_tint_mask := parse_block_biome_tint(&state, resolved, context_label, fields)
+
 		block_registry[block_id] = vpack.BlockDefinition {
 			mesh_template_index = template_index,
 			pbr_texture_index   = 0,
@@ -379,6 +381,8 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 			base_roughness      = base_roughness,
 			base_metallic       = base_metallic,
 			volume_absorption   = volume_absorption,
+			biome_tint          = biome_tint,
+			biome_tint_mask     = biome_tint_mask,
 		}
 		block_names[block_id] = strings.clone(block_entry.canonical_name)
 
@@ -422,6 +426,9 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 	)
 
 	vegetation_rules := build_vegetation_rules(resolved, built_structures)
+
+	biome_properties := build_biome_properties(resolved)
+	particle_effects := build_particle_effects(&state, resolved)
 
 	texture_mip_chain := build_texture_mip_chain(&state, max_mip_levels)
 
@@ -553,6 +560,8 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		biome_structures          = biome_structures,
 		wfc_rules                 = built_structures.wfc_rules,
 		vegetation_rules          = vegetation_rules,
+		biome_properties          = biome_properties,
+		particle_effects          = particle_effects,
 		wasm_modules              = wasm_modules_slice,
 		ecs_wasm_modules          = ecs_wasm_modules_slice,
 		worldgen_modules          = worldgen_modules_slice,
@@ -750,9 +759,129 @@ validate_vegetation_relations :: proc(
 }
 
 @(private="file")
+parse_block_biome_tint :: proc(
+	state: ^BuilderState,
+	resolved: ^ResolvedPack,
+	context_label: string,
+	fields: json.Object,
+) -> (tint: u32, mask: u32) {
+	value, exists := fields["biome_tint"]
+	if !exists || value == nil do return 0, 0
+	object, is_object := value.(json.Object)
+	if !is_object do fatal("{}: 'biome_tint' deve ser objeto", context_label)
+
+	kind_name, _ := object["kind"].(string)
+	kind: u32
+	switch kind_name {
+	case "grass":
+		kind = vpack.BIOME_TINT_KIND_GRASS
+	case "foliage":
+		kind = vpack.BIOME_TINT_KIND_FOLIAGE
+	case:
+		fatal("{}: 'biome_tint.kind' deve ser 'grass' ou 'foliage'", context_label)
+	}
+
+	face_mask := u32(0x3F)
+	if faces_value, has_faces := object["faces"]; has_faces && faces_value != nil {
+		faces, is_array := faces_value.(json.Array)
+		if !is_array || len(faces) == 0 do fatal("{}: 'biome_tint.faces' deve ser array não vazio", context_label)
+		face_mask = 0
+		face_keys := [6]string{"top", "bottom", "front", "back", "left", "right"}
+		face_to_slot := TEXTURE_FACE_TO_SLOT
+		for face_value in faces {
+			face_name, is_string := face_value.(string)
+			if !is_string do fatal("{}: 'biome_tint.faces' aceita apenas nomes de face", context_label)
+			switch face_name {
+			case "all":
+				face_mask = 0x3F
+				continue
+			case "sides":
+				face_mask |= 0x33
+				continue
+			}
+			found := false
+			for key, key_index in face_keys {
+				if key == face_name {
+					face_mask |= u32(1) << u32(face_to_slot[key_index])
+					found = true
+				}
+			}
+			if !found do fatal("{}: face '{}' desconhecida em 'biome_tint.faces'", context_label, face_name)
+		}
+	}
+
+	if mask_value, has_mask := object["mask"]; has_mask && mask_value != nil {
+		mask_name, is_string := mask_value.(string)
+		if !is_string || mask_name == "" do fatal("{}: 'biome_tint.mask' deve ser o nome de uma textura", context_label)
+		mask = resolve_and_decode_texture_layer(state, resolved, context_label, mask_name) + 1
+	}
+	return kind | (face_mask << vpack.BIOME_TINT_FACE_SHIFT), mask
+}
+
+@(private="file")
+build_biome_properties :: proc(resolved: ^ResolvedPack) -> []vpack.VpackStringPair {
+	property_keys := [3]string{"atmosphere", "particles", "underground"}
+	pairs := make([]vpack.VpackStringPair, len(resolved.biomes))
+	for biome_entry, biome_index in resolved.biomes {
+		context_label := fmt.tprintf("bioma '{}'", biome_entry.canonical_name)
+		validate_particle_emitters(resolved, context_label, biome_entry.fields["particles"])
+		properties := make(json.Object, len(property_keys), context.temp_allocator)
+		for key in property_keys {
+			if value, exists := biome_entry.fields[key]; exists && value != nil {
+				properties[key] = value
+			}
+		}
+		encoded, marshal_error := json.marshal(properties, allocator = context.temp_allocator)
+		if marshal_error != nil do fatal("{}: falha ao codificar propriedades: {}", context_label, marshal_error)
+		pairs[biome_index] = vpack.VpackStringPair {
+			key   = strings.clone(biome_entry.canonical_name),
+			value = strings.clone(string(encoded)),
+		}
+	}
+	return pairs
+}
+
+@(private="file")
+build_particle_effects :: proc(state: ^BuilderState, resolved: ^ResolvedPack) -> []vpack.VpackStringPair {
+	pairs := make([]vpack.VpackStringPair, len(resolved.particles))
+	for effect, effect_index in resolved.particles {
+		context_label := fmt.tprintf("partícula '{}'", effect.canonical_name)
+		texture_name, is_string := effect.fields["texture"].(string)
+		if !is_string || texture_name == "" do fatal("{}: campo 'texture' obrigatório", context_label)
+		properties := make(json.Object, len(effect.fields) + 1, context.temp_allocator)
+		for key, value in effect.fields do properties[key] = value
+		properties["texture_layer"] = json.Integer(resolve_and_decode_texture_layer(state, resolved, context_label, texture_name))
+		encoded, marshal_error := json.marshal(properties, allocator = context.temp_allocator)
+		if marshal_error != nil do fatal("{}: falha ao codificar: {}", context_label, marshal_error)
+		pairs[effect_index] = vpack.VpackStringPair {
+			key   = strings.clone(effect.canonical_name),
+			value = strings.clone(string(encoded)),
+		}
+	}
+	return pairs
+}
+
+@(private="file")
+validate_particle_emitters :: proc(resolved: ^ResolvedPack, context_label: string, value: json.Value) {
+	if value == nil do return
+	emitters, is_array := value.(json.Array)
+	if !is_array do fatal("{}: 'particles' deve ser array", context_label)
+	for emitter_value, emitter_index in emitters {
+		emitter, is_object := emitter_value.(json.Object)
+		if !is_object do fatal("{}: particles[{}] deve ser objeto", context_label, emitter_index)
+		effect_name, is_string := emitter["effect"].(string)
+		if !is_string do fatal("{}: particles[{}] sem campo 'effect'", context_label, emitter_index)
+		if !(effect_name in resolved.particle_index) {
+			fatal("{}: efeito de partícula '{}' não encontrado", context_label, effect_name)
+		}
+	}
+}
+
+@(private="file")
 extract_block_rule_json :: proc(resolved: ^ResolvedPack, canonical_name: string, fields: json.Object) {
-	rule_keys := [5]string{"blast_resistance", "placement_rules", "support_rules", "explosive", "random_tickers"}
-	rule_obj := make(json.Object, 5, context.temp_allocator)
+	rule_keys := [6]string{"blast_resistance", "placement_rules", "support_rules", "explosive", "random_tickers", "particles"}
+	rule_obj := make(json.Object, 6, context.temp_allocator)
+	validate_particle_emitters(resolved, fmt.tprintf("bloco '{}'", canonical_name), fields["particles"])
 	for key in rule_keys {
 		if value, exists := fields[key]; exists && value != nil {
 			rule_obj[key] = value
@@ -995,6 +1124,7 @@ collect_mob_and_structure_tags_and_tickers :: proc(resolved: ^ResolvedPack) {
 		if !is_obj {
 			continue
 		}
+		validate_particle_emitters(resolved, fmt.tprintf("mob '{}'", mob_entry.key), root_obj["particles"])
 		if tags_val, has_tags := root_obj["tags"]; has_tags && tags_val != nil {
 			if tags_arr, ok := tags_val.(json.Array); ok {
 				for tag_item in tags_arr {

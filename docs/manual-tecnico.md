@@ -795,6 +795,19 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 
 ---
 
+## Atmosfera por bioma, nuvens, neblina e partículas (`biome-tint`, `sky-clouds`, `ground-fog`, `ambient-particles`)
+
+- **Bioma** (`biomes/<nome>.json`, campo `atmosphere`): `grass`, `foliage`, `water` e `sky` são multiplicadores RGB de `0` a `2` (`1` = sem mudança). `fog` tem `color`, `density`, `base` (altura do topo da camada densa) e `height` (queda acima dela).
+- **Bloco** (campo `biome_tint`): escolhe se o bloco usa o tom de grama ou de folhagem do bioma e em quais faces. A textura precisa estar em tom neutro para o resultado sair na cor certa.
+- **Efeito** (`particles/<nome>.json`): `texture`, `lifetime`, `velocity`, `spread`, `gravity`, `wind`, `sway`, `size`, `color`, `opacity` e `glow`. Até 255 efeitos por pacote e 60 s de vida.
+- **Emissor** (campo `particles` em biomas, blocos e mobs, até 8 por recurso): biomas usam `density`; blocos e mobs usam `rate`, `offset` e `area`. `time_of_day { from, to }` limita a hora e pode atravessar a meia-noite.
+- **SDK**: `particles_emit` cria partículas por código, até 256 por módulo em cada tick. O excesso é recusado sem suspender o módulo.
+- **Configuração**: `[graphics] clouds = off | simple | full`, `ground_fog = off | on`, `particles = off | low | full`; `[world] cloud_height`, `cloud_thickness`, `cloud_coverage` e `cloud_speed`.
+- **Medição (Tracy)**: `atmosphere_prepare`, `biome_map_build` e `biome_map_upload` na CPU; `CloudLayer` e os passes de partículas na GPU.
+- **Simulações**: `biome_map_sim.py`, `clouds_sim.py`, `fog_sim.py` e `particles_sim.py`, em `tools/sim/`.
+
+---
+
 ## 29. Subvoxels dinâmicos `16³` (`dynamic-subvoxels`)
 
 - **Dados e layout (`subvoxel_grid.rs`)**: `SubvoxelSlotGpu` (`10.768 B`, x-contíguo `x | (z<<4) | (y<<8)`) com `SubvoxelGridHeader` (`16 B`: `coarse_mask [u32; 2]` `4³`, tight sub-AABB e flags), `occupancy[128]` (1 bit), `color_rgb565` (16 bits sRGB decodificado para linear no shader; `color_rgb565_packed[2048]` no Slang para portabilidade BDA) e `alpha4[512]` (4 bits).

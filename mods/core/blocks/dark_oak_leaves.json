@@ -3,5 +3,16 @@
   "mesh": "builtin:cube",
   "texture": "dark_oak_leaves",
   "transparent": true,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "biome_tint": {
+    "kind": "foliage"
+  },
+  "particles": [
+    {
+      "effect": "folhas",
+      "rate": 0.012,
+      "offset": [0, -0.7, 0],
+      "area": [0.9, 0.1, 0.9]
+    }
+  ]
 }

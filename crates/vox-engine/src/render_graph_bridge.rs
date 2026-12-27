@@ -8,6 +8,7 @@ use vox_framegraph::{
     TransientResourcePool, get_buffer_address, push_descriptors,
 };
 
+use crate::atmosphere::AtmosphereFrame;
 use crate::config::{Config, GiQuality};
 use crate::voxel_engine::WorldSnapshotMeta;
 use crate::voxel_entity_light::VoxelEntityLight;
@@ -18,6 +19,7 @@ use crate::voxel_gpu_pipelines::{
 };
 use crate::voxel_hiz::VoxelHiZ;
 use crate::voxel_light::update_light_globals;
+use crate::voxel_particles::ParticleFrame;
 use crate::voxel_rt::{
     RT_CAMERA_CUT_DISTANCE_SQUARED, VoxelRt, select_compact_hdr_format,
 };
@@ -27,7 +29,8 @@ use crate::voxel_sky_exposure::{
 use crate::voxel_surface_cache::VoxelSurfaceCache;
 use crate::voxel_types::{
     COARSE_WORK_QUEUE_STATE_WORDS, DIRECT_TILE_SIZE, ENTITY_LIGHT_GRID_CELL_COUNT,
-    FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS, FRAME_PUSH_BINDING_DEPTH,
+    FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS, FRAME_PUSH_BINDING_CLOUD_IMAGE,
+    FRAME_PUSH_BINDING_CLOUD_OUTPUT, FRAME_PUSH_BINDING_DEPTH,
     FRAME_PUSH_BINDING_DIRECT_FILTERED, FRAME_PUSH_BINDING_DIRECT_RADIANCE,
     FRAME_PUSH_BINDING_FILTERED_OUT, FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK,
     FRAME_PUSH_BINDING_HISTORY_A, FRAME_PUSH_BINDING_HISTORY_B, FRAME_PUSH_BINDING_HIZ_GLOBALS,
@@ -102,7 +105,13 @@ pub const TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE: u32 = 51;
 pub const TELEMETRY_TAG_SUBVOXEL_DRAW_TRANSLUCENT: u32 = 52;
 pub const TELEMETRY_TAG_SUBVOXEL_HASH_BUILD: u32 = 53;
 pub const TELEMETRY_TAG_GI_SPATIAL_VISIBILITY: u32 = 54;
+pub const TELEMETRY_TAG_CLOUD_LAYER: u32 = 55;
+pub const TELEMETRY_TAG_PARTICLES_UPDATE: u32 = 56;
+pub const TELEMETRY_TAG_DRAW_PARTICLES: u32 = 57;
 
+const CLOUD_LAYER_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+const CLOUD_GROUP_SIZE: u32 = 8;
+const PARTICLE_DRAW_STRIDE: u32 = 12;
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
 const ENTITY_LIGHT_COLLECT_GRID_Z: u32 = 19;
@@ -150,6 +159,7 @@ pub struct WorldFrameInput<'a> {
     pub mob_shadow_discs: &'a [crate::voxel_types::MobShadowDisc],
     pub subvoxel_instances: &'a [crate::voxel_types::SubvoxelRenderInstance],
     pub camera_fluid_state: [f32; 4],
+    pub atmosphere: AtmosphereFrame,
     pub sky_state: crate::world_clock::SkyState,
 }
 
@@ -460,6 +470,7 @@ where
         input.sky_state,
         sky_change_rate,
         input.dynamic_voxel_lights,
+        &input.atmosphere,
     );
 
     input.voxel_hiz.update_globals(
@@ -4849,6 +4860,156 @@ where
             let _ = graph.read(draw_fluid, micro_state, ResourceUsage::IndirectRead);
         }
 
+        if let Some(particles) = input.atmosphere.particles {
+            let import = |graph: &mut FrameGraph, name, (buffer, size)| {
+                graph.import_buffer(name, buffer, size, vk::PipelineStageFlags2::ALL_COMMANDS)
+            };
+            let mut particle_pool = import(&mut graph, "particles", particles.particles);
+            let mut visible_particles =
+                import(&mut graph, "particles_visible", particles.visible);
+            let mut particle_indirect =
+                import(&mut graph, "particles_indirect", particles.indirect);
+            let particles_update = graph.add_pass(
+                "particles_update",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    record_particles_update(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        &particles,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_PARTICLES_UPDATE,
+            );
+            let _ = graph.read(particles_update, occupancy_pool, ResourceUsage::ComputeRead);
+            let _ = graph.read(particles_update, chunk_headers, ResourceUsage::ComputeRead);
+            if let Some(volume_handle) = sky_exposure_volume {
+                let _ = graph.read(particles_update, volume_handle, ResourceUsage::ComputeRead);
+            }
+            particle_pool =
+                graph.read_write(particles_update, particle_pool, ResourceUsage::ComputeReadWrite);
+            visible_particles =
+                graph.write(particles_update, visible_particles, ResourceUsage::ComputeWrite);
+            particle_indirect = graph.read_write(
+                particles_update,
+                particle_indirect,
+                ResourceUsage::ComputeReadWrite,
+            );
+
+            let particle_depth_handle = depth_buffer;
+            let draw_particles = graph.add_graphics_pass(
+                "draw_particles",
+                extent,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    record_particles_draw(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        extent,
+                        fg.get_vk_image_view(particle_depth_handle),
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        &particles,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_DRAW_PARTICLES,
+            );
+            oit_accum = graph.attach_color(
+                draw_particles,
+                oit_accum,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+            oit_reveal = graph.attach_color(
+                draw_particles,
+                oit_reveal,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+            let _ = graph.attach_depth(
+                draw_particles,
+                depth_buffer,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::NONE,
+                vk::ClearValue::default(),
+                true,
+            );
+            let _ = graph.read(draw_particles, particle_pool, ResourceUsage::MeshShaderRead);
+            let _ = graph.read(draw_particles, visible_particles, ResourceUsage::MeshShaderRead);
+            let _ = graph.read(draw_particles, particle_indirect, ResourceUsage::IndirectRead);
+            let _ = graph.read(draw_particles, particle_indirect, ResourceUsage::MeshShaderRead);
+            if let Some(volume_handle) = sky_exposure_volume {
+                let _ = graph.read(draw_particles, volume_handle, ResourceUsage::MeshShaderRead);
+            }
+        }
+
+        let cloud_layer_image = input.atmosphere.cloud_pipeline.map(|cloud_pipeline| {
+            let cloud_extent = vk::Extent3D {
+                width: screen_extent.width.div_ceil(2),
+                height: screen_extent.height.div_ceil(2),
+                depth: 1,
+            };
+            let cloud_target = graph.create_image(
+                "cloud_layer",
+                ImageDesc {
+                    extent: cloud_extent,
+                    format: CLOUD_LAYER_FORMAT,
+                    usage: vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
+                    aspect: vk::ImageAspectFlags::COLOR,
+                    mip_levels: 1,
+                    array_layers: 1,
+                },
+                0,
+                0,
+            );
+            let cloud_pass = graph.add_pass(
+                "cloud_layer",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
+                    record_cloud_layer(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        targets.depth_buffer[gbuffer_current].view,
+                        fg.get_vk_image_view(cloud_target),
+                        cloud_extent,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        cloud_pipeline,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_CLOUD_LAYER,
+            );
+            let _ = graph.read(cloud_pass, depth_buffer, ResourceUsage::DepthSampledRead);
+            if let Some(volume_handle) = sky_exposure_volume {
+                let _ = graph.read(cloud_pass, volume_handle, ResourceUsage::ComputeRead);
+            }
+            graph.write(cloud_pass, cloud_target, ResourceUsage::ComputeWrite)
+        });
+
         let comp_rt_filtered_handle = rt_filtered_output;
         let comp_direct_filtered_handle = direct_filtered;
         let comp_oit_accum_handle = oit_accum;
@@ -4880,6 +5041,9 @@ where
                     direct_filtered_view,
                     fg.get_vk_image_view(comp_oit_accum_handle),
                     fg.get_vk_image_view(comp_oit_reveal_handle),
+                    cloud_layer_image.map_or(targets.albedo_roughness.view, |cloud_image| {
+                        fg.get_vk_image_view(cloud_image)
+                    }),
                     gbuffer_current,
                     extent,
                     dynamic_offsets,
@@ -4908,6 +5072,9 @@ where
         let _ = graph.read(composite, albedo_roughness, ResourceUsage::SampledRead);
         let _ = graph.read(composite, oit_accum, ResourceUsage::SampledRead);
         let _ = graph.read(composite, oit_reveal, ResourceUsage::SampledRead);
+        if let Some(cloud_image) = cloud_layer_image {
+            let _ = graph.read(composite, cloud_image, ResourceUsage::SampledRead);
+        }
         if lighting_direct_restir {
             let _ = graph.read(composite, direct_filtered, ResourceUsage::FragmentRead);
         }
@@ -5959,7 +6126,7 @@ fn record_fluid_build_wq_pass(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn record_fluid_pass(
+fn bind_wboit_mesh_state(
     device: &ash::Device,
     command_buffer: vk::CommandBuffer,
     gpu: &GpuContext,
@@ -5969,14 +6136,7 @@ fn record_fluid_pass(
     dynamic_offsets: [u32; 2],
     rt_globals_offset: vk::DeviceSize,
     push_constants: &VoxelPushConstants,
-    _visible_count: u32,
-    macro_tile_count: u32,
-    active_meso_slots: u32,
-    fluid_wq_offset: vk::DeviceSize,
 ) {
-    let Some(fluid_gpu) = voxel_gpu.fluid_gpu.as_ref() else {
-        return;
-    };
     let viewport = [vk::Viewport::default()
         .width(extent.width as f32)
         .height(extent.height as f32)
@@ -6030,6 +6190,233 @@ fn record_fluid_pass(
             0,
             bytemuck::bytes_of(push_constants),
         );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_cloud_layer(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    depth_view: vk::ImageView,
+    cloud_view: vk::ImageView,
+    cloud_extent: vk::Extent3D,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    pipeline: vk::Pipeline,
+) {
+    unsafe {
+        device.cmd_bind_descriptor_sets(
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            gpu.compute_pipeline_layout,
+            0,
+            &[voxel_gpu.descriptor_set],
+            &dynamic_offsets,
+        );
+        device.cmd_push_constants(
+            command_buffer,
+            gpu.compute_pipeline_layout,
+            vk::ShaderStageFlags::COMPUTE,
+            0,
+            bytemuck::bytes_of(push_constants),
+        );
+    }
+    if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
+        let depth_info = [vk::DescriptorImageInfo::default()
+            .image_view(depth_view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let cloud_info = [vk::DescriptorImageInfo::default()
+            .image_view(cloud_view)
+            .image_layout(vk::ImageLayout::GENERAL)];
+        let rt_globals_info = [vk::DescriptorBufferInfo::default()
+            .buffer(voxel_gpu.rt_globals_ubo.handle)
+            .offset(rt_globals_offset)
+            .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+        let writes = [
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_DEPTH)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&depth_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_CLOUD_OUTPUT)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&cloud_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&rt_globals_info),
+        ];
+        push_descriptors(
+            push_loader,
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            gpu.compute_pipeline_layout,
+            1,
+            &writes,
+        );
+    }
+    unsafe {
+        device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, pipeline);
+        device.cmd_dispatch(
+            command_buffer,
+            cloud_extent.width.div_ceil(CLOUD_GROUP_SIZE),
+            cloud_extent.height.div_ceil(CLOUD_GROUP_SIZE),
+            1,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_particles_update(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    particles: &ParticleFrame,
+) {
+    bind_compute_and_push_rt_globals(
+        device,
+        command_buffer,
+        gpu,
+        voxel_gpu,
+        dynamic_offsets,
+        rt_globals_offset,
+        push_constants,
+    );
+    let (indirect_buffer, indirect_size) = particles.indirect;
+    let shader_access = vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE;
+    let indirect_barrier = |source_stage, source_access, target_stage, target_access| {
+        let barrier = [vk::BufferMemoryBarrier2::default()
+            .src_stage_mask(source_stage)
+            .src_access_mask(source_access)
+            .dst_stage_mask(target_stage)
+            .dst_access_mask(target_access)
+            .buffer(indirect_buffer)
+            .offset(0)
+            .size(indirect_size)];
+        unsafe {
+            device.cmd_pipeline_barrier2(
+                command_buffer,
+                &vk::DependencyInfo::default().buffer_memory_barriers(&barrier),
+            );
+        }
+    };
+    indirect_barrier(
+        vk::PipelineStageFlags2::COMPUTE_SHADER,
+        shader_access,
+        vk::PipelineStageFlags2::ALL_TRANSFER,
+        vk::AccessFlags2::TRANSFER_WRITE,
+    );
+    unsafe {
+        device.cmd_fill_buffer(command_buffer, indirect_buffer, 0, indirect_size, 0);
+    }
+    indirect_barrier(
+        vk::PipelineStageFlags2::ALL_TRANSFER,
+        vk::AccessFlags2::TRANSFER_WRITE,
+        vk::PipelineStageFlags2::COMPUTE_SHADER,
+        shader_access,
+    );
+    unsafe {
+        device.cmd_bind_pipeline(
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            particles.update_pipeline,
+        );
+        device.cmd_dispatch(command_buffer, particles.update_groups, 1, 1);
+    }
+    indirect_barrier(
+        vk::PipelineStageFlags2::COMPUTE_SHADER,
+        shader_access,
+        vk::PipelineStageFlags2::COMPUTE_SHADER,
+        shader_access,
+    );
+    unsafe {
+        device.cmd_bind_pipeline(
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            particles.finalize_pipeline,
+        );
+        device.cmd_dispatch(command_buffer, 1, 1, 1);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_particles_draw(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    extent: vk::Extent2D,
+    depth_view: vk::ImageView,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    particles: &ParticleFrame,
+) {
+    bind_wboit_mesh_state(
+        device,
+        command_buffer,
+        gpu,
+        voxel_gpu,
+        extent,
+        depth_view,
+        dynamic_offsets,
+        rt_globals_offset,
+        push_constants,
+    );
+    unsafe {
+        device.cmd_bind_pipeline(
+            command_buffer,
+            vk::PipelineBindPoint::GRAPHICS,
+            particles.draw_pipeline,
+        );
+        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+            command_buffer,
+            particles.indirect.0,
+            0,
+            1,
+            PARTICLE_DRAW_STRIDE,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_fluid_pass(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    extent: vk::Extent2D,
+    depth_view: vk::ImageView,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    _visible_count: u32,
+    macro_tile_count: u32,
+    active_meso_slots: u32,
+    fluid_wq_offset: vk::DeviceSize,
+) {
+    let Some(fluid_gpu) = voxel_gpu.fluid_gpu.as_ref() else {
+        return;
+    };
+    bind_wboit_mesh_state(
+        device,
+        command_buffer,
+        gpu,
+        voxel_gpu,
+        extent,
+        depth_view,
+        dynamic_offsets,
+        rt_globals_offset,
+        push_constants,
+    );
+    unsafe {
         if macro_tile_count > 0 && voxel_gpu.fluid_macro_mesh_pipeline != vk::Pipeline::null() {
             device.cmd_bind_pipeline(
                 command_buffer,
@@ -6208,6 +6595,7 @@ fn record_composite_pass(
     direct_filtered_view: vk::ImageView,
     oit_accum_view: vk::ImageView,
     oit_reveal_view: vk::ImageView,
+    cloud_view: vk::ImageView,
     gbuffer_current: usize,
     extent: vk::Extent2D,
     dynamic_offsets: [u32; 2],
@@ -6259,6 +6647,9 @@ fn record_composite_pass(
         let oit_reveal_info = [vk::DescriptorImageInfo::default()
             .image_view(oit_reveal_view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let cloud_info = [vk::DescriptorImageInfo::default()
+            .image_view(cloud_view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let writes = [
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_DEPTH)
@@ -6292,6 +6683,10 @@ fn record_composite_pass(
                 .dst_binding(FRAME_PUSH_BINDING_OIT_REVEAL)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&oit_reveal_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_CLOUD_IMAGE)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&cloud_info),
         ];
         push_descriptors(
             push_loader,

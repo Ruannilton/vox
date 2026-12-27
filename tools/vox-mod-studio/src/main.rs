@@ -1,4 +1,5 @@
 mod arguments;
+mod atmosphere_model;
 mod disk_index;
 mod docs_launcher;
 pub mod ecs_codegen;

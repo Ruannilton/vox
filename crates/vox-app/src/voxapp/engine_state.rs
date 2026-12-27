@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use ash::vk::{self, Format};
 use tracing::{error, info, warn};
+use vox_engine::atmosphere::WorldAtmosphere;
 use vox_engine::cli::CliOptions;
 use vox_engine::config::Config;
 #[cfg(debug_assertions)]
@@ -40,6 +41,7 @@ pub(crate) struct EngineState {
     pub(crate) voxel_rt: VoxelRt,
     pub(crate) voxel_surface_cache: VoxelSurfaceCache,
     pub(crate) voxel_sky_exposure: VoxelSkyExposure,
+    pub(crate) atmosphere: WorldAtmosphere,
     pub(crate) telemetry: Telemetry,
     pub(crate) gpu_crash_dump: GpuCrashDump,
     pub(crate) voxel_engine: VoxelEngine,
@@ -134,6 +136,14 @@ impl EngineState {
             event_loop,
         )?;
 
+        let atmosphere = Self::init_atmosphere(
+            &gpu,
+            &vox_app.shader_dir,
+            &vox_app.config,
+            &voxel_assets,
+            event_loop,
+        )?;
+
         let telemetry = Self::init_telemetry(
             &gpu,
             &vox_app.config,
@@ -187,6 +197,7 @@ impl EngineState {
             voxel_rt,
             voxel_surface_cache,
             voxel_sky_exposure,
+            atmosphere,
             telemetry,
             gpu_crash_dump,
             voxel_engine,
@@ -439,6 +450,23 @@ impl EngineState {
             Ok(sky_exposure) => Ok(sky_exposure),
             Err(err) => {
                 error!("Falha ao inicializar VoxelSkyExposure: {}", err);
+                event_loop.exit();
+                Err(err.into())
+            }
+        }
+    }
+
+    fn init_atmosphere(
+        gpu: &GpuContext,
+        shader_dir: &Path,
+        config: &Config,
+        assets: &VoxelAssets,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<WorldAtmosphere, Box<dyn std::error::Error>> {
+        match WorldAtmosphere::create(gpu, shader_dir, config, assets) {
+            Ok(atmosphere) => Ok(atmosphere),
+            Err(err) => {
+                error!("Falha ao inicializar WorldAtmosphere: {}", err);
                 event_loop.exit();
                 Err(err.into())
             }

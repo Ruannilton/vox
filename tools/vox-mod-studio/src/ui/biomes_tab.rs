@@ -1,19 +1,21 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::atmosphere_model::BiomeAtmosphereSpec;
 use crate::model::{BiomeAsset, BiomeNoiseLayerSpec, BiomeStructureSpawn, NoiseOp, NoiseType};
 use crate::noise_preview::NoisePreviewMode;
 use crate::item_folders::FolderCollection;
 use crate::ui::folder_list::{folder_actions, foldered_entries};
 use crate::ui::app_shell::{
-    ActivePopover, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
+    ActivePopover, AtmosphereInputField, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
 };
 use crate::ui::controls::{
-    ListPanelRow, render_bottom_dock, render_icon_button, render_inspector_section,
+    ListPanelRow, render_bottom_dock, render_color_field, render_icon_button, render_inspector_section,
     render_foldered_list_panel, render_searchable_select, render_segmented, render_vertical_resize_handle,
     render_workspace_toolbar,
 };
@@ -695,6 +697,7 @@ fn render_biome_inspector(
     let climate_collapsed = app.is_section_collapsed("biome-climate");
     let blocks_collapsed = app.is_section_collapsed("biome-blocks");
     let slang_collapsed = app.is_section_collapsed("biome-slang");
+    let atmosphere_collapsed = app.is_section_collapsed("biome-atmosphere");
     let spawns_collapsed = app.is_section_collapsed("biome-spawns");
 
     div()
@@ -889,6 +892,14 @@ fn render_biome_inspector(
             cx,
         ))
         .child(render_inspector_section(
+            "biome-atmosphere",
+            "Atmosfera",
+            atmosphere_collapsed,
+            |this, _, cx| this.toggle_section("biome-atmosphere", cx),
+            render_atmosphere_fields(app, biome, mono.clone(), cx),
+            cx,
+        ))
+        .child(render_inspector_section(
             "biome-spawns",
             "Spawns de Estruturas",
             spawns_collapsed,
@@ -1022,6 +1033,70 @@ fn render_biome_inspector(
                 })),
             cx,
         ))
+}
+
+fn render_atmosphere_fields(
+    app: &VoxModStudioApp,
+    biome: &BiomeAsset,
+    mono: SharedString,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement + use<> {
+    let mut color_rows = Vec::new();
+    let mut number_rows = Vec::new();
+    if let Some(atmosphere) = &biome.atmosphere {
+        for (field, input) in &app.biome_atmosphere_inputs {
+            match field {
+                AtmosphereInputField::Color(color_field) => {
+                    let color = atmosphere.color(*color_field);
+                    let limit = color_field.limit();
+                    let swatch = Hsla::from(Rgba {
+                        r: color[0] / limit,
+                        g: color[1] / limit,
+                        b: color[2] / limit,
+                        a: 1.0,
+                    });
+                    color_rows.push(render_color_field(
+                        color_field.label(),
+                        swatch,
+                        "",
+                        div()
+                            .w(px(144.0))
+                            .font_family(mono.clone())
+                            .child(Input::new(input)),
+                    ));
+                }
+                AtmosphereInputField::Number(number_field) => {
+                    number_rows.push(labeled_input(number_field.label(), input, mono.clone()));
+                }
+            }
+        }
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_2))
+        .child(
+            Checkbox::new("biome-atmosphere-enabled")
+                .label("Cores e neblina próprias")
+                .checked(biome.atmosphere.is_some())
+                .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                    if let Some(biome) = this.project.biomes.get_mut(this.selected_biome_index) {
+                        biome.atmosphere =
+                            checked.then(|| BiomeAtmosphereSpec::neutral(biome.base_height));
+                        this.mark_project_dirty();
+                        this.sync_biome_dynamic_inputs(window, cx);
+                        cx.notify();
+                    }
+                })),
+        )
+        .children(color_rows)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(SPACE_2))
+                .children(number_rows),
+        )
 }
 
 fn labeled_input(

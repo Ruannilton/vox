@@ -89,7 +89,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 ## evolucao
 
-O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00-requisitos-mod-core.md) ser possível. Cada item já tem `plan.md` e `tasks.md`; nenhum foi iniciado. A ordem dos grupos é a sugerida.
+O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00-requisitos-mod-core.md) ser possível. Cada item já tem `plan.md` e `tasks.md`; o andamento está no `## Estado` do `tasks.md`. A ordem dos grupos é a sugerida.
 
 ### Base
 
@@ -115,10 +115,10 @@ O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00
 
 | ID | Item | Plano | Depende de | Notas |
 | --- | --- | --- | --- | --- |
-| BLK-99 | **Cor e atmosfera por bioma** | [biome-tint](../especificacoes/biome-tint/plan.md) | `BLK-96`, `BLK-105` | Tom de grama, folhas, água e céu por bioma, com mistura na divisa |
-| BLK-97 | **Nuvens** | [sky-clouds](../especificacoes/sky-clouds/plan.md) | `BLK-96` | Camada de nuvens em blocos, com vento e sombra no chão |
-| BLK-98 | **Neblina atmosférica** | [ground-fog](../especificacoes/ground-fog/plan.md) | `BLK-96`, `BLK-99` | Neblina baixa por altura, bioma e hora. Soma-se à neblina de distância, que já existe |
-| BLK-101 | **Partículas ambientes** | [ambient-particles](../especificacoes/ambient-particles/plan.md) | `BLK-99`, `BLK-96` | Pétalas, folhas, pólen, esporos, brilhos e fumaça criados em JSON |
+| BLK-99 | **Cor e atmosfera por bioma** | [biome-tint](../especificacoes/biome-tint/plan.md) | `BLK-96`, `BLK-105` | Tom de grama, folhas, água e céu por bioma, com mistura na divisa. **Código pronto (0.1.169); falta validar no jogo e medir** |
+| BLK-97 | **Nuvens** | [sky-clouds](../especificacoes/sky-clouds/plan.md) | `BLK-96` | Camada de nuvens em blocos, com vento e sombra no chão. **Código pronto (0.1.169); falta validar no jogo e medir** |
+| BLK-98 | **Neblina atmosférica** | [ground-fog](../especificacoes/ground-fog/plan.md) | `BLK-96`, `BLK-99` | Neblina baixa por altura, bioma e hora. Soma-se à neblina de distância, que já existe. **Código pronto (0.1.169); falta validar no jogo e medir** |
+| BLK-101 | **Partículas ambientes** | [ambient-particles](../especificacoes/ambient-particles/plan.md) | `BLK-99`, `BLK-96` | Pétalas, folhas, pólen, esporos, brilhos e fumaça criados em JSON. **Código pronto (0.1.169); falta validar no jogo e medir** |
 | BLK-102 | **Som do jogo** | [game-audio](../especificacoes/game-audio/plan.md) | `BLK-105`, `BLK-96` | Som ambiente, passos, blocos e mobs. A engine não tem áudio |
 | BLK-100 | **Estações do ano** | [seasons](../especificacoes/seasons/plan.md) | `BLK-96`, `BLK-99`, `BLK-109` | 4 estações mudando cores, floradas e crescimento |
 

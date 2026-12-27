@@ -1265,6 +1265,7 @@ fn register_sim_ecs_host_functions(
     linker.func_wrap("engine", "spatial_apply_radial_impulse", |_c: Caller<'_, SimEcsHostState>, _cp: u32, _r: f32, _imp: f32, _dmg: f32| -> u32 { 1 })?;
     linker.func_wrap("engine", "world_eval_condition", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32, _cid: u32| -> u32 { 1 })?;
     linker.func_wrap("engine", "world_detonate", |_c: Caller<'_, SimEcsHostState>, _p: u32| -> u32 { 1 })?;
+    linker.func_wrap("engine", "particles_emit", |_c: Caller<'_, SimEcsHostState>, _np: u32, _nl: u32, _x: f32, _y: f32, _z: f32, _vx: f32, _vy: f32, _vz: f32, count: u32| -> u32 { count.min(256) })?;
     linker.func_wrap("engine", "world_spawn_structure", |_c: Caller<'_, SimEcsHostState>, _sid: u32, _x: i32, _y: i32, _z: i32, _yaw: u32, _rt: u64| -> u32 { 1 })?;
     linker.func_wrap("engine", "nav_request_path", |_c: Caller<'_, SimEcsHostState>, _e: u64, _x: i32, _y: i32, _z: i32, _su: i32, _sd: i32| -> u32 { 1 })?;
     linker.func_wrap("engine", "nav_compute_context_flee", |_c: Caller<'_, SimEcsHostState>, _o: u32, _t: u32, _sd: i32, _out: u32| -> u32 { 0 })?;
