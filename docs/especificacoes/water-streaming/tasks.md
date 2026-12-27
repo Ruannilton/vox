@@ -49,4 +49,6 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Depende de**: `WST-06`
   - **Escopo**: água além de 1024 colunas, nas emendas, depois de teleporte e em lago grande; captura Tracy comparada com a `main`.
   - **Roteiro**: `vox run --replay ../tests/e2e_vs34/fixtures/water_streaming_replay.jsonl`; passa pela divisa em `x = 1024`, pelo lago em `(1728, 576)`, nível 152, e pelo lago em `(11200, -5824)`, nível 153, e volta ao primeiro.
+  - **Lago grande**: com um canal em `x 1664..1683`, `y 149..152`, `z 622..626`, o nível cai primeiro perto da saída e se espalha sem degrau na borda dos chunks; na simulação com o relevo real, 200 s depois `(1688, 616)` está em 150,6, `(1720, 608)` em 151,4 e o outro lado do lago ainda em 152.
+  - **Achados**: plantas e corais ocupavam páginas da simulação em qualquer distância e não as devolviam, até acabarem as 256; `%` com operando negativo no shader escondia a água de coordenada negativa.
   - **Validação**: `--validation` com `0 VUIDs`, `--full-teardown` com `untracked_frees=0` e captura em `bin/debug/<versão>/tracy/`.

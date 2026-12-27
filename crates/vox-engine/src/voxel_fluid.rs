@@ -380,6 +380,10 @@ impl FluidManager {
         taken
     }
 
+    pub(crate) fn has_own_water_state(&self, coord: ChunkCoordinate) -> bool {
+        self.chunks.contains_key(&coord) || self.dormant_store.contains_chunk(coord)
+    }
+
     pub fn wake_region(&mut self, center: [i32; 3], radius: i32) {
         for dx in -radius..=radius {
             for dy in -radius..=radius {

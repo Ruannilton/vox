@@ -1690,7 +1690,7 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
             if is_solid != was_solid {
                 shared
                     .fluid_bridge
-                    .enqueue_voxel_edit(chunk, world_voxel, is_solid);
+                    .enqueue_vegetation(chunk, world_voxel, is_solid);
             }
         }
         let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());
