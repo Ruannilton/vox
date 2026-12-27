@@ -6,13 +6,15 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-ag597d`
-- **Atualizado em**: 2026-12-26 20:10
+- **Atualizado em**: 2026-12-27 00:45
 - **Próximo passo**: `CSL-07`, na fila do PC controlada pelo coordenador; depois números e backlog da `CSL-08`
 - **Bloqueios e achados**:
   - A granulação e as manchas vinham de o raio somar a emissão do bloco da tocha, que já entra como luz da grade. Na simulação, tirar a soma e trocar o sorteio das direções reduz a granulação em 4 vezes nos dois modos, sem raio a mais. Vale também para `gi_quality = full` e para blocos com luz não dinâmica, como o cristal.
   - A propagação do shader real, executada em placa simulada, é igual ao preenchimento exato em sala fechada e em cavernas sorteadas.
   - `spirv-val` do Ubuntu recusa todos os mesh shaders, também os da `main` (VUID-PrimitiveTriangleIndicesEXT-07054); os outros pontos de entrada foram validados em separado.
-  - Sem GPU no container: aparência, custo, VUIDs e `untracked_frees` só no PC.
+  - Com um único ponto de entrada, o `slangc` grava o nome `main` no SPIR-V; o pipeline da exposição ao céu usa `c"main"`, como o `edit.slang`.
+  - Na placa simulada (lavapipe 25.2.8) o jogo abriu em Low e desenhou terreno e água ao ar livre em uma de várias tentativas. Nas outras o driver caiu quando os chunks apareceram, também com `ao = off`. A sala fechada não chegou a ser vista no jogo.
+  - Aparência em sala fechada, custo, VUIDs e `untracked_frees` só no PC.
 
 ## Regras de Execução
 
