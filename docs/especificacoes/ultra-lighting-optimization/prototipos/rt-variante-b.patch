@@ -1,0 +1,54 @@
+diff --git a/src/assets/shaders/rt.slang b/src/assets/shaders/rt.slang
+index 5b60171..aad54f1 100644
+--- a/src/assets/shaders/rt.slang
++++ b/src/assets/shaders/rt.slang
+@@ -281,9 +281,7 @@ void rt_denoise_image_impl(
+     }
+     float2 viewport_size = rt_globals.viewport_and_flags.xy;
+     float center_depth = depth_image.Load(int3(pixel, 0));
+-    ScreenReconstruction reconstruction = begin_screen_reconstruction(
+-        pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+-    float3 center_world_pos = reconstruction.center.xyz / reconstruction.center.w;
++    float3 center_world_pos = reconstruct_world_position(pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+     if (!rt_within_radius(center_world_pos)) {
+         destination[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+         return;
+@@ -304,11 +302,11 @@ void rt_denoise_image_impl(
+             unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
+             if (tap_block_id != center_block_id) continue;
+             float tap_depth = depth_image.Load(int3(tap, 0));
+-            float3 tap_world_pos = reconstruct_axis_neighbor(reconstruction, axis, direction * step, tap_depth);
++            float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+             if (!rt_within_radius(tap_world_pos)) continue;
+             float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
+             float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
+-            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
++            float normal_weight = pow(max(dot(center_normal, tap_normal), 0.0), 32.0);
+             float weight = position_weight * normal_weight;
+             weighted_sum += source[tap].rgb * weight;
+             weight_sum += weight;
+@@ -376,9 +374,7 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+ 
+     float2 viewport_size = rt_globals.viewport_and_flags.xy;
+     float center_depth = depth_image.Load(int3(pixel, 0));
+-    ScreenReconstruction reconstruction = begin_screen_reconstruction(
+-        pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+-    float3 center_world_pos = reconstruction.center.xyz / reconstruction.center.w;
++    float3 center_world_pos = reconstruct_world_position(pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+     if (!rt_within_radius(center_world_pos)) {
+         filtered_output_image[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+         return;
+@@ -413,11 +409,11 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+             if (tap_block_id != center_block_id) continue;
+             if (reduced && !rt_gi_reservoir_has_samples(curr_reservoirs, tap, half_width)) continue;
+             float tap_depth = depth_image.Load(int3(tap, 0));
+-            float3 tap_world_pos = reconstruct_axis_neighbor(reconstruction, axis, direction * tap_step, tap_depth);
++            float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+             if (!rt_within_radius(tap_world_pos)) continue;
+             float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
+             float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
+-            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
++            float normal_weight = pow(max(dot(center_normal, tap_normal), 0.0), 32.0);
+             float weight = position_weight * normal_weight;
+             weighted_sum += rt_resolve_gi_reservoir(curr_reservoirs, tap, half_width, tap_world_pos, tap_normal) * weight;
+             weight_sum += weight;
