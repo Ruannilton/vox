@@ -86,6 +86,10 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-21 | **Comandos de sensibilidade e velocidade** | `SetMouseSensitivity` e `SetMoveSpeed` configuráveis em runtime |
 | BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Instanciar corpos `rapier3d` dinâmicos e render para sub-estruturas desconectadas retornadas por `MultiblockRegistry::find_disconnected_bfs6` |
 | BLK-60 | **Queda d'água entre patamares de rio** | Desenhar a água caindo de um patamar para o outro nos rios em encosta |
+| BLK-115 | **Animais selvagens que se aproximam de quem anda devagar** | Parte que faltou da interação INT-12 do [core-living-world](../especificacoes/core-living-world/plan.md): hoje só os domésticos chegam perto |
+| BLK-116 | **Estruturas pequenas que podem se sobrepor** | Duas estruturas comuns em células vizinhas de 16 blocos podem ocupar o mesmo lugar |
+| BLK-117 | **Texturas do `core` de origem não confirmada** | Refazer as listadas em [texturas-do-core](../obsidian/texturas-do-core.md) antes de distribuir o jogo |
+| BLK-118 | **Subir por escadas de mão e cipós** | A engine não tem escalada; as casas na árvore usam degraus |
 
 ## evolucao
 

@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-xl6pxl`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: Fase 1.
-- **Bloqueios e achados**: Ruan pediu só o código, sem testes, e um único build no fim; ele testa no jogo. `BLK-109` não tem código na `main`. `BLK-08` só tem constantes na `main`: nenhum bloco gira. A engine não gera estradas entre áreas vizinhas.
+- **Próximo passo**: Ruan testa no jogo (Windows). Depois, marcar as tasks que pedem conferência no jogo.
+- **Bloqueios e achados**: Ruan pediu só o código, sem testes, e um único build no fim; ele testa no jogo. `BLK-109` não tem código na `main`. `BLK-08` só tem constantes na `main`: nenhum bloco gira. A engine não gera estradas entre áreas vizinhas. Build único feito no Linux em 2026-12-27: shaders, `core.wasm`, `core.vmod`, `game.vpack` e engine compilaram, e `vox --check-content` passou. Nada foi visto no jogo, nem `untracked_frees`, VUIDs ou Tracy. Áreas WFC sem eventos não têm instância: moradores nascem por regra de solo. Os JSON novos são gerados por `tools/core_content/generate.py`; não editar à mão.
 
 ## Regras de Execução
 
@@ -19,14 +19,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Base
 
-- [ ] **CLW-01 — Texturas originais**
+- [x] **CLW-01 — Texturas originais**
   - **Escopo**: `tools/core_content/`, `mods/core/textures/`.
   - **Validação**: `python tools/core_content/check.py`.
-- [ ] **CLW-02 — Blocos de construção, luzes, solos e malhas**
+- [x] **CLW-02 — Blocos de construção, luzes, solos e malhas**
   - **Depende de**: `CLW-01`
   - **Escopo**: `mods/core/blocks/`, `mods/core/meshes/`, `mods/core/mod.json`.
   - **Validação**: pacote `core.vmod` gerado sem erro.
-- [ ] **CLW-03 — Vocabulário de tags nos blocos existentes**
+- [x] **CLW-03 — Vocabulário de tags nos blocos existentes**
   - **Escopo**: `mods/core/blocks/`.
   - **Validação**: `python tools/core_content/check.py`.
 
@@ -71,9 +71,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 5 — Fechamento
 
-- [ ] **CLW-12 — Verificador de conteúdo e aviso de blocos no empacotador**
+- [x] **CLW-12 — Verificador de conteúdo e aviso de blocos no empacotador**
   - **Validação**: `python tools/core_content/check.py`.
-- [ ] **CLW-13 — Documentação e inventário de texturas**
+- [x] **CLW-13 — Documentação e inventário de texturas**
   - **Validação**: links e nomes conferidos com o conteúdo.
-- [ ] **CLW-14 — Build único**
+- [x] **CLW-14 — Build único**
   - **Validação**: `python tools/vox_cli build`.
