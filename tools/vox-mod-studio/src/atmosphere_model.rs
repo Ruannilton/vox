@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 use vox_vpack::atmosphere::{
-    DEFAULT_FOG_COLOR, DEFAULT_FOG_HEIGHT, FOG_ALTITUDE_LIMIT, FOG_DENSITY_LIMIT, FOG_HEIGHT_LIMIT,
-    TINT_MULTIPLIER_LIMIT,
+    BiomeWind, DEFAULT_FOG_COLOR, DEFAULT_FOG_HEIGHT, FOG_ALTITUDE_LIMIT, FOG_DENSITY_LIMIT,
+    FOG_HEIGHT_LIMIT, TINT_MULTIPLIER_LIMIT, WIND_STRENGTH_LIMIT,
 };
 
 pub const ATMOSPHERE_COLOR_FIELDS: [AtmosphereColorField; 5] = [
@@ -11,10 +11,12 @@ pub const ATMOSPHERE_COLOR_FIELDS: [AtmosphereColorField; 5] = [
     AtmosphereColorField::Sky,
     AtmosphereColorField::Fog,
 ];
-pub const ATMOSPHERE_NUMBER_FIELDS: [AtmosphereNumberField; 3] = [
+pub const ATMOSPHERE_NUMBER_FIELDS: [AtmosphereNumberField; 5] = [
     AtmosphereNumberField::FogDensity,
     AtmosphereNumberField::FogBase,
     AtmosphereNumberField::FogHeight,
+    AtmosphereNumberField::WindStrength,
+    AtmosphereNumberField::WindGustiness,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +33,8 @@ pub enum AtmosphereNumberField {
     FogDensity,
     FogBase,
     FogHeight,
+    WindStrength,
+    WindGustiness,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +52,7 @@ pub struct BiomeAtmosphereSpec {
     pub water: [f32; 3],
     pub sky: [f32; 3],
     pub fog: BiomeFogSpec,
+    pub wind: BiomeWind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +93,8 @@ impl AtmosphereNumberField {
             Self::FogDensity => "Densidade",
             Self::FogBase => "Altitude base",
             Self::FogHeight => "Altura",
+            Self::WindStrength => "Força do vento",
+            Self::WindGustiness => "Rajadas do vento",
         }
     }
 
@@ -96,6 +103,8 @@ impl AtmosphereNumberField {
             Self::FogDensity => (0.0, FOG_DENSITY_LIMIT),
             Self::FogBase => (-FOG_ALTITUDE_LIMIT, FOG_ALTITUDE_LIMIT),
             Self::FogHeight => (1.0, FOG_HEIGHT_LIMIT),
+            Self::WindStrength => (0.0, WIND_STRENGTH_LIMIT),
+            Self::WindGustiness => (0.0, 1.0),
         }
     }
 }
@@ -113,6 +122,7 @@ impl BiomeAtmosphereSpec {
                 base: base_height,
                 height: DEFAULT_FOG_HEIGHT,
             },
+            wind: BiomeWind::default(),
         }
     }
 
@@ -142,6 +152,8 @@ impl BiomeAtmosphereSpec {
             AtmosphereNumberField::FogDensity => self.fog.density,
             AtmosphereNumberField::FogBase => self.fog.base,
             AtmosphereNumberField::FogHeight => self.fog.height,
+            AtmosphereNumberField::WindStrength => self.wind.strength,
+            AtmosphereNumberField::WindGustiness => self.wind.gustiness,
         }
     }
 
@@ -152,6 +164,8 @@ impl BiomeAtmosphereSpec {
             AtmosphereNumberField::FogDensity => self.fog.density = limited,
             AtmosphereNumberField::FogBase => self.fog.base = limited,
             AtmosphereNumberField::FogHeight => self.fog.height = limited,
+            AtmosphereNumberField::WindStrength => self.wind.strength = limited,
+            AtmosphereNumberField::WindGustiness => self.wind.gustiness = limited,
         }
     }
 
@@ -174,6 +188,15 @@ impl BiomeAtmosphereSpec {
                 "height": decimal(self.fog.height),
             }),
         );
+        if self.wind != BiomeWind::default() {
+            object.insert(
+                "wind".to_string(),
+                json!({
+                    "strength": decimal(self.wind.strength),
+                    "gustiness": decimal(self.wind.gustiness),
+                }),
+            );
+        }
         Value::Object(object)
     }
 
@@ -194,12 +217,15 @@ impl BiomeAtmosphereSpec {
                 atmosphere.set_color(field, color);
             }
         }
-        for (field, key) in [
-            (AtmosphereNumberField::FogDensity, "density"),
-            (AtmosphereNumberField::FogBase, "base"),
-            (AtmosphereNumberField::FogHeight, "height"),
+        let wind = value.get("wind");
+        for (field, section, key) in [
+            (AtmosphereNumberField::FogDensity, fog, "density"),
+            (AtmosphereNumberField::FogBase, fog, "base"),
+            (AtmosphereNumberField::FogHeight, fog, "height"),
+            (AtmosphereNumberField::WindStrength, wind, "strength"),
+            (AtmosphereNumberField::WindGustiness, wind, "gustiness"),
         ] {
-            if let Some(number) = fog
+            if let Some(number) = section
                 .and_then(|entry| entry.get(key))
                 .and_then(Value::as_f64)
             {
@@ -333,7 +359,8 @@ mod tests {
             "foliage": [0.75, 0.95, 1.1],
             "water": [0.85, 1.05, 1.12],
             "sky": [1.1, 1.04, 1.0],
-            "fog": { "color": [0.82, 0.89, 0.97], "density": 0.006, "base": 238.0, "height": 22.0 }
+            "fog": { "color": [0.82, 0.89, 0.97], "density": 0.006, "base": 238.0, "height": 22.0 },
+            "wind": { "strength": 1.4, "gustiness": 0.5 }
         });
         let atmosphere = BiomeAtmosphereSpec::from_json_value(&source, 64.0);
         assert_eq!(atmosphere.to_json_value(), source);

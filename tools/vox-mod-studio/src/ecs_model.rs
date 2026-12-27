@@ -1033,6 +1033,28 @@ pub fn native_component_catalog() -> Vec<ComponentSchemaAsset> {
             ],
         ),
         native_schema(
+            "vox:wind_source",
+            "WindSource",
+            "Fonte de Vento",
+            "Vento",
+            &["block", "mob"],
+            vec![
+                native_field("direction", ComponentFieldKind::Vec3F32, json!([0.0, 0.0, 1.0])),
+                native_field("range", ComponentFieldKind::F32, json!(8.0)),
+                native_field("radius", ComponentFieldKind::F32, json!(1.5)),
+                native_field("strength", ComponentFieldKind::F32, json!(18.0)),
+                native_field("flags", ComponentFieldKind::U32, json!(0)),
+            ],
+        ),
+        native_schema(
+            "vox:wind_resistance",
+            "WindResistance",
+            "Resistência ao Vento",
+            "Vento",
+            &["mob"],
+            vec![native_field("resistance", ComponentFieldKind::F32, json!(0.5))],
+        ),
+        native_schema(
             "vox:mob_movement_config",
             "MobMovementConfig",
             "Movimento do Mob",

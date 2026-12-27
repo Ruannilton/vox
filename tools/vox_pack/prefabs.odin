@@ -391,6 +391,16 @@ register_native_component_schemas :: proc(schemas: ^map[string]vpack.ReflectedCo
 		{"frequency_hz", REFLECT_KIND_F32, 16, 4},
 		{"phase_offset", REFLECT_KIND_F32, 20, 4},
 	})
+	schemas^["vox:wind_source"] = make_schema("vox:wind_source", 28, 4, []vpack.ReflectedFieldSchema{
+		{"direction", REFLECT_KIND_VEC3_F32, 0, 12},
+		{"range", REFLECT_KIND_F32, 12, 4},
+		{"radius", REFLECT_KIND_F32, 16, 4},
+		{"strength", REFLECT_KIND_F32, 20, 4},
+		{"flags", REFLECT_KIND_U32, 24, 4},
+	})
+	schemas^["vox:wind_resistance"] = make_schema("vox:wind_resistance", 4, 4, []vpack.ReflectedFieldSchema{
+		{"resistance", REFLECT_KIND_F32, 0, 4},
+	})
 	schemas^["vox:structure_instance"] = make_schema("vox:structure_instance", 28, 4, []vpack.ReflectedFieldSchema{
 		{"structure_id", REFLECT_KIND_U32, 0, 4},
 		{"instance_index", REFLECT_KIND_U32, 4, 4},

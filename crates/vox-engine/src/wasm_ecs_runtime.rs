@@ -243,6 +243,16 @@ impl ComponentRegistry {
             vox_mod_abi::COMPONENT_LIGHT_ANIMATOR,
             false,
         );
+        registry.register_native::<crate::wind::WindSource>(
+            world,
+            vox_mod_abi::COMPONENT_WIND_SOURCE,
+            false,
+        );
+        registry.register_native::<crate::wind::WindResistance>(
+            world,
+            vox_mod_abi::COMPONENT_WIND_RESISTANCE,
+            false,
+        );
         registry.register_native::<StructureInstance>(
             world,
             vox_mod_abi::COMPONENT_STRUCTURE_INSTANCE,
@@ -508,6 +518,7 @@ impl Default for DynamicMessageBus {
             8,
         );
         let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_DAY_PHASE_CHANGED, 16, 8);
+        let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_WIND_CHANGED, 16, 4);
         bus
     }
 }
@@ -1241,6 +1252,7 @@ struct WasmEcsHostState {
     provenance_snapshot: Option<Arc<crate::block_provenance::BlockProvenanceSnapshot>>,
     structure_protection: Option<Arc<crate::voxel_engine::VoxelEngineShared>>,
     world_day_fraction: f32,
+    wind: crate::wind::WindSampler,
     init_error: Option<String>,
 }
 
@@ -1475,6 +1487,7 @@ impl WasmEcsManager {
             provenance_snapshot: None,
             structure_protection: None,
             world_day_fraction: crate::world_clock::DEFAULT_START_DAY_FRACTION,
+            wind: crate::wind::WindSampler::default(),
             init_error: None,
         };
 
@@ -1847,6 +1860,7 @@ fn schedule_dynamic_system(
             Option<Res<'static, ProvenanceSnapshotHandle>>,
             Option<Res<'static, StructureProtectionHandle>>,
             Option<Res<'static, crate::world_clock::WorldClock>>,
+            Option<Res<'static, crate::wind::WindState>>,
             Local<'static, HostBatchScratch>,
         );
         let state: SystemState<DynamicSystemParams> = (
@@ -1883,6 +1897,7 @@ fn schedule_dynamic_system(
             ParamBuilder,
             ParamBuilder,
             ParamBuilder,
+            ParamBuilder,
         )
             .build_state(world);
         let built = state.build_system(
@@ -1900,6 +1915,7 @@ fn schedule_dynamic_system(
                   provenance_handle: Option<Res<ProvenanceSnapshotHandle>>,
                   structure_protection: Option<Res<StructureProtectionHandle>>,
                   world_clock: Option<Res<crate::world_clock::WorldClock>>,
+                  wind_state: Option<Res<crate::wind::WindState>>,
                   mut scratch: Local<HostBatchScratch>| {
                 if let Some((route_id, reactive_only)) = route_info {
                     event_router.ensure_routed_from_bus(&message_bus);
@@ -1980,6 +1996,10 @@ fn schedule_dynamic_system(
                         .copied()
                         .unwrap_or_default()
                         .day_fraction(frame_ctx.tick);
+                    instance.store.data_mut().wind = wind_state
+                        .as_deref()
+                        .map(|wind| wind.sampler().clone())
+                        .unwrap_or_default();
 
                     let _ = instance.store.set_fuel(fuel_per_tick);
                     let run_result = {
@@ -2044,7 +2064,8 @@ fn schedule_dynamic_system(
                   world_conditions: Option<Res<crate::world_conditions::WorldConditionCatalog>>,
                   provenance_handle: Option<Res<ProvenanceSnapshotHandle>>,
                   structure_protection: Option<Res<StructureProtectionHandle>>,
-                  world_clock: Option<Res<crate::world_clock::WorldClock>>| {
+                  world_clock: Option<Res<crate::world_clock::WorldClock>>,
+                  wind_state: Option<Res<crate::wind::WindState>>| {
                 if let Some((route_id, reactive_only)) = route_info {
                     event_router.ensure_routed_from_bus(&message_bus);
                     if reactive_only && !event_router.has_pending(route_id) {
@@ -2106,6 +2127,10 @@ fn schedule_dynamic_system(
                     .copied()
                     .unwrap_or_default()
                     .day_fraction(frame_ctx.tick);
+                instance.store.data_mut().wind = wind_state
+                    .as_deref()
+                    .map(|wind| wind.sampler().clone())
+                    .unwrap_or_default();
 
                 let _ = instance.store.set_fuel(fuel_per_tick);
                 let run_result = {
@@ -3109,6 +3134,38 @@ fn register_ecs_host_functions(
                 )
             };
             dst.copy_from_slice(src);
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "world_wind_sample",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         x: f32,
+         y: f32,
+         z: f32,
+         out_ptr: u32|
+         -> u32 {
+            let position = Vec3::new(x, y, z);
+            if !position.is_finite() {
+                return 0;
+            }
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let wind = caller.data().wind.wind_at(position);
+            let sample = vox_mod_abi::AbiWindSample {
+                velocity: wind.velocity.to_array(),
+                free_speed: wind.free_speed,
+            };
+            let bytes = bytemuck::bytes_of(&sample);
+            let start = out_ptr as usize;
+            let end = start.saturating_add(bytes.len());
+            let Some(target) = memory.data_mut(&mut caller).get_mut(start..end) else {
+                return 0;
+            };
+            target.copy_from_slice(bytes);
             1
         },
     )?;

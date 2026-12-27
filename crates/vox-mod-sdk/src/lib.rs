@@ -212,6 +212,7 @@ unsafe extern "C" {
     fn register_chunk_ticker(desc_ptr: u32);
     fn world_fluid_get(x: i32, y: i32, z: i32, out_ptr: u32) -> u32;
     fn world_fluid_add_mass(x: i32, y: i32, z: i32, fluid_id: u32, delta_mass: i32) -> i32;
+    fn world_wind_sample(x: f32, y: f32, z: f32, out_ptr: u32) -> u32;
     fn world_time_of_day() -> f32;
     fn voxel_get_provenance(x: i32, y: i32, z: i32) -> u32;
     fn log_message(level: u32, msg_ptr: u32, msg_len: u32);
@@ -626,6 +627,12 @@ impl Component for AbiFuelBurner {
 impl Component for AbiLightAnimator {
     const NAME: &'static str = COMPONENT_LIGHT_ANIMATOR;
 }
+impl Component for AbiWindSource {
+    const NAME: &'static str = COMPONENT_WIND_SOURCE;
+}
+impl Component for AbiWindResistance {
+    const NAME: &'static str = COMPONENT_WIND_RESISTANCE;
+}
 impl Component for AbiStructureInstance {
     const NAME: &'static str = COMPONENT_STRUCTURE_INSTANCE;
 }
@@ -662,6 +669,8 @@ pub type MobAquaticLocomotion = AbiMobAquaticLocomotion;
 pub type ExplosiveFuse = AbiExplosiveFuse;
 pub type FuelBurner = AbiFuelBurner;
 pub type LightAnimator = AbiLightAnimator;
+pub type WindSource = AbiWindSource;
+pub type WindResistance = AbiWindResistance;
 pub type StructureInstance = AbiStructureInstance;
 pub type SubvoxelRecipe = AbiSubvoxelRecipe;
 
@@ -852,6 +861,10 @@ impl HasEntityTarget for MobAlertedMessage {
 }
 pub fn world_time_of_day_now() -> f32 {
     unsafe { world_time_of_day() }
+}
+
+impl ModMessage for WindChangedMessage {
+    const NAME: &'static str = MESSAGE_WIND_CHANGED;
 }
 
 impl ModMessage for DayPhaseChangedMessage {
@@ -2572,6 +2585,21 @@ pub fn fluid_get(x: i32, y: i32, z: i32) -> Option<AbiFluidSample> {
     let mut sample = AbiFluidSample::default();
     let ok = unsafe { world_fluid_get(x, y, z, (&mut sample as *mut AbiFluidSample) as u32) };
     if ok != 0 { Some(sample) } else { None }
+}
+
+pub use vox_mod_abi::AbiWindSample;
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn world_wind_sample(_x: f32, _y: f32, _z: f32, _out_ptr: u32) -> u32 {
+    0
+}
+
+pub fn wind_at(position: [f32; 3]) -> Option<AbiWindSample> {
+    let mut sample = AbiWindSample::default();
+    let [x, y, z] = position;
+    let found =
+        unsafe { world_wind_sample(x, y, z, (&mut sample as *mut AbiWindSample) as u32) };
+    (found != 0).then_some(sample)
 }
 
 pub fn fluid_add_mass(x: i32, y: i32, z: i32, fluid_id: u32, delta_mass: i32) -> i32 {

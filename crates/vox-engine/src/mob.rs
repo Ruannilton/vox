@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use bevy_ecs::prelude::{
     Commands, Component, Entity, Query, Res, ResMut, Resource, With, World,
 };
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 pub use vox_mod_abi::{
     MOB_ACTION_ATTACK, MOB_ACTION_CHASE, MOB_ACTION_DRINK, MOB_ACTION_FLEE, MOB_ACTION_FOLLOW,
     MOB_ACTION_GOTO, MOB_ACTION_GRAZE, MOB_ACTION_IDLE, MOB_ACTION_SHELTER, MOB_ACTION_SLEEP,
@@ -35,6 +35,7 @@ use crate::voxel_fluid::FluidSample;
 use crate::voxel_fluid_worker::FluidBridge;
 use crate::voxel_types::{ChunkCoordinate, MAX_MOB_PROXY_INSTANCES, MobProxyInstance};
 use crate::wasm_ecs_runtime::MirrorHandle;
+use crate::wind::{WindResistance, WindState};
 use crate::world_regions::RegionCoordinate;
 
 pub const MOB_STAGE_SEEKING: u8 = 0;
@@ -1425,11 +1426,13 @@ pub(crate) fn mob_locomotion_system(
     collider_cache: Res<VoxelColliderCache>,
     mirror_handle: Option<Res<MirrorHandle>>,
     fluid_handle: Option<Res<FluidHandle>>,
+    wind: Option<Res<WindState>>,
     mut query: Query<(
         &mut Transform,
         &mut PreviousTransform,
         &mut Velocity,
         &mut MobLocomotion,
+        Option<&WindResistance>,
     )>,
 ) {
     let _zone = vox_tracy::zone_span("mob_locomotion");
@@ -1439,7 +1442,9 @@ pub(crate) fn mob_locomotion_system(
     };
     let mirror = mirror_handle.0.read();
 
-    for (mut transform, mut previous, mut velocity_comp, mut locomotion) in &mut query {
+    for (mut transform, mut previous, mut velocity_comp, mut locomotion, wind_resistance) in
+        &mut query
+    {
         previous.position = transform.position;
         previous.rotation = transform.rotation;
 
@@ -1474,6 +1479,8 @@ pub(crate) fn mob_locomotion_system(
         locomotion.frozen = 0;
 
         let mut jumping_this_step = false;
+        let mut in_open_air =
+            locomotion.locomotion_mode == vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL;
         let moves_in_volume = matches!(
             locomotion.locomotion_mode,
             vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL | vox_mod_abi::MOB_LOCOMOTION_MODE_AQUATIC
@@ -1489,6 +1496,7 @@ pub(crate) fn mob_locomotion_system(
             let body_water = fluid_handle.as_deref().map_or(BodyWater::default(), |fluid| {
                 sample_body_water(&fluid.0, transform.position, half_extents)
             });
+            in_open_air = body_water.submersion <= 0.0;
             if locomotion.jump_requested != 0 {
                 locomotion.jump_requested = 0;
                 if locomotion.grounded != 0 || body_water.submersion >= WATER_EXIT_SUBMERSION {
@@ -1516,7 +1524,10 @@ pub(crate) fn mob_locomotion_system(
             }
         };
 
-        let velocity_vec = Vec3::from_array(locomotion.velocity);
+        let push = wind.as_deref().filter(|_| in_open_air).map_or(Vec2::ZERO, |wind| {
+            wind.mob_push(transform.position, moves_in_volume, wind_resistance)
+        });
+        let velocity_vec = Vec3::from_array(locomotion.velocity) + Vec3::new(push.x, 0.0, push.y);
         let move_result = physics_world.move_character_cuboid_with_config(
             dt,
             transform.position,

@@ -8,5 +8,8 @@
   "physics": {
     "blocking": false,
     "hittable": true
+  },
+  "wind": {
+    "style": "hanging"
   }
 }

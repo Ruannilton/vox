@@ -2,6 +2,7 @@ import common;
 import lib.sky_exposure_common;
 import lib.atmospheric_fog;
 import lib.pbr;
+import lib.wind;
 
 static const uint  PARTICLES_PER_MESH_GROUP   = 32u;
 static const uint  PARTICLE_EFFECT_NONE       = 255u;
@@ -14,6 +15,7 @@ static const float PARTICLE_RETRY_SECONDS     = 0.4;
 static const float PARTICLE_WAIT_SECONDS      = 3.0;
 static const float PARTICLE_NEAR_FADE_START   = 0.3;
 static const float PARTICLE_NEAR_FADE_END     = 1.2;
+static const float PARTICLE_WIND_SHARE        = 0.25;
 static const float PARTICLE_TWO_PI            = 6.2831853;
 
 struct ParticleEffect {
@@ -165,7 +167,8 @@ bool move_particle(inout Particle particle, bool is_ambient) {
     store_particle_motion(particle, velocity, f16tof32(particle.velocity_z_and_size >> 16u));
     float phase = particle.age * 1.7 + float(particle.effect_and_seed >> 8u) * 0.0013;
     float3 sway = float3(sin(phase), 0.35 * sin(phase * 1.9), cos(phase * 0.83)) * effect.gravity_wind_sway_growth.z;
-    float3 wind = light_globals.wind_and_time.xyz * effect.gravity_wind_sway_growth.y;
+    float3 wind = wind_velocity_at(particle.position)
+        * (PARTICLE_WIND_SHARE * effect.gravity_wind_sway_growth.y);
     particle.position += (velocity + sway + wind) * delta_seconds;
     if (!is_ambient) return !particle_position_is_solid(particle.position);
 

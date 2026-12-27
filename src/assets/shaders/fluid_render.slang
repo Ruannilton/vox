@@ -1,4 +1,5 @@
 import common;
+import lib.wind;
 import lib.pbr;
 import lib.distance_fog;
 import lib.sky_exposure_common;
@@ -596,12 +597,6 @@ void build_macro_fluid_mesh(
     }
 }
 
-float fluid_wave_height(float2 world_xz, float time_s, float amplitude) {
-    float w0 = sin(world_xz.x * 0.45 + time_s * 1.40) * cos(world_xz.y * 0.35 - time_s * 1.10);
-    float w1 = sin((world_xz.x - world_xz.y) * 0.70 + time_s * 2.10) * 0.4;
-    return (w0 + w1) * amplitude;
-}
-
 [shader("fragment")]
 WboitOutput shade_fluid(FluidVertex input) {
     WboitOutput output;
@@ -625,11 +620,8 @@ WboitOutput shade_fluid(FluidVertex input) {
     float3 view_dir = view_dist > 1e-4 ? (view_vec / view_dist) : float3(0.0, 1.0, 0.0);
     float3 normal = normalize(input.normal);
     if (normal.y > 0.5) {
-        float h_x = fluid_wave_height(input.world_position.xz + float2(0.25, 0.0), time_s, 0.04)
-            - fluid_wave_height(input.world_position.xz - float2(0.25, 0.0), time_s, 0.04);
-        float h_z = fluid_wave_height(input.world_position.xz + float2(0.0, 0.25), time_s, 0.04)
-            - fluid_wave_height(input.world_position.xz - float2(0.0, 0.25), time_s, 0.04);
-        normal = normalize(normal + float3(-h_x, 0.0, -h_z));
+        float2 slope = wind_wave_slope(input.world_position, time_s);
+        normal = normalize(normal + float3(-slope.x, 0.0, -slope.y));
     }
 
     float flow_mag = saturate(length(input.flow_xz) * 1.2);

@@ -4,5 +4,8 @@
   "texture": "nether_sprouts",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "wind": {
+    "style": "blade"
+  }
 }

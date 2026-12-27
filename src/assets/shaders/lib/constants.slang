@@ -229,3 +229,35 @@ static const uint ROTATED_FACE[24] = {
 };
 
 static const uint RT_FLAG_GI_REDUCED = 1u << 5u;
+
+static const uint   WIND_MAX_SOURCES         = 64u;
+static const int3   WIND_GRID_SIZE           = int3(64, 32, 64);
+static const int    WIND_CELL_BLOCKS         = 2;
+static const float  WIND_FIELD_LIMIT         = 2.0;
+static const float  WIND_EDGE_FADE_BLOCKS    = 16.0;
+static const int    WIND_GUST_LATTICE_MASK   = 255;
+static const float  WIND_GUST_CELL_WIDE      = 24.0;
+static const float  WIND_GUST_CELL_NARROW    = 8.0;
+static const float  WIND_GUST_WEIGHT_WIDE    = 0.7;
+static const float  WIND_GUST_WEIGHT_NARROW  = 0.3;
+static const float  WIND_ALTITUDE_GAIN       = 0.5;
+static const float  WIND_SOURCE_SPREAD       = 0.5;
+static const uint   WIND_STYLE_NONE          = 0u;
+static const uint   WIND_STYLE_BLADE         = 1u;
+static const uint   WIND_STYLE_SHIFT         = 2u;
+static const uint   WIND_STRENGTH_SHIFT      = 4u;
+static const float  WIND_SWAY_BLADE_REACH    = 0.22;
+static const float  WIND_SWAY_LEAF_REACH     = 0.06;
+static const float  WIND_SWAY_FULL_SPEED     = 18.0;
+static const float  WIND_SWAY_RATE           = 2.3;
+static const float3 WIND_SWAY_PHASE          = float3(0.61, 0.23, 0.47);
+static const float  WIND_SWAY_FADE_START     = 40.0;
+static const float  WIND_SWAY_FADE_END       = 60.0;
+static const float  WIND_WAVE_CALM           = 0.004;
+static const float  WIND_WAVE_ROUGH          = 0.032;
+static const float3 WIND_WAVE_VECTORS[4] = {
+    float3(0.45, 0.31, 1.40),
+    float3(-0.52, 0.68, 1.85),
+    float3(-0.38, -0.44, 1.30),
+    float3(0.71, -0.58, 2.10),
+};

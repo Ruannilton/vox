@@ -7,5 +7,8 @@
   "cast_shadows": false,
   "tags": [
     "edible_fruit"
-  ]
+  ],
+  "wind": {
+    "style": "blade"
+  }
 }

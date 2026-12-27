@@ -5,6 +5,9 @@
   "tags": [
     "leaves"
   ],
+  "wind": {
+    "style": "none"
+  },
   "emission": [
     0.18,
     0.5,

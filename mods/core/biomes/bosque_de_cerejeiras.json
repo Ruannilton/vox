@@ -103,6 +103,10 @@
       "density": 0.01,
       "base": 161,
       "height": 12
+    },
+    "wind": {
+      "strength": 0.9,
+      "gustiness": 0.5
     }
   },
   "particles": [

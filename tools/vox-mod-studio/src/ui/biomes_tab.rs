@@ -1102,7 +1102,7 @@ fn render_atmosphere_fields(
         .gap(px(SPACE_2))
         .child(
             Checkbox::new("biome-atmosphere-enabled")
-                .label("Cores e neblina próprias")
+                .label("Cores, neblina e vento próprios")
                 .checked(biome.atmosphere.is_some())
                 .on_click(cx.listener(|this, checked: &bool, window, cx| {
                     if let Some(biome) = this.project.biomes.get_mut(this.selected_biome_index) {

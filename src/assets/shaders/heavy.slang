@@ -1,4 +1,5 @@
 import common;
+import lib.wind;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 [[vk::constant_id(2)]] const uint MESH_PASS_TRANSLUCENT = 0u;
@@ -99,9 +100,10 @@ void process_heavy_chunk_bricks(
 
         int3 brick_coordinate = brick_coordinate_from_index(brick_index);
         float3 brick_min = float3(chunk.chunk_world_origin + brick_coordinate * BRICK_SIZE);
-        if (aabb_outside_frustum(brick_min, brick_min + float3(BRICK_SIZE), planes)) continue;
+        float3 brick_sway = wind_sway_margin(brick_min, float3(BRICK_SIZE));
+        if (aabb_outside_frustum(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, planes)) continue;
 
-        bool brick_occluded = hiz_active && aabb_occluded_by_hiz(brick_min, brick_min + float3(BRICK_SIZE), hiz_view_projection);
+        bool brick_occluded = hiz_active && aabb_occluded_by_hiz(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, hiz_view_projection);
         if (brick_occluded && !route_occluded_to_rejected) continue;
 
         uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
@@ -117,7 +119,8 @@ void process_heavy_chunk_bricks(
             bool voxel_occluded = brick_occluded;
             if (!voxel_occluded && hiz_active) {
                 float3 voxel_min = float3(chunk.chunk_world_origin + coordinate);
-                voxel_occluded = aabb_occluded_by_hiz(voxel_min, voxel_min + float3(1.0), hiz_view_projection);
+                float3 voxel_sway = wind_sway_margin(voxel_min, float3(1.0));
+                voxel_occluded = aabb_occluded_by_hiz(voxel_min - voxel_sway, voxel_min + float3(1.0) + voxel_sway, hiz_view_projection);
             }
             if (voxel_occluded && !route_occluded_to_rejected) continue;
 
@@ -164,12 +167,13 @@ void build_heavy_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
 
     float4 planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
     float3 chunk_min = float3(chunk.chunk_world_origin);
-    if (aabb_outside_frustum(chunk_min, chunk_min + float3(CHUNK_SIZE), planes)) return;
+    float3 chunk_sway = wind_sway_margin(chunk_min, float3(CHUNK_SIZE));
+    if (aabb_outside_frustum(chunk_min - chunk_sway, chunk_min + float3(CHUNK_SIZE) + chunk_sway, planes)) return;
 
     bool hiz_active = hiz_is_active();
     if (local_id.x == 0u) {
         shared_heavy_chunk_rejected = 0u;
-        if (hiz_active && aabb_occluded_by_hiz(chunk_min, chunk_min + float3(CHUNK_SIZE), hiz_globals.prev_view_projection)) {
+        if (hiz_active && aabb_occluded_by_hiz(chunk_min - chunk_sway, chunk_min + float3(CHUNK_SIZE) + chunk_sway, hiz_globals.prev_view_projection)) {
             uint* rejected_chunks = hiz_rejected_heavy_chunks_ptr();
             uint position;
             InterlockedAdd(rejected_chunks[0u], 1u, position);
@@ -231,10 +235,11 @@ void build_heavy_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : S
 
     float4 planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
     float3 chunk_min = float3(chunk.chunk_world_origin);
-    if (aabb_outside_frustum(chunk_min, chunk_min + float3(CHUNK_SIZE), planes)) return;
+    float3 chunk_sway = wind_sway_margin(chunk_min, float3(CHUNK_SIZE));
+    if (aabb_outside_frustum(chunk_min - chunk_sway, chunk_min + float3(CHUNK_SIZE) + chunk_sway, planes)) return;
 
     bool hiz_active = hiz_is_active();
-    if (hiz_active && aabb_occluded_by_hiz(chunk_min, chunk_min + float3(CHUNK_SIZE), push_constants.view_projection_matrix)) return;
+    if (hiz_active && aabb_occluded_by_hiz(chunk_min - chunk_sway, chunk_min + float3(CHUNK_SIZE) + chunk_sway, push_constants.view_projection_matrix)) return;
 
     process_heavy_chunk_bricks(
         visible_index,
@@ -266,7 +271,8 @@ void build_heavy_queue_p2_items(uint3 group_id : SV_GroupID, uint3 local_id : SV
     int3 coordinate = coordinate_from_dense_index(item.chunk_voxel >> 16u);
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
     float3 voxel_min = float3(chunk.chunk_world_origin + coordinate);
-    if (hiz_is_active() && aabb_occluded_by_hiz(voxel_min, voxel_min + float3(1.0), push_constants.view_projection_matrix)) return;
+    float3 voxel_sway = wind_sway_margin(voxel_min, float3(1.0));
+    if (hiz_is_active() && aabb_occluded_by_hiz(voxel_min - voxel_sway, voxel_min + float3(1.0) + voxel_sway, push_constants.view_projection_matrix)) return;
 
     append_heavy_work_item(heavy_state_base(), heavy_items_base(), item);
 }
@@ -338,7 +344,8 @@ void build_heavy_meshlet(
 
         MeshVertex vertex;
         vertex.world_position = voxel_min_world + local_position;
-        vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position, 1.0));
+        float3 sway = wind_sway(definition.biome_tint, vertex.world_position, local_position.y);
+        vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position + sway, 1.0));
         vertex.block_id = item.block_id;
         vertex.uv = float2(-1.0, -1.0);
         vertex.color = template_colors[source_index];

@@ -206,6 +206,10 @@ pub const STRUCTURE_FLAG_RANDOM_YAW: u32 = 1 << 0;
 pub const STRUCTURE_FLAG_CARVE_AIR: u32 = 1 << 1;
 pub const STRUCTURE_FLAG_WEATHERING: u32 = 1 << 2;
 
+// bits 2..3 de biome_tint = estilo (0 parado, 1 haste, 2 folhas, 3 pendente) | bits 4..7 = forca
+pub const BLOCK_WIND_STYLE_SHIFT: u32 = 2;
+pub const BLOCK_WIND_STYLE_MASK: u32 = 0x3;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct BlockDefinition {
@@ -220,10 +224,16 @@ pub struct BlockDefinition {
     pub base_roughness: f32,
     pub base_metallic: f32,
     pub volume_absorption: f32,
-    // bits 0..2 = tipo (0 nenhum, 1 grama, 2 folhagem) | bits 8..14 = faces +X,-X,+Y,-Y,+Z,-Z
+    // bits 0..1 = tipo (0 nenhum, 1 grama, 2 folhagem) | bits 2..3 = estilo do vento | bits 4..7 = forca do vento | bits 8..13 = faces +X,-X,+Y,-Y,+Z,-Z
     pub biome_tint: u32,
     // 0 = sem mascara | n = camada de textura n - 1
     pub biome_tint_mask: u32,
+}
+
+impl BlockDefinition {
+    pub fn moves_with_wind(&self) -> bool {
+        (self.biome_tint >> BLOCK_WIND_STYLE_SHIFT) & BLOCK_WIND_STYLE_MASK != 0
+    }
 }
 
 #[repr(C)]

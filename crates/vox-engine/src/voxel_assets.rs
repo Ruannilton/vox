@@ -133,6 +133,13 @@ struct CompiledAtmosphere {
 }
 
 impl VoxelAssets {
+    pub(crate) fn wind_permeable_blocks(&self) -> Arc<[bool]> {
+        self.registry
+            .iter()
+            .map(BlockDefinition::moves_with_wind)
+            .collect()
+    }
+
     pub fn load(path: &Path) -> Result<Self, AssetsError> {
         let _zone = vox_tracy::zone_span("vpack_load");
         let load_start = Instant::now();
@@ -843,6 +850,26 @@ mod tests {
         assert!(!assets.block_is_solid(0));
         assert!(!assets.registry.is_empty());
         assert!(!assets.biomes.biomes.is_empty());
+    }
+
+    #[test]
+    fn wind_moves_leaves_and_plants_of_the_core_pack() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/game.vpack");
+        let assets = VoxelAssets::load(&path).expect("game.vpack");
+        let moves = |name: &str| {
+            let index = assets
+                .block_names
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap_or_else(|| panic!("bloco {name}"));
+            assets.wind_permeable_blocks()[index]
+        };
+        for name in ["core:oak_leaves", "core:short_grass", "core:poppy", "core:weeping_vines"] {
+            assert!(moves(name), "{name}");
+        }
+        for name in ["core:grama", "core:pedra", "core:chapeu_vermelho", "core:red_mushroom"] {
+            assert!(!moves(name), "{name}");
+        }
     }
 
     #[test]

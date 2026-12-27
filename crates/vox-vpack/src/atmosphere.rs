@@ -9,6 +9,8 @@ pub const TINT_MULTIPLIER_LIMIT: f32 = 2.0;
 pub const FOG_DENSITY_LIMIT: f32 = 0.1;
 pub const FOG_ALTITUDE_LIMIT: f32 = 1024.0;
 pub const FOG_HEIGHT_LIMIT: f32 = 256.0;
+pub const WIND_STRENGTH_LIMIT: f32 = 3.0;
+pub const DEFAULT_WIND_GUSTINESS: f32 = 0.35;
 pub const DEFAULT_FOG_COLOR: [f32; 3] = [0.62, 0.7, 0.78];
 pub const DEFAULT_FOG_HEIGHT: f32 = 12.0;
 
@@ -20,6 +22,12 @@ pub struct BiomeFog {
     pub height: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BiomeWind {
+    pub strength: f32,
+    pub gustiness: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BiomeAtmosphere {
     pub grass: [f32; 3],
@@ -27,6 +35,7 @@ pub struct BiomeAtmosphere {
     pub water: [f32; 3],
     pub sky: [f32; 3],
     pub fog: BiomeFog,
+    pub wind: BiomeWind,
     pub particles: Vec<ParticleEmitter>,
 }
 
@@ -46,6 +55,14 @@ struct AtmosphereSource {
     water: Option<[f32; 3]>,
     sky: Option<[f32; 3]>,
     fog: Option<FogSource>,
+    wind: WindSourceValues,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct WindSourceValues {
+    strength: Option<f32>,
+    gustiness: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +75,15 @@ struct FogSource {
     base: Option<f32>,
     #[serde(default = "default_fog_height")]
     height: f32,
+}
+
+impl Default for BiomeWind {
+    fn default() -> Self {
+        Self {
+            strength: 1.0,
+            gustiness: DEFAULT_WIND_GUSTINESS,
+        }
+    }
 }
 
 impl BiomeAtmosphere {
@@ -73,6 +99,7 @@ impl BiomeAtmosphere {
                 base: base_height,
                 height: default_fog_height(),
             },
+            wind: BiomeWind::default(),
             particles: Vec::new(),
         }
     }
@@ -151,6 +178,33 @@ fn compile_biome_atmosphere(
             height: fog.height,
         };
     }
+    let wind = BiomeWind {
+        strength: source
+            .atmosphere
+            .wind
+            .strength
+            .unwrap_or(atmosphere.wind.strength),
+        gustiness: source
+            .atmosphere
+            .wind
+            .gustiness
+            .unwrap_or(atmosphere.wind.gustiness),
+    };
+    check_range(
+        &entry.name,
+        "atmosphere.wind.strength",
+        &[wind.strength],
+        0.0,
+        WIND_STRENGTH_LIMIT,
+    )?;
+    check_range(
+        &entry.name,
+        "atmosphere.wind.gustiness",
+        &[wind.gustiness],
+        0.0,
+        1.0,
+    )?;
+    atmosphere.wind = wind;
     atmosphere.particles = particles.resolve_emitters(&entry.name, &source.particles)?;
     Ok(atmosphere)
 }
@@ -195,5 +249,16 @@ mod tests {
         assert!(compile(r#"{"atmosphere":{"grass":[3.0,1.0,1.0]}}"#).is_err());
         assert!(compile(r#"{"atmosphere":{"fog":{"density":1.0}}}"#).is_err());
         assert!(compile(r#"{"atmosphere":{"gras":[1.0,1.0,1.0]}}"#).is_err());
+    }
+    #[test]
+    fn biome_wind_reads_values_and_limits() {
+        let atmospheres =
+            compile(r#"{"atmosphere":{"wind":{"strength":1.6}}}"#).expect("vento valido");
+        assert_eq!(atmospheres[0].wind.strength, 1.6);
+        assert_eq!(atmospheres[0].wind.gustiness, DEFAULT_WIND_GUSTINESS);
+        assert_eq!(atmospheres[1].wind, BiomeWind::default());
+        assert!(compile(r#"{"atmosphere":{"wind":{"strength":9.0}}}"#).is_err());
+        assert!(compile(r#"{"atmosphere":{"wind":{"gustiness":-0.1}}}"#).is_err());
+        assert!(compile(r#"{"atmosphere":{"wind":{"force":1.0}}}"#).is_err());
     }
 }

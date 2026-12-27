@@ -11,11 +11,13 @@ use crate::ecs::EcsWorld;
 use crate::particle_emitters::{EmissionFrame, WorldParticleEmitters};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_biome_map::VoxelBiomeMap;
-use crate::voxel_clouds::{VoxelClouds, cloud_layer_state, wind_vector};
+use crate::voxel_clouds::{VoxelClouds, cloud_layer_state};
 use crate::voxel_engine::VoxelEngine;
 use crate::voxel_particles::{ParticleFrame, VoxelParticles, emission_rate_scale};
 use crate::voxel_types::AtmosphereGlobals;
+use crate::voxel_wind::{VoxelWind, WindFrameInput};
 use crate::vulkan::GpuContext;
+use crate::wind::WindState;
 use crate::world_clock::{SkyState, sky_state};
 
 const BLEND_TIME_SECONDS: f32 = 1.0;
@@ -41,6 +43,7 @@ const FOG_BY_HOUR: [(f32, f32); 9] = [
 pub struct WorldAtmosphere {
     biome_map: VoxelBiomeMap,
     clouds: VoxelClouds,
+    wind: VoxelWind,
     particles: VoxelParticles,
     emitters: WorldParticleEmitters,
     biomes: Arc<[BiomeAtmosphere]>,
@@ -111,6 +114,7 @@ impl WorldAtmosphere {
                 assets.biomes.globals.semente as u32,
                 config.render_features.clouds_active(),
             )?,
+            wind: VoxelWind::create(gpu, config.frames_in_flight)?,
             particles: VoxelParticles::create(
                 gpu,
                 shader_dir,
@@ -141,12 +145,14 @@ impl WorldAtmosphere {
     pub fn reset(&mut self) {
         self.blend = None;
         self.last_camera_position = None;
+        self.wind.reset();
         self.particles.reset();
         self.emitters.reset();
     }
 
     pub fn destroy(&mut self, gpu: &GpuContext) {
         self.particles.destroy(gpu);
+        self.wind.destroy(gpu);
         self.clouds.destroy(gpu);
         self.biome_map.destroy(gpu);
     }
@@ -177,16 +183,32 @@ impl WorldAtmosphere {
             input.config,
             &input.ecs.world_clock(),
             input.ecs.simulation_tick(),
+            input.assets.biomes.globals.semente as u32,
         );
-        let [wind_x, wind_y, wind_z] = wind_vector(input.current_time_seconds);
+        let (wind_velocity, wind_globals_address) = {
+            let sampler = input.ecs.world.resource::<WindState>().sampler();
+            let address = self.wind.prepare_frame(WindFrameInput {
+                gpu: input.gpu,
+                command_buffer: input.command_buffer,
+                frame_slot: input.frame_slot,
+                sampler,
+            });
+            (sampler.velocity, address)
+        };
         let mut globals =
             atmosphere_globals(&sky, &blend, input.config.render_features.ground_fog);
         globals.cloud_layer = cloud_state.layer;
         globals.cloud_motion = cloud_state.motion;
-        globals.wind_and_time = [wind_x, wind_y, wind_z, input.current_time_seconds];
+        globals.wind_and_time = [
+            wind_velocity.x,
+            0.0,
+            wind_velocity.y,
+            input.current_time_seconds,
+        ];
         globals.biome_map_window = self.biome_map.window_texel_origin();
         globals.biome_tint_address = self.biome_map.address(input.gpu);
         globals.cloud_map_address = self.clouds.map_address(input.gpu);
+        globals.wind_globals_address = wind_globals_address;
         globals.particle_globals_address = particles.map_or(0, |frame| frame.globals_address);
 
         AtmosphereFrame {

@@ -34,6 +34,7 @@ use crate::voxel_engine::{StructureInstanceRef, WorldLifecycleEvent};
 use crate::voxel_explosion::ExplosiveFuse;
 use crate::voxel_mirror::mirror_chunk_and_local;
 use crate::voxel_types::ChunkCoordinate;
+use crate::wind::{WindResistance, WindSource};
 use crate::wasm_ecs_runtime::{ComponentRegistry, RegisteredComponent};
 
 use super::fields::{field, journal_struct, linear_array, text_fields};
@@ -637,6 +638,17 @@ fn component_snapshots(
             phase_offset,
         }
     );
+    component!(
+        "wind_source",
+        WindSource {
+            direction,
+            range,
+            radius,
+            strength,
+            flags,
+        }
+    );
+    component!("wind_resistance", WindResistance { resistance });
     component!(
         "explosive_fuse",
         ExplosiveFuse {
