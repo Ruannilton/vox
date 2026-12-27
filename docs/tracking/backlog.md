@@ -121,6 +121,7 @@ O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00
 | BLK-101 | **Partículas ambientes** | [ambient-particles](../especificacoes/ambient-particles/plan.md) | `BLK-99`, `BLK-96` | Pétalas, folhas, pólen, esporos, brilhos e fumaça criados em JSON. **Código pronto (0.1.169); falta validar no jogo e medir** |
 | BLK-102 | **Som do jogo** | [game-audio](../especificacoes/game-audio/plan.md) | `BLK-105`, `BLK-96` | Som ambiente, passos, blocos e mobs. A engine não tem áudio |
 | BLK-100 | **Estações do ano** | [seasons](../especificacoes/seasons/plan.md) | `BLK-96`, `BLK-99`, `BLK-109` | 4 estações mudando cores, floradas e crescimento |
+| BLK-115 | **Vento** | [wind-simulation](../especificacoes/wind-simulation/plan.md) | — | Direção e força por hora e região, abrigo atrás de paredes, balanço de plantas e água, e empurrão em jogador e mobs quando é muito forte |
 
 ### Jogador
 
