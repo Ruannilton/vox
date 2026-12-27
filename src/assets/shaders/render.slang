@@ -828,7 +828,7 @@ float3 resolve_translucent_layers(int2 pixel, float3 background_color) {
 float4 composite_image(CompositeVertexOutput input) : SV_Target {
     int2 pixel = int2(input.clip_position.xy);
 
-    uint packed_guide = guide_normal_block_image[pixel];
+    uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
     uint block_id;
     float3 normal;
     unpack_guide_normal_block(packed_guide, normal, block_id);
@@ -848,7 +848,7 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     float depth = depth_image.Load(int3(pixel, 0));
     float2 viewport_size = rt_globals.viewport_and_flags.xy;
     float3 world_position = reconstruct_world_position(pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
-    float4 albedo_rough = albedo_roughness_image[pixel];
+    float4 albedo_rough = albedo_roughness_image.Load(int3(pixel, 0));
     float3 albedo = albedo_rough.rgb;
     float roughness = clamp(albedo_rough.a, PBR_MIN_ROUGHNESS, 1.0);
     float metallic = is_dynamic_entity_guide(block_id)

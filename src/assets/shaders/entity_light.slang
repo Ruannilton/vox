@@ -150,7 +150,17 @@ bool try_temporal_reservoir_reuse(
         int2(uv * viewport_size),
         int2(0, 0),
         int2(int(viewport_width) - 1, int(viewport_height) - 1));
-    uint prev_packed = prev_guide_normal_block_image[previous_pixel];
+    uint previous_linear = uint(previous_pixel.y) * viewport_width + uint(previous_pixel.x);
+    UnpackedReservoir temporal = unpack_reservoir(read_previous_reservoir(previous_linear));
+    uint clamped_m = min(temporal.confidence_m, ENTITY_LIGHT_RESTIR_MAX_M);
+    if (temporal.stable_id == 0u ||
+        clamped_m == 0u ||
+        temporal.weight_y <= 0.0 ||
+        temporal.age >= ENTITY_LIGHT_RESTIR_MAX_AGE) {
+        return false;
+    }
+
+    uint prev_packed = prev_guide_normal_block_image.Load(int3(previous_pixel, 0));
     uint previous_block_id;
     float3 previous_normal;
     unpack_guide_normal_block(prev_packed, previous_normal, previous_block_id);
@@ -163,16 +173,6 @@ bool try_temporal_reservoir_reuse(
     float current_depth = length(surface_position - rt_globals.previous_camera_position.xyz);
     float previous_depth = length(previous_world_pos - rt_globals.previous_camera_position.xyz);
     if (abs(current_depth - previous_depth) > 0.1 * max(current_depth, 1e-3)) {
-        return false;
-    }
-
-    uint previous_linear = uint(previous_pixel.y) * viewport_width + uint(previous_pixel.x);
-    UnpackedReservoir temporal = unpack_reservoir(read_previous_reservoir(previous_linear));
-    uint clamped_m = min(temporal.confidence_m, ENTITY_LIGHT_RESTIR_MAX_M);
-    if (temporal.stable_id == 0u ||
-        clamped_m == 0u ||
-        temporal.weight_y <= 0.0 ||
-        temporal.age >= ENTITY_LIGHT_RESTIR_MAX_AGE) {
         return false;
     }
 
@@ -250,7 +250,7 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
         return;
     }
 
-    uint center_packed = guide_normal_block_image[pixel];
+    uint center_packed = guide_normal_block_image.Load(int3(pixel, 0));
     uint center_block_id;
     float3 center_normal;
     unpack_guide_normal_block(center_packed, center_normal, center_block_id);
@@ -265,25 +265,26 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
 
     float2 viewport_size = float2(float(viewport_width), float(viewport_height));
     float center_depth = depth_image.Load(int3(pixel, 0));
-    float3 center_position = reconstruct_world_position(
+    ScreenReconstruction reconstruction = begin_screen_reconstruction(
         pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+    float3 center_position = reconstruction.center.xyz / reconstruction.center.w;
     float3 center_color = read_from_radiance ? direct_radiance_image[pixel].rgb : direct_filtered_image[pixel].rgb;
     float  center_luma = entity_light_luminance(center_color);
 
-    static const int2 CROSS_OFFSETS[4] = {
-        int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)
-    };
     float3 color_sum = center_color * 0.5;
     float  weight_sum = 0.5;
 
     [unroll]
     for (int tap_index = 0; tap_index < 4; tap_index++) {
-        int2 tap_pixel = pixel + CROSS_OFFSETS[tap_index] * step_width;
+        int tap_axis = tap_index >> 1;
+        int tap_offset = ((tap_index & 1) * 2 - 1) * step_width;
+        int2 tap_pixel = pixel;
+        tap_pixel[tap_axis] += tap_offset;
         if (tap_pixel.x < 0 || tap_pixel.y < 0 ||
             uint(tap_pixel.x) >= viewport_width || uint(tap_pixel.y) >= viewport_height) {
             continue;
         }
-        uint tap_packed = guide_normal_block_image[tap_pixel];
+        uint tap_packed = guide_normal_block_image.Load(int3(tap_pixel, 0));
         uint tap_block_id;
         float3 tap_normal;
         unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
@@ -292,10 +293,8 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
         }
 
         float tap_depth = depth_image.Load(int3(tap_pixel, 0));
-        float3 tap_position = reconstruct_world_position(
-            tap_pixel, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
-        float normal_dot = max(dot(center_normal, tap_normal), 0.0);
-        float normal_weight = pow(normal_dot, 32.0);
+        float3 tap_position = reconstruct_axis_neighbor(reconstruction, tap_axis, tap_offset, tap_depth);
+        float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
         float plane_distance = abs(dot(center_normal, tap_position - center_position));
         float plane_weight = exp(-plane_distance * 4.0);
 
@@ -616,7 +615,7 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
         return;
     }
 
-    uint packed_guide = guide_normal_block_image[pixel];
+    uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
     uint block_id;
     float3 surface_normal;
     unpack_guide_normal_block(packed_guide, surface_normal, block_id);
@@ -719,7 +718,7 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         return;
     }
 
-    uint packed_guide = guide_normal_block_image[pixel];
+    uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
     uint block_id;
     float3 surface_normal;
     unpack_guide_normal_block(packed_guide, surface_normal, block_id);
@@ -795,7 +794,7 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             continue;
         }
 
-        uint neighbor_packed = guide_normal_block_image[neighbor_pixel];
+        uint neighbor_packed = guide_normal_block_image.Load(int3(neighbor_pixel, 0));
         uint neighbor_block_id;
         float3 neighbor_normal;
         unpack_guide_normal_block(neighbor_packed, neighbor_normal, neighbor_block_id);

@@ -43,6 +43,40 @@ float3 reconstruct_world_position(int2 pixel, float depth, float2 viewport_size,
     return world.xyz / world.w;
 }
 
+struct ScreenReconstruction {
+    float4 center;
+    float4 per_pixel[2];
+    float4 per_depth;
+    float  center_depth;
+}
+
+ScreenReconstruction begin_screen_reconstruction(int2 pixel, float depth, float2 viewport_size, float4x4 inv_view_projection) {
+    float2 uv = (float2(pixel) + 0.5) / viewport_size;
+    float4x4 columns = transpose(inv_view_projection);
+    ScreenReconstruction reconstruction;
+    reconstruction.center = mul(inv_view_projection, float4(uv * 2.0 - 1.0, depth, 1.0));
+    reconstruction.per_pixel[0] = columns[0] * (2.0 / viewport_size.x);
+    reconstruction.per_pixel[1] = columns[1] * (2.0 / viewport_size.y);
+    reconstruction.per_depth = columns[2];
+    reconstruction.center_depth = depth;
+    return reconstruction;
+}
+
+float3 reconstruct_axis_neighbor(ScreenReconstruction reconstruction, int axis, int pixel_offset, float depth) {
+    float4 world = reconstruction.center
+        + reconstruction.per_pixel[axis] * float(pixel_offset)
+        + reconstruction.per_depth * (depth - reconstruction.center_depth);
+    return world.xyz / world.w;
+}
+
+float normal_similarity(float cosine) {
+    float power_2 = cosine * cosine;
+    float power_4 = power_2 * power_2;
+    float power_8 = power_4 * power_4;
+    float power_16 = power_8 * power_8;
+    return power_16 * power_16;
+}
+
 // bits 0..16 = oct_x (0..32766) | bits 16..32 = oct_y (0..32766)
 uint pack_oct_dir16(float3 dir) {
     float3 n = normalize(dir);

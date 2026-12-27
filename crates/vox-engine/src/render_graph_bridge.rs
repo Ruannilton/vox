@@ -112,6 +112,7 @@ pub struct RenderTargets {
     pub depth_buffer: [GpuImage; 2],
     pub guide_normal_block: [GpuImage; 2],
     pub albedo_roughness: GpuImage,
+    pub inactive_lighting: GpuImage,
     pub hdr_intermediate_format: vk::Format,
 }
 
@@ -182,7 +183,7 @@ impl RenderTargets {
             )?,
         ];
         let gbuffer_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT
-            | vk::ImageUsageFlags::STORAGE
+            | vk::ImageUsageFlags::SAMPLED
             | vk::ImageUsageFlags::TRANSFER_DST;
         let guide_normal_block = [
             GpuImage::create_screen_2d(
@@ -210,6 +211,14 @@ impl RenderTargets {
             gbuffer_usage,
             vk::ImageAspectFlags::COLOR,
         )?;
+        let inactive_lighting = GpuImage::create_screen_2d(
+            gpu,
+            1,
+            1,
+            RT_ALBEDO_ROUGHNESS_FORMAT,
+            vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST,
+            vk::ImageAspectFlags::COLOR,
+        )?;
 
         let color_range = vk::ImageSubresourceRange::default()
             .aspect_mask(vk::ImageAspectFlags::COLOR)
@@ -228,6 +237,7 @@ impl RenderTargets {
                 guide_normal_block[0].image,
                 guide_normal_block[1].image,
                 albedo_roughness.image,
+                inactive_lighting.image,
             ];
             let depth_images = [depth_buffer[0].image, depth_buffer[1].image];
             let mut to_clear: Vec<vk::ImageMemoryBarrier2<'_>> =
@@ -268,19 +278,27 @@ impl RenderTargets {
             let mut to_ready: Vec<vk::ImageMemoryBarrier2<'_>> =
                 Vec::with_capacity(color_images.len() + depth_images.len());
             for &image in &color_images {
+                let (layout, access) = if image == inactive_lighting.image {
+                    (
+                        vk::ImageLayout::GENERAL,
+                        vk::AccessFlags2::SHADER_STORAGE_READ,
+                    )
+                } else {
+                    (
+                        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                        vk::AccessFlags2::SHADER_SAMPLED_READ,
+                    )
+                };
                 to_ready.push(
                     vk::ImageMemoryBarrier2::default()
                         .image(image)
                         .subresource_range(color_range)
                         .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                        .new_layout(vk::ImageLayout::GENERAL)
+                        .new_layout(layout)
                         .src_stage_mask(vk::PipelineStageFlags2::CLEAR)
                         .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
                         .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-                        .dst_access_mask(
-                            vk::AccessFlags2::SHADER_STORAGE_READ
-                                | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                        ),
+                        .dst_access_mask(access),
                 );
             }
             for &image in &depth_images {
@@ -320,6 +338,13 @@ impl RenderTargets {
                     &zero_float,
                     &[color_range],
                 );
+                device.cmd_clear_color_image(
+                    cmd,
+                    inactive_lighting.image,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &zero_float,
+                    &[color_range],
+                );
                 for &image in &depth_images {
                     device.cmd_clear_depth_stencil_image(
                         cmd,
@@ -343,6 +368,7 @@ impl RenderTargets {
             depth_buffer,
             guide_normal_block,
             albedo_roughness,
+            inactive_lighting,
             hdr_intermediate_format,
         })
     }
@@ -359,6 +385,7 @@ impl RenderTargets {
     }
 
     pub fn destroy(&mut self, gpu: &GpuContext) {
+        self.inactive_lighting.destroy(gpu);
         self.albedo_roughness.destroy(gpu);
         self.guide_normal_block[1].destroy(gpu);
         self.guide_normal_block[0].destroy(gpu);
@@ -727,7 +754,7 @@ where
         RT_GUIDE_NORMAL_BLOCK_FORMAT,
         screen_extent,
         vk::ImageAspectFlags::COLOR,
-        vk::ImageLayout::GENERAL,
+        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         1,
         1,
         vk::PipelineStageFlags2::FRAGMENT_SHADER | vk::PipelineStageFlags2::COMPUTE_SHADER,
@@ -3142,18 +3169,18 @@ where
             let _ = graph.read(
                 direct_initial,
                 guide_normal_block,
-                ResourceUsage::ComputeRead,
+                ResourceUsage::SampledRead,
             );
             let _ = graph.read(
                 direct_initial,
                 albedo_roughness,
-                ResourceUsage::ComputeRead,
+                ResourceUsage::SampledRead,
             );
             let _ = graph.read(direct_initial, prev_depth, ResourceUsage::DepthSampledRead);
             let _ = graph.read(
                 direct_initial,
                 prev_guide_normal_block,
-                ResourceUsage::ComputeRead,
+                ResourceUsage::SampledRead,
             );
             let _ = graph.read(direct_initial, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(
@@ -3233,12 +3260,12 @@ where
             let _ = graph.read(
                 direct_spatial,
                 guide_normal_block,
-                ResourceUsage::ComputeRead,
+                ResourceUsage::SampledRead,
             );
             let _ = graph.read(
                 direct_spatial,
                 albedo_roughness,
-                ResourceUsage::ComputeRead,
+                ResourceUsage::SampledRead,
             );
             let _ = graph.read(direct_spatial, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(
@@ -3289,7 +3316,7 @@ where
                 TELEMETRY_TAG_DIRECT_ATROUS_BEGIN,
             );
             let _ = graph.read(atrous1, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.read(atrous1, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous1, guide_normal_block, ResourceUsage::SampledRead);
             let _ = graph.read(atrous1, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous1, direct_radiance, ResourceUsage::ComputeRead);
             direct_filtered = graph.write(atrous1, direct_filtered, ResourceUsage::ComputeWrite);
@@ -3325,7 +3352,7 @@ where
                 TELEMETRY_TAG_NONE,
             );
             let _ = graph.read(atrous2, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.read(atrous2, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous2, guide_normal_block, ResourceUsage::SampledRead);
             let _ = graph.read(atrous2, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous2, direct_filtered, ResourceUsage::ComputeRead);
             direct_radiance = graph.write(atrous2, direct_radiance, ResourceUsage::ComputeWrite);
@@ -3361,7 +3388,7 @@ where
                 TELEMETRY_TAG_DIRECT_ATROUS_END,
             );
             let _ = graph.read(atrous3, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.read(atrous3, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous3, guide_normal_block, ResourceUsage::SampledRead);
             let _ = graph.read(atrous3, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous3, direct_radiance, ResourceUsage::ComputeRead);
             direct_filtered = graph.write(atrous3, direct_filtered, ResourceUsage::ComputeWrite);
@@ -3418,7 +3445,7 @@ where
                 TELEMETRY_TAG_WF_RAYGEN,
             );
             let _ = graph.read(wf_raygen, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.read(wf_raygen, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(wf_raygen, guide_normal_block, ResourceUsage::SampledRead);
             wf_ray_queue = graph.write(wf_raygen, wf_ray_queue, ResourceUsage::ComputeWrite);
             curr_gi_reservoirs =
                 graph.write(wf_raygen, curr_gi_reservoirs, ResourceUsage::ComputeWrite);
@@ -3485,7 +3512,7 @@ where
             );
             let _ = graph.read(wf_intersect, wf_counters, ResourceUsage::IndirectRead);
             let _ = graph.read(wf_intersect, wf_ray_queue, ResourceUsage::ComputeRead);
-            let _ = graph.read(wf_intersect, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(wf_intersect, guide_normal_block, ResourceUsage::SampledRead);
             if let Some(volume_handle) = sky_exposure_volume {
                 let _ = graph.read(wf_intersect, volume_handle, ResourceUsage::ComputeRead);
             }
@@ -3711,12 +3738,12 @@ where
                 TELEMETRY_TAG_GI_RESTIR_TEMPORAL,
             );
             let _ = graph.read(gi_temporal, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.read(gi_temporal, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(gi_temporal, guide_normal_block, ResourceUsage::SampledRead);
             let _ = graph.read(gi_temporal, prev_depth, ResourceUsage::DepthSampledRead);
             let _ = graph.read(
                 gi_temporal,
                 prev_guide_normal_block,
-                ResourceUsage::ComputeRead,
+                ResourceUsage::SampledRead,
             );
             let _ = graph.read(gi_temporal, rt_radiance, ResourceUsage::ComputeRead);
             let _ = graph.read(gi_temporal, curr_gi_reservoirs, ResourceUsage::ComputeRead);
@@ -3758,7 +3785,7 @@ where
                 TELEMETRY_TAG_GI_RESTIR_SPATIAL,
             );
             let _ = graph.read(gi_spatial, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.read(gi_spatial, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(gi_spatial, guide_normal_block, ResourceUsage::SampledRead);
             let _ = graph.read(gi_spatial, gi_reservoirs_temp, ResourceUsage::ComputeRead);
             let _ = graph.read(gi_spatial, occupancy_pool, ResourceUsage::ComputeRead);
             let _ = graph.read(gi_spatial, chunk_headers, ResourceUsage::ComputeRead);
@@ -3800,7 +3827,7 @@ where
             );
             let _ = graph.read(rt_denoise0, curr_gi_reservoirs, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_denoise0, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.read(rt_denoise0, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(rt_denoise0, guide_normal_block, ResourceUsage::SampledRead);
             rt_filtered_output =
                 graph.write(rt_denoise0, rt_filtered_output, ResourceUsage::ComputeWrite);
 
@@ -3839,7 +3866,7 @@ where
             );
             let _ = graph.read(rt_denoise1, rt_filtered_output, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_denoise1, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.read(rt_denoise1, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(rt_denoise1, guide_normal_block, ResourceUsage::SampledRead);
             rt_denoise_scratch =
                 graph.write(rt_denoise1, rt_denoise_scratch, ResourceUsage::ComputeWrite);
 
@@ -3878,7 +3905,7 @@ where
             );
             let _ = graph.read(rt_denoise2, rt_denoise_scratch, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_denoise2, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.read(rt_denoise2, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(rt_denoise2, guide_normal_block, ResourceUsage::SampledRead);
             rt_filtered_output =
                 graph.write(rt_denoise2, rt_filtered_output, ResourceUsage::ComputeWrite);
         }
@@ -3952,7 +3979,7 @@ where
                 TELEMETRY_TAG_SC_MARK,
             );
             let _ = graph.read(sc_mark, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.read(sc_mark, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_mark, guide_normal_block, ResourceUsage::SampledRead);
             ht = graph.read_write(sc_mark, ht, ResourceUsage::ComputeReadWrite);
             th = graph.read_write(sc_mark, th, ResourceUsage::ComputeReadWrite);
             lp4 = graph.read_write(sc_mark, lp4, ResourceUsage::ComputeReadWrite);
@@ -4719,12 +4746,12 @@ where
                 let rt_filtered_view = if gi_wavefront_active {
                     fg.get_vk_image_view(comp_rt_filtered_handle)
                 } else {
-                    targets.albedo_roughness.view
+                    targets.inactive_lighting.view
                 };
                 let direct_filtered_view = if lighting_direct_restir {
                     fg.get_vk_image_view(comp_direct_filtered_handle)
                 } else {
-                    targets.albedo_roughness.view
+                    targets.inactive_lighting.view
                 };
                 record_composite_pass(
                     device,
@@ -4760,8 +4787,8 @@ where
             false,
         );
         let _ = graph.read(composite, depth_buffer, ResourceUsage::DepthSampledRead);
-        let _ = graph.read(composite, guide_normal_block, ResourceUsage::FragmentRead);
-        let _ = graph.read(composite, albedo_roughness, ResourceUsage::FragmentRead);
+        let _ = graph.read(composite, guide_normal_block, ResourceUsage::SampledRead);
+        let _ = graph.read(composite, albedo_roughness, ResourceUsage::SampledRead);
         let _ = graph.read(composite, oit_accum, ResourceUsage::SampledRead);
         let _ = graph.read(composite, oit_reveal, ResourceUsage::SampledRead);
         if lighting_direct_restir {
@@ -5293,16 +5320,16 @@ fn dispatch_light_direct_screen(
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let guide_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.guide_normal_block[gbuffer_current].view)
-            .image_layout(vk::ImageLayout::GENERAL)];
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let albedo_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.albedo_roughness.view)
-            .image_layout(vk::ImageLayout::GENERAL)];
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let prev_depth_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.depth_buffer[gbuffer_previous].view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let prev_guide_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.guide_normal_block[gbuffer_previous].view)
-            .image_layout(vk::ImageLayout::GENERAL)];
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let dr = [vk::DescriptorImageInfo::default()
             .image_view(direct_radiance_view)
             .image_layout(vk::ImageLayout::GENERAL)];
@@ -5320,11 +5347,11 @@ fn dispatch_light_direct_screen(
                 .image_info(&depth_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&guide_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&albedo_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_PREV_DEPTH)
@@ -5332,7 +5359,7 @@ fn dispatch_light_direct_screen(
                 .image_info(&prev_depth_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&prev_guide_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_DIRECT_RADIANCE)
@@ -5406,16 +5433,16 @@ fn bind_rt_compute_descriptors(
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let guide_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.guide_normal_block[gbuffer_current].view)
-            .image_layout(vk::ImageLayout::GENERAL)];
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let albedo_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.albedo_roughness.view)
-            .image_layout(vk::ImageLayout::GENERAL)];
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let prev_depth_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.depth_buffer[gbuffer_previous].view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let prev_guide_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.guide_normal_block[gbuffer_previous].view)
-            .image_layout(vk::ImageLayout::GENERAL)];
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let rad = [vk::DescriptorImageInfo::default()
             .image_view(rt_radiance_view)
             .image_layout(vk::ImageLayout::GENERAL)];
@@ -5436,11 +5463,11 @@ fn bind_rt_compute_descriptors(
                 .image_info(&depth_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&guide_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&albedo_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_PREV_DEPTH)
@@ -5448,7 +5475,7 @@ fn bind_rt_compute_descriptors(
                 .image_info(&prev_depth_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&prev_guide_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_RADIANCE)
@@ -6092,10 +6119,10 @@ fn record_composite_pass(
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let guide_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.guide_normal_block[gbuffer_current].view)
-            .image_layout(vk::ImageLayout::GENERAL)];
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let albedo_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.albedo_roughness.view)
-            .image_layout(vk::ImageLayout::GENERAL)];
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let filtered_out_info = [vk::DescriptorImageInfo::default()
             .image_view(filtered_view)
             .image_layout(vk::ImageLayout::GENERAL)];
@@ -6119,11 +6146,11 @@ fn record_composite_pass(
                 .image_info(&depth_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&guide_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&albedo_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_FILTERED_OUT)
@@ -6209,7 +6236,7 @@ fn dispatch_sc_mark(
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let guide_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.guide_normal_block[gbuffer_current].view)
-            .image_layout(vk::ImageLayout::GENERAL)];
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let rtg = [vk::DescriptorBufferInfo::default()
             .buffer(voxel_gpu.rt_globals_ubo.handle)
             .offset(rt_globals_offset)
@@ -6221,7 +6248,7 @@ fn dispatch_sc_mark(
                 .image_info(&depth_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&guide_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)

@@ -155,7 +155,7 @@ void wf_raygen(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 
     bool gi_enabled = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_ENABLED) != 0u;
     if (gi_enabled && uint(pixel.x) < viewport_width) {
-        uint packed_guide = guide_normal_block_image[pixel];
+        uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
         uint block_id;
         float3 normal;
         unpack_guide_normal_block(packed_guide, normal, block_id);
@@ -254,7 +254,7 @@ void wf_intersect(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         float3 direction = unpack_oct_dir16(ray_item.oct_dir);
         float3 surface_normal;
         uint surface_block_id;
-        unpack_guide_normal_block(guide_normal_block_image[pixel], surface_normal, surface_block_id);
+        unpack_guide_normal_block(guide_normal_block_image.Load(int3(pixel, 0)), surface_normal, surface_block_id);
         float origin_bias = voxel_ray_bias(origin, surface_block_id);
         int3 own_voxel = int3(floor(origin - surface_normal * (origin_bias * 2.0)));
         float secondary_t_max = rt_globals.gi_parameters.y;
@@ -574,7 +574,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         return;
     }
 
-    uint packed_guide = guide_normal_block_image[pixel];
+    uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
     uint block_id;
     float3 normal;
     unpack_guide_normal_block(packed_guide, normal, block_id);
@@ -624,7 +624,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                 int2 prev_pixel = base_prev_pixel;
                 bool matched_guide = false;
                 if ((uint(base_prev_pixel.x) & 1u) == prev_parity) {
-                    uint prev_packed = prev_guide_normal_block_image[prev_pixel];
+                    uint prev_packed = prev_guide_normal_block_image.Load(int3(prev_pixel, 0));
                     uint prev_block_id;
                     float3 prev_normal;
                     unpack_guide_normal_block(prev_packed, prev_normal, prev_block_id);
@@ -637,7 +637,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                         ? (subpixel_x > 0.0 ? 1 : -1)
                         : (((frame_index & 1u) != 0u) ? 1 : -1);
                     int2 cand_a = int2(clamp(base_prev_pixel.x + preferred, 0, int(viewport_width) - 1), base_prev_pixel.y);
-                    uint packed_a = prev_guide_normal_block_image[cand_a];
+                    uint packed_a = prev_guide_normal_block_image.Load(int3(cand_a, 0));
                     uint block_a;
                     float3 norm_a;
                     unpack_guide_normal_block(packed_a, norm_a, block_a);
@@ -646,7 +646,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                         matched_guide = true;
                     } else {
                         int2 cand_b = int2(clamp(base_prev_pixel.x - preferred, 0, int(viewport_width) - 1), base_prev_pixel.y);
-                        uint packed_b = prev_guide_normal_block_image[cand_b];
+                        uint packed_b = prev_guide_normal_block_image.Load(int3(cand_b, 0));
                         uint block_b;
                         float3 norm_b;
                         unpack_guide_normal_block(packed_b, norm_b, block_b);
@@ -731,7 +731,7 @@ void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         return;
     }
 
-    uint packed_guide = guide_normal_block_image[pixel];
+    uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
     uint block_id;
     float3 normal;
     unpack_guide_normal_block(packed_guide, normal, block_id);
@@ -781,7 +781,7 @@ void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         int2 tap_pixel = int2(tap_half.x * 2 + int(tap_parity), tap_half.y);
         if (uint(tap_pixel.x) >= viewport_width) continue;
 
-        uint tap_packed = guide_normal_block_image[tap_pixel];
+        uint tap_packed = guide_normal_block_image.Load(int3(tap_pixel, 0));
         uint tap_block_id;
         float3 tap_normal;
         unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);

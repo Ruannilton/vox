@@ -2,6 +2,7 @@ static const int  CHUNK_SIZE        = 32;
 static const uint CHUNK_VOXEL_COUNT = 32 * 32 * 32;
 
 static const int3 BRICK_SIZE             = int3(4, 2, 4);
+static const int3 BRICK_SIZE_LOG2        = int3(2, 1, 2);
 static const uint VOXELS_PER_BRICK       = 32;
 static const int3 BRICKS_PER_CHUNK_AXIS  = int3(8, 16, 8);
 static const uint BRICKS_PER_CHUNK       = 1024;

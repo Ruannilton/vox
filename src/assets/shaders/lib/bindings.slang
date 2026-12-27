@@ -60,8 +60,8 @@ import lib.gpu_types;
 [[vk::binding(51, 0)]] StructuredBuffer<VegetationGlobals>          vegetation_globals;
 
 [[vk::binding(0, 1)]]  Texture2D<float>           depth_image;
-[[vk::binding(1, 1)]]  RWTexture2D<uint>          guide_normal_block_image;
-[[vk::binding(2, 1)]]  RWTexture2D<float4>        albedo_roughness_image;
+[[vk::binding(1, 1)]]  Texture2D<uint>            guide_normal_block_image;
+[[vk::binding(2, 1)]]  Texture2D<float4>          albedo_roughness_image;
 [[vk::binding(3, 1)]]  RWTexture2D<float4>        radiance_image;
 [[vk::binding(4, 1)]]  RWTexture2D<float4>        history_a_image;
 [[vk::binding(5, 1)]]  RWTexture2D<float4>        history_b_image;
@@ -72,7 +72,7 @@ import lib.gpu_types;
 [[vk::binding(10, 1)]] ConstantBuffer<RtGlobals>  rt_globals;
 [[vk::binding(11, 1)]] ConstantBuffer<HiZGlobals> hiz_globals;
 [[vk::binding(12, 1)]] Texture2D<float>           prev_depth_image;
-[[vk::binding(13, 1)]] RWTexture2D<uint>          prev_guide_normal_block_image;
+[[vk::binding(13, 1)]] Texture2D<uint>            prev_guide_normal_block_image;
 [[vk::binding(14, 1)]] Texture2D<float4>          oit_accum_image;
 [[vk::binding(15, 1)]] Texture2D<float>           oit_reveal_image;
 
