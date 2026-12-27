@@ -81,6 +81,7 @@ pub const BIOME_NOISE_OP_ADD: u32 = 0;
 pub const BIOME_NOISE_OP_SUBTRACT: u32 = 1;
 
 pub const BIOME_FLAG_PERMITE_PLANTAS: u32 = 1;
+pub const BIOME_FLAG_UNDERGROUND: u32 = 2;
 
 pub const BIOME_DEFAULT_SEA_LEVEL: f32 = 28.0;
 pub const BIOME_DEFAULT_LAPSE_RATE: f32 = 0.45;
@@ -435,7 +436,7 @@ pub struct BiomeDefinition {
     pub profundidade_subsuperficie: u32,
     pub layer_start: u32,
     pub layer_count: u32,
-    // bit 0 = permitePlantas
+    // bit 0 = permitePlantas | bit 1 = subterraneo
     pub flags: u32,
     pub plant_block_id: u32,
     // bits [0..16) = first_structure_entry | bits [16..32) = structure_entry_count
@@ -445,7 +446,7 @@ pub struct BiomeDefinition {
     pub custom_params_address: u64,
     pub altura_ideal: f32,
     pub peso_altura: f32,
-    pub topo_padding: [u32; 2],
+    pub cave_depth_range: [u32; 2],
 }
 
 #[repr(C)]

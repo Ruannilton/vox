@@ -84,6 +84,7 @@ BIOME_NOISE_OP_ADD :: u32(0)
 BIOME_NOISE_OP_SUBTRACT :: u32(1)
 
 BIOME_FLAG_PERMITE_PLANTAS :: u32(1)
+BIOME_FLAG_UNDERGROUND :: u32(2)
 
 BIOME_DEFAULT_SEA_LEVEL :: f32(28.0)
 BIOME_DEFAULT_LAPSE_RATE :: f32(0.45)
@@ -324,7 +325,7 @@ BiomeDefinition :: struct {
 	profundidade_subsuperficie: u32,
 	layer_start:                u32,
 	layer_count:                u32,
-	flags:                      u32, // bit 0 = permitePlantas
+	flags:                      u32, // bit 0 = permitePlantas | bit 1 = subterraneo
 	plant_block_id:             u32,
 	packed_structures:          u32, // bits [0..16) = first_structure_entry | bits [16..32) = structure_entry_count
 	generator_type_id:          u32,
@@ -332,7 +333,7 @@ BiomeDefinition :: struct {
 	custom_params_address:      u64,
 	altura_ideal:               f32,
 	peso_altura:                f32,
-	topo_padding:               [2]u32,
+	cave_depth_range:           [2]u32,
 }
 
 BiomeNoiseLayer :: struct {

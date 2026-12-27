@@ -1,0 +1,16 @@
+{
+  "name": "gruta_de_cristal",
+  "underground": true,
+  "depth": {
+    "min": 30,
+    "max": 160
+  },
+  "climate": {
+    "temperature": -0.3,
+    "humidity": -0.3
+  },
+  "surface_block": "calcite",
+  "subsurface_block": "calcite",
+  "deep_block": "stone",
+  "layers": []
+}

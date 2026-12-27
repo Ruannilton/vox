@@ -371,7 +371,11 @@ fn keep_inside_water(
             velocity[axis] = 0.0;
         }
     }
-    velocity
+    if is_water_at(fluid, position + velocity * FAST_STEP_SECONDS) {
+        velocity
+    } else {
+        Vec3::ZERO
+    }
 }
 
 fn water_column(mirror: &MirrorManager, fluid: &FluidBridge, position: Vec3) -> WaterColumn {

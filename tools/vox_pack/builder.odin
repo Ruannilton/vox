@@ -11,6 +11,8 @@ import stbi "vendor:stb/image"
 import vpack "../vpack"
 
 TEXTURE_FACE_TO_SLOT :: [6]int{2, 3, 4, 5, 1, 0}
+DEFAULT_CAVE_BIOME_MINIMUM_DEPTH :: 0
+DEFAULT_CAVE_BIOME_MAXIMUM_DEPTH :: 160
 
 BuilderState :: struct {
 	templates:          [dynamic]vpack.MeshTemplate,
@@ -413,7 +415,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 
 	biomes, biome_layers, biome_structures, biome_generators, biome_custom_params := build_biomes(resolved, built_structures.index_by_name)
 	biome_globals := resolved.worldgen
-	biome_globals.num_biomas = u32(len(biomes))
+	biome_globals.num_biomas = count_surface_biomes(biomes)
 	biome_globals.num_camadas_total = u32(len(biome_layers))
 
 	validate_built_structures_and_biomes(
@@ -612,6 +614,7 @@ build_vegetation_rules :: proc(resolved: ^ResolvedPack, built_structures: BuiltS
 		fields["name"] = canonical_name
 
 		validate_vegetation_target(resolved, built_structures, context_label, fields)
+		validate_vegetation_layer(resolved, context_label, fields)
 		if biomes_value, has_biomes := fields["biomes"]; has_biomes {
 			fields["biomes"] = resolve_vegetation_biomes(resolved, context_label, biomes_value)
 		}
@@ -681,6 +684,33 @@ validate_vegetation_target :: proc(
 			"{}: estrutura '{}' tem dimensões {} acima do limite horizontal de {}",
 			context_label, structure_name, definition.size, vpack.MAX_STRUCTURE_EXTENT_XZ,
 		)
+	}
+}
+
+@(private="file")
+validate_vegetation_layer :: proc(resolved: ^ResolvedPack, context_label: string, fields: json.Object) {
+	layer_value, has_layer := fields["layer"]
+	if !has_layer do return
+	layer, is_string := layer_value.(string)
+	switch layer {
+	case "surface":
+	case "cave_floor", "cave_ceiling", "cave_wall":
+		if layer != "cave_floor" && "soil" in fields do fatal("{}: 'soil' não vale para a camada '{}'", context_label, layer)
+		if "structure" in fields do fatal("{}: camada '{}' aceita apenas 'block'", context_label, layer)
+		block_name, _ := fields["block"].(string)
+		is_solid, has_solid := resolved.blocks[resolved.block_index[block_name]].fields["solid"].(json.Boolean)
+		if !has_solid || bool(is_solid) {
+			fatal("{}: a camada '{}' exige um bloco com '\"solid\": false'", context_label, layer)
+		}
+		for unsupported_field in ([8]string{
+			"spacing", "avoid", "near", "slope", "temperature", "humidity", "water_distance", "water_depth",
+		}) {
+			if unsupported_field in fields {
+				fatal("{}: '{}' não vale para a camada '{}'", context_label, unsupported_field, layer)
+			}
+		}
+	case:
+		fatal("{}: 'layer' deve ser 'surface', 'cave_floor', 'cave_ceiling' ou 'cave_wall'", context_label)
 	}
 }
 
@@ -899,6 +929,42 @@ extract_block_rule_json :: proc(resolved: ^ResolvedPack, canonical_name: string,
 }
 
 @(private="file")
+validate_mob_spawn :: proc(resolved: ^ResolvedPack, mob_name: string, value: json.Value) {
+	if value == nil do return
+	if _, is_null := value.(json.Null); is_null do return
+	rules, is_array := value.(json.Array)
+	if !is_array do fatal("mob '{}': 'spawn' deve ser array", mob_name)
+	mod_id := extract_namespace(mob_name)
+	for rule_value, rule_index in rules {
+		context_label := fmt.tprintf("mob '{}': spawn[{}]", mob_name, rule_index)
+		rule, is_object := rule_value.(json.Object)
+		if !is_object do fatal("{}: deve ser objeto", context_label)
+		if layer_value, has_layer := rule["layer"]; has_layer {
+			layer, is_string := layer_value.(string)
+			if !is_string || (layer != "surface" && layer != "cave" && layer != "water") {
+				fatal("{}: 'layer' deve ser 'surface', 'cave' ou 'water'", context_label)
+			}
+		}
+		for reference_field in ([2]string{"biomes", "soil"}) {
+			references_value, exists := rule[reference_field]
+			if !exists do continue
+			references, is_reference_array := references_value.(json.Array)
+			if !is_reference_array do fatal("{}: '{}' deve ser array", context_label, reference_field)
+			for reference_value in references {
+				reference, is_string := reference_value.(string)
+				if !is_string || reference == "" {
+					fatal("{}: '{}' deve conter apenas nomes", context_label, reference_field)
+				}
+				if reference_field == "soil" && strings.has_prefix(reference, "#") do continue
+				canonical := vpack.canonicalize_resource_id(mod_id, reference, context.temp_allocator)
+				found := canonical in (resolved.biome_index if reference_field == "biomes" else resolved.block_index)
+				if !found do fatal("{}: '{}' não encontrado em '{}'", context_label, canonical, reference_field)
+			}
+		}
+	}
+}
+
+@(private="file")
 collect_mob_and_structure_tags_and_tickers :: proc(resolved: ^ResolvedPack) {
 	for mob_entry in resolved.mob_species {
 		parsed, err := json.parse_string(mob_entry.value, allocator = context.temp_allocator)
@@ -910,6 +976,7 @@ collect_mob_and_structure_tags_and_tickers :: proc(resolved: ^ResolvedPack) {
 			continue
 		}
 		validate_particle_emitters(resolved, fmt.tprintf("mob '{}'", mob_entry.key), root_obj["particles"])
+		validate_mob_spawn(resolved, mob_entry.key, root_obj["spawn"])
 		if tags_val, has_tags := root_obj["tags"]; has_tags && tags_val != nil {
 			if tags_arr, ok := tags_val.(json.Array); ok {
 				for tag_item in tags_arr {
@@ -1941,6 +2008,35 @@ validate_built_structures_and_biomes :: proc(
 }
 
 @(private="file")
+count_surface_biomes :: proc(biomes: []vpack.BiomeDefinition) -> u32 {
+	surface_count := u32(0)
+	for biome in biomes {
+		if biome.flags & vpack.BIOME_FLAG_UNDERGROUND == 0 do surface_count += 1
+	}
+	if surface_count == 0 do fatal("nenhum bioma de superfície definido nos mods carregados")
+	return surface_count
+}
+
+@(private="file")
+parse_cave_depth_range :: proc(context_label: string, value: json.Value) -> [2]u32 {
+	depth_range := [2]u32{DEFAULT_CAVE_BIOME_MINIMUM_DEPTH, DEFAULT_CAVE_BIOME_MAXIMUM_DEPTH}
+	if value == nil do return depth_range
+	range_object, is_object := value.(json.Object)
+	if !is_object do fatal("{}: 'depth' deve ser objeto com 'min' e 'max'", context_label)
+	for key, index in ([2]string{"min", "max"}) {
+		limit, exists := range_object[key]
+		if !exists || limit == nil do continue
+		depth, is_integer := json_integer(limit)
+		if !is_integer || depth < 0 || depth > DEFAULT_CAVE_BIOME_MAXIMUM_DEPTH {
+			fatal("{}: 'depth.{}' deve ser inteiro entre 0 e {}", context_label, key, DEFAULT_CAVE_BIOME_MAXIMUM_DEPTH)
+		}
+		depth_range[index] = u32(depth)
+	}
+	if depth_range[0] > depth_range[1] do fatal("{}: 'depth.min' maior que 'depth.max'", context_label)
+	return depth_range
+}
+
+@(private="file")
 build_biomes :: proc(
 	resolved: ^ResolvedPack,
 	structure_index_by_name: map[string]u32,
@@ -1973,8 +2069,9 @@ build_biomes :: proc(
 			fatal("{}: centro climático ({}, {}) fora de [-1, 1]²", context_label, temperature, humidity)
 		}
 
+		is_underground := is_underground_biome(fields)
 		base_height_val, ok_bh := json_number(fields["base_height"])
-		if !ok_bh do fatal("{}: campo 'base_height' obrigatório", context_label)
+		if !ok_bh && !is_underground do fatal("{}: campo 'base_height' obrigatório", context_label)
 
 		surface_id := resolve_biome_block_id(resolved, context_label, "surface_block", fields["surface_block"], true)
 		subsurface_id := resolve_biome_block_id(resolved, context_label, "subsurface_block", fields["subsurface_block"], true)
@@ -1993,6 +2090,11 @@ build_biomes :: proc(
 		}
 
 		flags := u32(0)
+		cave_depth_range := [2]u32{0, 0}
+		if is_underground {
+			flags |= vpack.BIOME_FLAG_UNDERGROUND
+			cave_depth_range = parse_cave_depth_range(context_label, fields["depth"])
+		}
 		plant_block_id := u32(0)
 		if plant_val, has_plant := fields["plant_block"]; has_plant && plant_val != nil {
 			plant_block_id = resolve_biome_block_id(resolved, context_label, "plant_block", plant_val, false)
@@ -2156,6 +2258,7 @@ build_biomes :: proc(
 			custom_params_address      = custom_params_offset,
 			altura_ideal               = ideal_height,
 			peso_altura                = height_weight,
+			cave_depth_range           = cave_depth_range,
 		}
 	}
 

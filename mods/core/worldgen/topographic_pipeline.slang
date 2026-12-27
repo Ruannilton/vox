@@ -148,6 +148,9 @@ public struct CoreTopographicPipeline : IWorldPipeline {
     }
 
     public uint evaluate_block(BiomeDefinition biome, ColumnSample column, int3 voxel_world_position) {
+        if (cave_carves(column, voxel_world_position)) {
+            return 0u;
+        }
         BiomeGlobals globals = biome_globals[0];
         if (voxel_world_position.y <= int(column.height) && column.slope > globals.cliff_slope_threshold) {
             return biome.bloco_profundo;

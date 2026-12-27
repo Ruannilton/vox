@@ -1,0 +1,9 @@
+{
+  "name": "gruta_samambaia",
+  "block": "fern",
+  "layer": "cave_floor",
+  "biomes": [
+    "gruta_de_musgo"
+  ],
+  "density": 0.07
+}

@@ -52,6 +52,9 @@ public struct CoreClimatePipeline : IWorldPipeline {
     }
 
     public uint evaluate_block(BiomeDefinition biome, ColumnSample column, int3 voxel_world_position) {
+        if (cave_carves(column, voxel_world_position)) {
+            return 0u;
+        }
         BiomeGlobals globals = biome_globals[0];
         IBiomeGenerator generator = resolve_biome_generator(biome.generator_type_id);
         return generator.sample_block(biome, column, voxel_world_position, globals.semente);

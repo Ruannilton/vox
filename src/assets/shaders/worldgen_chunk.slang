@@ -3,6 +3,9 @@ import worldgen_api;
 
 static const uint COLUMN_TILE_SIDE = 34u;
 static const uint COLUMN_TILE_SIZE = 1156u;
+// bits 16..30 = biome_index | bit 31 = coluna aceita cavernas
+static const uint COLUMN_BIOME_MASK = 0x7FFFu;
+static const uint COLUMN_CARVING_BIT = 0x80000000u;
 
 groupshared int shared_wg_rx0;
 groupshared int shared_wg_rz0;
@@ -73,8 +76,16 @@ void worldgen_columns_2d(uint3 thread_id : SV_DispatchThreadID, uint3 local_id :
         shared_wg_tiles[3]
     );
 
+    bool is_inside_chunk = thread_id.x >= 1u && thread_id.x <= uint(CHUNK_SIZE)
+        && thread_id.y >= 1u && thread_id.y <= uint(CHUNK_SIZE);
+    bool allows_carving = is_inside_chunk
+        && job.chunk_world_origin.y <= int(column_height)
+        && column_allows_caves(world_x, world_z, column_height);
+
     ColumnTileSample tile_sample;
-    tile_sample.packed_height_biome = (column_height & 0xFFFFu) | (column_biome << 16u);
+    tile_sample.packed_height_biome = (column_height & 0xFFFFu)
+        | ((column_biome & COLUMN_BIOME_MASK) << 16u)
+        | (allows_carving ? COLUMN_CARVING_BIT : 0u);
     tile_sample.raw_height = float(column_height);
 
     ColumnTileSample* column_tiles = (ColumnTileSample*)biome_globals[0].column_tiles_address;
@@ -128,9 +139,10 @@ void generate_voxels(uint3 thread_id : SV_DispatchThreadID) {
 
     ColumnSample column;
     column.height = center.packed_height_biome & 0xFFFFu;
-    column.biome_index = center.packed_height_biome >> 16u;
+    column.biome_index = (center.packed_height_biome >> 16u) & COLUMN_BIOME_MASK;
     column.raw_height = center.raw_height;
     column.slope = slope;
+    column.allows_carving = (center.packed_height_biome & COLUMN_CARVING_BIT) != 0u ? 1u : 0u;
 
     int3 voxel_world_position = job.chunk_world_origin + coord;
     uint block_id = worldgen_block_at(biome_definitions[column.biome_index], column, voxel_world_position);

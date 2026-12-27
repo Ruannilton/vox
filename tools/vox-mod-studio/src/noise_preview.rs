@@ -7,6 +7,7 @@ use vox_vpack::{
 
 use crate::model::ModProject;
 
+const UNREACHABLE_CLIMATE: [f32; 2] = [1.0e6; 2];
 const EMPTY_PROJECT_HEIGHT: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,7 +364,11 @@ pub(crate) fn build_vpack_biomes_with_graphs(
             });
         }
         defs.push(BiomeDefinition {
-            centro_climatico: [biome.temperature, biome.humidity],
+            centro_climatico: if biome.is_underground {
+                UNREACHABLE_CLIMATE
+            } else {
+                [biome.temperature, biome.humidity]
+            },
             altura_base: biome.base_height,
             bloco_superficie: 1,
             bloco_subsuperficie: 2,
@@ -379,7 +384,7 @@ pub(crate) fn build_vpack_biomes_with_graphs(
             custom_params_address: 0,
             altura_ideal: biome.ideal_height,
             peso_altura: biome.height_weight,
-            topo_padding: [0; 2],
+            cave_depth_range: biome.cave_depth,
         });
     }
     let lookup_graph = |name: &str| -> u32 {

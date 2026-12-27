@@ -30,6 +30,7 @@ const GROUP_SALT: u32 = 0x5EED_0002;
 const EDGE_SALT: u32 = 0x5EED_0003;
 const RANK_SALT: u32 = 0x5EED_0004;
 const INSTANCE_SALT: u32 = 0x5EED_0005;
+const CAVE_SALT: u32 = 0x5EED_0006;
 const GROUP_EDGE_LATTICE: i32 = 4;
 const GROUP_EDGE_STRENGTH: f32 = 0.35;
 const HASH_UNIT: f32 = 1.0 / 16_777_216.0;
@@ -78,6 +79,23 @@ pub enum VegetationLayer {
     Blocks,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VegetationPlace {
+    #[default]
+    Surface,
+    CaveFloor,
+    CaveCeiling,
+    CaveWall,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CavePlant {
+    pub species_index: u16,
+    pub block_id: u16,
+    pub height: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum VegetationCondition {
     Biome,
@@ -102,6 +120,7 @@ pub struct VegetationSpecies {
     pub name: String,
     pub content: VegetationContent,
     pub site: VegetationSiteRule,
+    pub place: VegetationPlace,
     pub priority: i32,
     pub water_depth: VegetationWaterDepth,
     squared_conflict_limits: Vec<i32>,
@@ -113,6 +132,7 @@ pub struct VegetationSpecies {
 pub struct VegetationRules {
     pub species: Vec<VegetationSpecies>,
     pub biome_species: Vec<Vec<u16>>,
+    pub cave_species: Vec<Vec<u16>>,
     pub soil_blocks: Vec<u32>,
 }
 
@@ -207,6 +227,8 @@ struct SpeciesDocument {
     name: String,
     block: Option<String>,
     structure: Option<String>,
+    #[serde(default)]
+    layer: VegetationPlace,
     height: Option<IntegerRange>,
     #[serde(default)]
     tags: Vec<String>,
@@ -347,12 +369,18 @@ impl VegetationRules {
         let mut rules = Self {
             species: Vec::with_capacity(documents.len()),
             biome_species: vec![Vec::new(); catalog.biome_count],
+            cave_species: vec![Vec::new(); catalog.biome_count],
             soil_blocks: Vec::new(),
         };
         for (species_index, (name, document)) in documents.iter().enumerate() {
             let compiled = compile_species(name, document, catalog, &mut rules.soil_blocks)?;
             rules.species.push(compiled);
-            for (biome_index, members) in rules.biome_species.iter_mut().enumerate() {
+            let biome_members = if document.layer == VegetationPlace::Surface {
+                &mut rules.biome_species
+            } else {
+                &mut rules.cave_species
+            };
+            for (biome_index, members) in biome_members.iter_mut().enumerate() {
                 if document.biomes.is_empty() || document.biomes.contains(&biome_index) {
                     members.push(species_index as u16);
                 }
@@ -394,6 +422,57 @@ impl VegetationRules {
                     && self.accepts_site(&species.site, seed, position, site)
             })
             .fold(0, |mask, (bit, _)| mask | (1 << bit))
+    }
+
+    pub fn has_cave_species(&self) -> bool {
+        self.cave_species.iter().any(|members| !members.is_empty())
+    }
+
+    pub fn cave_plant(
+        &self,
+        seed: u32,
+        biome_index: u16,
+        place: VegetationPlace,
+        position: [i32; 3],
+        support_block: u32,
+    ) -> Option<CavePlant> {
+        let [world_x, world_y, world_z] = position;
+        let level_seed = wang_hash(seed ^ CAVE_SALT ^ world_y as u32);
+        self.cave_species
+            .get(usize::from(biome_index))?
+            .iter()
+            .filter_map(|&species_index| {
+                let species = &self.species[usize::from(species_index)];
+                let rule = &species.site;
+                let soil_start = rule.soil_first as usize;
+                let soil = &self.soil_blocks[soil_start..soil_start + rule.soil_count as usize];
+                if species.place != place
+                    || !(rule.altitude_min..=rule.altitude_max).contains(&world_y)
+                    || !(soil.is_empty() || soil.contains(&support_block))
+                {
+                    return None;
+                }
+                let chance = rule.density * group_factor(rule, seed, [world_x, world_z]);
+                let draw = position_hash(level_seed, rule.identity_hash, [world_x, world_z]);
+                (hash_unit(draw) < chance).then_some((species.priority, draw, species_index))
+            })
+            .max()
+            .and_then(|(_, draw, species_index)| {
+                match self.species[usize::from(species_index)].content {
+                    VegetationContent::Block {
+                        block_id,
+                        minimum_height,
+                        maximum_height,
+                    } => Some(CavePlant {
+                        species_index,
+                        block_id,
+                        height: minimum_height
+                            + wang_hash(draw ^ INSTANCE_SALT)
+                                % (maximum_height - minimum_height + 1),
+                    }),
+                    VegetationContent::Structure { .. } => None,
+                }
+            })
     }
 
     pub fn unmet_condition(
@@ -807,6 +886,24 @@ fn compile_species(
     soil_blocks: &mut Vec<u32>,
 ) -> Result<VegetationSpecies, VegetationRulesError> {
     let content = compile_content(name, document, catalog)?;
+    if document.layer != VegetationPlace::Surface
+        && matches!(content, VegetationContent::Structure { .. })
+    {
+        return Err(invalid(
+            name,
+            "camadas de caverna aceitam apenas 'block'".to_owned(),
+        ));
+    }
+    if matches!(
+        document.layer,
+        VegetationPlace::CaveCeiling | VegetationPlace::CaveWall
+    ) && !document.soil.is_empty()
+    {
+        return Err(invalid(
+            name,
+            "'soil' so vale para 'surface' e 'cave_floor'".to_owned(),
+        ));
+    }
     let default_priority = match content {
         VegetationContent::Structure { .. } => DEFAULT_STRUCTURE_PRIORITY,
         VegetationContent::Block { .. } => DEFAULT_BLOCK_PRIORITY,
@@ -909,6 +1006,7 @@ fn compile_species(
             group_outside: document.group.as_ref().map_or(1.0, |group| group.outside),
             reserved: [0; 2],
         },
+        place: document.layer,
         priority: document.priority.unwrap_or(default_priority),
         water_depth: compile_water_depth(name, document)?,
         squared_conflict_limits: Vec::new(),

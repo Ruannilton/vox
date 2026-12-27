@@ -1,0 +1,9 @@
+{
+  "name": "cristal_ametista",
+  "block": "amethyst_cluster",
+  "layer": "cave_floor",
+  "biomes": [
+    "gruta_de_cristal"
+  ],
+  "density": 0.05
+}

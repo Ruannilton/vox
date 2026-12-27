@@ -1,0 +1,14 @@
+{
+  "name": "gruta_cipo",
+  "block": "cave_vines_plant",
+  "layer": "cave_ceiling",
+  "height": {
+    "min": 2,
+    "max": 6
+  },
+  "biomes": [
+    "gruta_de_musgo"
+  ],
+  "density": 0.05,
+  "priority": 5
+}

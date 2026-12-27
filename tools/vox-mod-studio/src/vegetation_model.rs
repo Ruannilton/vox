@@ -7,6 +7,8 @@ pub(crate) const VEGETATION_DIRECTORY: &str = "vegetation";
 pub(crate) const AVOID_FIELD: &str = "avoid";
 pub(crate) const NEAR_FIELD: &str = "near";
 pub(crate) const WATER_DEPTH_FIELD: &str = "water_depth";
+pub(crate) const LAYER_FIELD: &str = "layer";
+pub(crate) const SURFACE_LAYER: &str = "surface";
 pub(crate) const HEIGHT_FIELD: &str = "height";
 pub(crate) const GROUP_FIELD: &str = "group";
 pub(crate) const DEFAULT_STRUCTURE_PRIORITY: i64 = 100;
@@ -271,6 +273,19 @@ impl VegetationAsset {
             }
             let is_kept = !range.is_empty() || field.key == WATER_DEPTH_FIELD;
             set_or_remove(fields, field.key, is_kept.then_some(Value::Object(range)));
+        });
+    }
+
+    pub(crate) fn layer(&self) -> &str {
+        self.value(LAYER_FIELD)
+            .and_then(Value::as_str)
+            .unwrap_or(SURFACE_LAYER)
+    }
+
+    pub(crate) fn set_layer(&mut self, layer: &str) {
+        self.edit(|fields| {
+            let is_cave = layer != SURFACE_LAYER;
+            set_or_remove(fields, LAYER_FIELD, is_cave.then(|| json!(layer)));
         });
     }
 

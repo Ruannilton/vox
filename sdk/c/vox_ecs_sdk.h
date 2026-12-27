@@ -26,6 +26,7 @@
 #define VOX_CMD_REMOVE 4u
 #define VOX_CMD_EMIT_MESSAGE 5u
 #define VOX_CMD_QUEUE_VOXEL_EDIT 6u
+#define VOX_CMD_SPAWN_MOB 7u
 
 #define VOX_TARGET_REAL 0u
 #define VOX_TARGET_TEMP 1u
@@ -81,6 +82,14 @@ typedef struct {
     uint32_t payload_len;
     uint32_t padding;
 } VoxCommandHeader;
+
+typedef struct {
+    uint64_t species_name_hash;
+    float position[3];
+    float yaw_radians;
+    float age_seconds;
+    uint32_t reserved;
+} VoxSpawnMobParams;
 
 typedef struct {
     uint32_t structure_id;

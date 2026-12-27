@@ -1,0 +1,10 @@
+{
+  "name": "cristal_luminoso",
+  "block": "ametista_luminosa",
+  "layer": "cave_wall",
+  "biomes": [
+    "gruta_de_cristal"
+  ],
+  "density": 0.006,
+  "priority": 10
+}

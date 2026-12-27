@@ -1,0 +1,9 @@
+{
+  "name": "gruta_grama",
+  "block": "short_grass",
+  "layer": "cave_floor",
+  "biomes": [
+    "gruta_de_musgo"
+  ],
+  "density": 0.12
+}

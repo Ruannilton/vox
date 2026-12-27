@@ -1,0 +1,10 @@
+{
+  "name": "gruta_cogumelo",
+  "block": "brown_mushroom",
+  "layer": "cave_floor",
+  "biomes": [
+    "gruta_de_musgo"
+  ],
+  "density": 0.02,
+  "priority": 5
+}

@@ -80,6 +80,7 @@ use crate::wasm_simulator::{
 };
 use crate::wfc_structure::WfcStructureAsset;
 
+const MAX_CAVE_BIOME_DEPTH: u32 = 160;
 const BIOME_CHUNK_FALLBACK_RENDER_SIZE: [u32; 2] = [360, 280];
 const BIOME_CHUNK_MAX_RENDER_SIDE: f32 = 1280.0;
 
@@ -479,6 +480,7 @@ pub struct VoxModStudioApp {
     pub biome_base_height_input: Entity<InputState>,
     pub biome_sub_depth_input: Entity<InputState>,
     pub biome_ideal_height_input: Entity<InputState>,
+    pub biome_cave_depth_inputs: [Entity<InputState>; 2],
     pub biome_height_weight_input: Entity<InputState>,
     pub biome_generator_input: Entity<InputState>,
     pub biome_custom_param_inputs: Vec<Entity<InputState>>,
@@ -628,6 +630,8 @@ impl VoxModStudioApp {
         let biome_base_height_input = cx.new(|cx| InputState::new(window, cx));
         let biome_sub_depth_input = cx.new(|cx| InputState::new(window, cx));
         let biome_ideal_height_input = cx.new(|cx| InputState::new(window, cx));
+        let biome_cave_depth_inputs =
+            std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
         let biome_height_weight_input = cx.new(|cx| InputState::new(window, cx));
         let biome_generator_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("(padrao do mod)"));
@@ -1542,6 +1546,26 @@ impl VoxModStudioApp {
                         this.mark_project_dirty();
                         this.mark_biome_visuals_dirty();
                         cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &biome_cave_depth_inputs[0],
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(depth) = state.read(cx).value().trim().parse::<u32>()
+                    {
+                        this.set_biome_cave_depth(0, depth, cx);
+                    }
+                },
+            ),
+            cx.subscribe(
+                &biome_cave_depth_inputs[1],
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(depth) = state.read(cx).value().trim().parse::<u32>()
+                    {
+                        this.set_biome_cave_depth(1, depth, cx);
                     }
                 },
             ),
@@ -2542,6 +2566,7 @@ impl VoxModStudioApp {
             biome_base_height_input,
             biome_sub_depth_input,
             biome_ideal_height_input,
+            biome_cave_depth_inputs,
             biome_height_weight_input,
             biome_generator_input,
             biome_custom_param_inputs: Vec::new(),
@@ -4558,6 +4583,9 @@ impl VoxModStudioApp {
             self.biome_ideal_height_input.update(cx, |s, cx| {
                 s.set_value(format!("{:.2}", bio.ideal_height), window, cx)
             });
+            for (input, depth) in self.biome_cave_depth_inputs.iter().zip(bio.cave_depth) {
+                input.update(cx, |s, cx| s.set_value(depth.to_string(), window, cx));
+            }
             self.biome_height_weight_input.update(cx, |s, cx| {
                 s.set_value(format!("{:.2}", bio.height_weight), window, cx)
             });
@@ -6112,6 +6140,21 @@ impl VoxModStudioApp {
         self.drag_mode = DragMode::ResizeBottomDock;
         self.resize_drag_start_pos = start_y;
         self.resize_drag_start_size = self.layout_prefs.dock_height;
+    }
+
+    pub(crate) fn set_biome_cave_depth(
+        &mut self,
+        side: usize,
+        depth: u32,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(biome) = self.project.biomes.get_mut(self.selected_biome_index)
+            && biome.cave_depth[side] != depth
+        {
+            biome.cave_depth[side] = depth.min(MAX_CAVE_BIOME_DEPTH);
+            self.mark_project_dirty();
+            cx.notify();
+        }
     }
 
     pub(crate) fn start_number_field_scrub(&mut self, target: NumberFieldTarget, start_x: f32) {

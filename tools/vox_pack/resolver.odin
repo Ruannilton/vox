@@ -343,6 +343,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 		}
 	}
 
+	move_underground_biomes_to_end(&resolved)
+
 	previous_ids := read_previous_ids(previous_idmap_path)
 	assign_block_ids(&resolved, loaded_mods, previous_ids)
 	assign_fluid_ids(&resolved, previous_ids)
@@ -424,6 +426,26 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.block_id_order)
 	delete(resolved.absent_block_ids)
 	resolved^ = {}
+}
+
+is_underground_biome :: proc(fields: json.Object) -> bool {
+	is_underground, is_boolean := fields["underground"].(json.Boolean)
+	return is_boolean && bool(is_underground)
+}
+
+@(private="file")
+move_underground_biomes_to_end :: proc(resolved: ^ResolvedPack) {
+	ordered := make([dynamic]ResolvedBiomeEntry, 0, len(resolved.biomes))
+	for wants_underground in ([2]bool{false, true}) {
+		for entry in resolved.biomes {
+			if is_underground_biome(entry.fields) == wants_underground {
+				resolved.biome_index[entry.canonical_name] = len(ordered)
+				append(&ordered, entry)
+			}
+		}
+	}
+	delete(resolved.biomes)
+	resolved.biomes = ordered
 }
 
 @(private="file")

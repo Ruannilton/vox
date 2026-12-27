@@ -2,6 +2,21 @@ __exported import common;
 #include "./lib/FastNoiseLite.slang"
 
 public static const uint BIOME_FLAG_ALLOW_PLANTS = 1u;
+public static const uint BIOME_FLAG_UNDERGROUND = 2u;
+
+public static const float CAVE_TUNNEL_FREQUENCY = 0.0125;
+public static const float CAVE_VERTICAL_STRETCH = 1.8;
+public static const float CAVE_TUNNEL_WIDTH = 0.13;
+public static const float CAVE_DEEP_WIDENING = 0.05;
+public static const float CAVE_ENTRANCE_FREQUENCY = 0.008;
+public static const float CAVE_ENTRANCE_START = 0.45;
+public static const float CAVE_ENTRANCE_FULL = 0.65;
+public static const int CAVE_MINIMUM_ROOF = 8;
+public static const int CAVE_MAXIMUM_DEPTH = 160;
+public static const int CAVE_WORLD_FLOOR = 4;
+public static const int CAVE_SEA_MARGIN = 3;
+public static const int CAVE_WATER_STEP = 4;
+public static const int CAVE_WATER_STEPS = 2;
 
 public uint wang_hash(uint value) {
     value = (value ^ 61u) ^ (value >> 16);
@@ -69,6 +84,7 @@ public struct ColumnSample {
     public uint  biome_index;
     public float raw_height;
     public float slope;
+    public uint  allows_carving;
 };
 
 public struct GraphEvalContext {
@@ -398,6 +414,80 @@ public uint apply_hydrology_carve(int world_x, int world_z, uint column_height) 
     float blend = smoothstep(0.05, 0.80, carve_weight);
     float carved = lerp(float(column_height), min(float(column_height), avg_bed), blend);
     return uint(max(1, int(round(carved))));
+}
+
+public float worldgen_noise_3d(int seed, int noise_type, float frequency, float3 position) {
+    fnl_state noise_state = fnlCreateState(seed);
+    noise_state.noise_type = noise_type;
+    noise_state.frequency = frequency;
+    return fnlGetNoise3D(noise_state, position.x, position.y, position.z);
+}
+
+public uint biome_seed_cave_tunnel(uint seed, uint tunnel_index) {
+    return seed ^ ((tunnel_index + 1u) * 0x5BD1E995u);
+}
+
+public bool column_allows_caves(int world_x, int world_z, uint column_height) {
+    BiomeGlobals globals = biome_globals[0];
+    if (float(column_height) <= globals.sea_level + float(CAVE_SEA_MARGIN)) {
+        return false;
+    }
+    for (int step_z = -CAVE_WATER_STEPS; step_z <= CAVE_WATER_STEPS; step_z++) {
+        for (int step_x = -CAVE_WATER_STEPS; step_x <= CAVE_WATER_STEPS; step_x++) {
+            HydroTileSample sample;
+            bool is_known = sample_hydrology_tile(
+                world_x + step_x * CAVE_WATER_STEP,
+                world_z + step_z * CAVE_WATER_STEP,
+                sample
+            );
+            if (!is_known || ((sample.packed_flow_meta >> 16u) & 3u) != 0u) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+public int cave_roof_thickness(int world_x, int world_z, uint seed) {
+    float entrance_noise = worldgen_noise_2d_freq(
+        int(biome_seed_cave_tunnel(seed, 2u)),
+        WORLDGEN_NOISE_OPENSIMPLEX2,
+        CAVE_ENTRANCE_FREQUENCY,
+        float2(float(world_x), float(world_z))
+    );
+    float opening = smoothstep(CAVE_ENTRANCE_START, CAVE_ENTRANCE_FULL, entrance_noise);
+    return int(ceil(float(CAVE_MINIMUM_ROOF) * (1.0 - opening)));
+}
+
+public bool cave_carves(ColumnSample column, int3 voxel_world_position) {
+    int depth = max(int(column.height) - voxel_world_position.y, -1);
+    if (depth == -1 && voxel_world_position.y == int(column.height) + 1) {
+        depth = 0;
+        voxel_world_position.y -= 1;
+    }
+    if (column.allows_carving == 0u
+        || depth < 0
+        || depth > CAVE_MAXIMUM_DEPTH
+        || voxel_world_position.y < CAVE_WORLD_FLOOR) {
+        return false;
+    }
+    uint seed = biome_globals[0].semente;
+    float width = CAVE_TUNNEL_WIDTH
+        + CAVE_DEEP_WIDENING * float(depth) / float(CAVE_MAXIMUM_DEPTH);
+    float3 position = float3(voxel_world_position) * float3(1.0, CAVE_VERTICAL_STRETCH, 1.0);
+    for (uint tunnel_index = 0u; tunnel_index < 2u; tunnel_index++) {
+        float tunnel = worldgen_noise_3d(
+            int(biome_seed_cave_tunnel(seed, tunnel_index)),
+            WORLDGEN_NOISE_OPENSIMPLEX2,
+            CAVE_TUNNEL_FREQUENCY,
+            position
+        );
+        if (abs(tunnel) > width) {
+            return false;
+        }
+    }
+    return depth >= CAVE_MINIMUM_ROOF
+        || depth >= cave_roof_thickness(voxel_world_position.x, voxel_world_position.z, seed);
 }
 
 public uint lookup_hydrology_region_tile(int rx, int rz) {

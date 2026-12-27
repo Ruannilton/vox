@@ -10,6 +10,7 @@
     0.35
   ],
   "base_color_hex": "#C8672B",
+  "hunger_decay_per_second": 0.0015,
   "animation_map": {
     "idle": "idle",
     "walk": "walk",

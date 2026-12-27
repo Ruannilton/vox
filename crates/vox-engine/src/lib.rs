@@ -50,6 +50,7 @@ pub mod texture_mips;
 pub mod tick_schedule;
 pub mod ui_hud;
 pub mod voxel_assets;
+mod voxel_cave_life;
 pub mod voxel_edit;
 pub mod voxel_engine;
 pub mod voxel_entity_light;

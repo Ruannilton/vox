@@ -419,6 +419,7 @@ fn worker_service_frame(
     }
 
     apply_ready_vegetation(shared, state);
+    apply_cave_life(shared, state, camera_chunk);
     edit_service(shared, handles, state);
 
     if state.coarse_lod.should_update(handles, camera_chunk) {
@@ -1940,6 +1941,37 @@ fn apply_ready_vegetation(shared: &VoxelEngineShared, state: &mut WorkerState) {
     }
     if let Some(vegetation) = &mut state.vegetation {
         vegetation.return_ready_chunks(postponed);
+    }
+}
+
+fn apply_cave_life(
+    shared: &VoxelEngineShared,
+    state: &mut WorkerState,
+    camera_chunk: ChunkCoordinate,
+) {
+    let Some(cave_life) = &mut state.cave_life else {
+        return;
+    };
+    let active_chunks = &state.active_chunks;
+    let planned = cave_life.update(
+        &shared.mirror.read(),
+        &shared.multiblock,
+        &state.world_edits,
+        camera_chunk,
+        state.world_revision,
+        |coordinate| {
+            active_chunks
+                .get(&coordinate)
+                .filter(|record| record.state != ChunkState::Generating)
+                .map(|record| record.generation)
+        },
+    );
+    if planned.is_empty() {
+        return;
+    }
+    let mut edit = shared.edit.lock();
+    for (coordinate, generation, edits) in planned {
+        edit.enqueue_vegetation(coordinate, generation, edits);
     }
 }
 

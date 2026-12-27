@@ -1,6 +1,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -748,7 +749,32 @@ fn render_biome_inspector(
                         .gap(px(SPACE_2))
                         .child(labeled_input("Altura Ideal", &app.biome_ideal_height_input, mono.clone()))
                         .child(labeled_input("Peso Altura", &app.biome_height_weight_input, mono.clone())),
-                ),
+                )
+                .child(
+                    Checkbox::new("biome-underground")
+                        .label("Bioma de caverna")
+                        .checked(biome.is_underground)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            let index = this.selected_biome_index;
+                            if let Some(biome) = this.project.biomes.get_mut(index) {
+                                biome.is_underground = *checked;
+                                this.mark_project_dirty();
+                                this.mark_biome_visuals_dirty();
+                                cx.notify();
+                            }
+                        })),
+                )
+                .when(biome.is_underground, |column| {
+                    let [first_depth, last_depth] = &app.biome_cave_depth_inputs;
+                    column.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(SPACE_2))
+                            .child(labeled_input("Profundidade Mín.", first_depth, mono.clone()))
+                            .child(labeled_input("Profundidade Máx.", last_depth, mono.clone())),
+                    )
+                }),
             cx,
         ))
         .child(render_inspector_section(
