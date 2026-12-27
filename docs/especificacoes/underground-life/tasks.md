@@ -4,10 +4,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-afeiep`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `UGL-01`
+- **Próximo passo**: implementar a partir de `UGL-01`; build só quando todo o código das 4 features estiver escrito
 - **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`mob-biome-spawning`](../mob-biome-spawning/plan.md), [`biome-tint`](../biome-tint/plan.md).
 
 ## Regras de Execução

@@ -379,6 +379,7 @@ impl EcsWorld {
         world.insert_resource(crate::mob_render::MobRenderFrameData::default());
         world.insert_resource(crate::spatial_index::SpatialEntityGrid::default());
         world.insert_resource(crate::world_conditions::WorldConditionCatalog::default());
+        world.insert_resource(crate::biome_lookup::BiomeLookup::default());
         world.insert_resource(crate::chunk_ticker::ChunkTickerRegistry::default());
         world.insert_resource(crate::voxel_explosion::ExplosionWavefrontQueue::default());
         world.insert_resource(crate::voxel_multiblock::BudgetedBfsQueue::default());
@@ -815,6 +816,8 @@ impl EcsWorld {
         }
         self.world.insert_resource(conditions);
         self.world.insert_resource(native_tickers);
+        self.world
+            .insert_resource(crate::biome_lookup::BiomeLookup::from_assets(assets));
         self.world.resource_mut::<WasmFrameContext>().world_seed =
             assets.biomes.globals.semente as u64;
 
