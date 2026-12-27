@@ -2,6 +2,7 @@ pub use vox_config as config;
 
 pub mod block_behaviors;
 pub mod camera;
+pub mod camera_chunk_tracker;
 pub mod chunk_ticker;
 pub mod cli;
 pub mod content_check;
@@ -59,6 +60,7 @@ pub mod voxel_hiz;
 pub mod voxel_hydrology;
 pub(crate) mod voxel_hydrology_stream;
 pub(crate) mod voxel_hydrology_window;
+mod voxel_large_areas;
 pub mod voxel_light;
 pub mod voxel_lod;
 pub mod voxel_mirror;
