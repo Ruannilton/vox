@@ -27,7 +27,7 @@ const _: () = assert!(TILE_COUNT as u64 * TILE_BYTES == vox_config::BIOME_TINT_M
 
 pub(crate) type BiomeWeights = Vec<(u16, f32)>;
 
-pub struct VoxelBiomeMap {
+pub(crate) struct VoxelBiomeMap {
     shared: Arc<SharedBiomeMap>,
     worker: Option<JoinHandle<()>>,
     buffer: Option<GpuBuffer>,
@@ -71,7 +71,7 @@ struct BiomeMapState {
 }
 
 impl VoxelBiomeMap {
-    pub fn create(
+    pub(crate) fn create(
         gpu: &GpuContext,
         frames_in_flight: u32,
         source: Option<BiomeColumnSource>,
@@ -108,7 +108,7 @@ impl VoxelBiomeMap {
         Ok(map)
     }
 
-    pub fn destroy(&mut self, gpu: &GpuContext) {
+    pub(crate) fn destroy(&mut self, gpu: &GpuContext) {
         self.stop();
         for mut buffer in [self.buffer.take(), self.staging.take()]
             .into_iter()

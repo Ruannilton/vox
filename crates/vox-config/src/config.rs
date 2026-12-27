@@ -359,7 +359,7 @@ impl RenderFeatureSettings {
     }
 
     pub fn topology_signature(&self) -> u32 {
-        // bits 0 = needs_light_grid | 1 = direct_grid | 2 = direct_restir | 3 = gi_wavefront_restir | 4 = gi_bounce_shadows | 5 = gi_surface_cache | 6 = sky_exposure | 7 = clouds | 8 = particles
+        // bits 0 = needs_light_grid | 1 = direct_grid | 2 = direct_restir | 3 = gi_wavefront_restir | 4 = gi_bounce_shadows | 5 = gi_surface_cache | 6 = sky_exposure | 7 = clouds | 8 = particles | 9 = particles_full
         let mut signature = 0u32;
         if self.needs_light_grid() {
             signature |= 1 << 0;
@@ -387,6 +387,9 @@ impl RenderFeatureSettings {
         }
         if self.particles_active() {
             signature |= 1 << 8;
+        }
+        if self.particles == ParticleMode::Full {
+            signature |= 1 << 9;
         }
         signature
     }

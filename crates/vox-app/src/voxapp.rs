@@ -22,7 +22,9 @@ use vox_engine::gpu_crash_dump::{
 };
 use vox_engine::logging::LogGuard;
 use vox_engine::render_graph_bridge::{
-    TELEMETRY_TAG_APPLY_EDITS, TELEMETRY_TAG_BUILD_WORK_QUEUE, TELEMETRY_TAG_COMPOSITE,
+    TELEMETRY_TAG_APPLY_EDITS, TELEMETRY_TAG_BUILD_WORK_QUEUE,
+    TELEMETRY_TAG_CLOUD_LAYER, TELEMETRY_TAG_COMPOSITE, TELEMETRY_TAG_DRAW_PARTICLES,
+    TELEMETRY_TAG_PARTICLES_UPDATE,
     TELEMETRY_TAG_DIRECT_ATROUS_BEGIN, TELEMETRY_TAG_DIRECT_ATROUS_END,
     TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL, TELEMETRY_TAG_DIRECT_SPATIAL, TELEMETRY_TAG_DRAW_FLUID,
     TELEMETRY_TAG_DRAW_MESH_P1, TELEMETRY_TAG_DRAW_MESH_P2, TELEMETRY_TAG_DRAW_TRANSLUCENT,
@@ -253,6 +255,7 @@ impl VoxApp {
                 vram_capture.destroy(gpu);
             }
             telemetry.destroy(gpu);
+            engine_state.atmosphere.destroy(gpu);
             engine_state.voxel_sky_exposure.destroy(gpu);
             engine_state.voxel_surface_cache.destroy(gpu);
             voxel_rt.destroy(gpu);
@@ -346,6 +349,7 @@ impl VoxApp {
         engine_state.voxel_entity_light.invalidate();
         engine_state.voxel_surface_cache.request_global_reset();
         engine_state.voxel_sky_exposure.reset();
+        engine_state.atmosphere.reset();
         engine_state.voxel_engine = VoxelEngine::start(
             Arc::clone(&engine_state.gpu),
             &engine_state.voxel_gpu,
@@ -578,6 +582,7 @@ impl VoxApp {
         };
         self.ui_hud
             .set_world_save_status(self.world_save.as_ref().map(WorldSaveController::status));
+        let day_fraction = self.ecs.world_clock().day_fraction();
         let mut menu_actions = UiMenuActions::default();
         let mut selector_actions = UiSelectorActions::default();
         let allocator_guard = gpu.allocator.lock();
@@ -594,7 +599,7 @@ impl VoxApp {
                         selected_mob_name,
                     );
                 }
-                menu_actions = ui_hud.build_menu_window(ctx, config);
+                menu_actions = ui_hud.build_menu_window(ctx, config, day_fraction);
                 selector_actions = ui_hud.build_selector_modal(
                     ctx,
                     &selector_blocks,
@@ -712,6 +717,9 @@ impl VoxApp {
                 }
             }
         }
+        if let Some(day_fraction) = menu_actions.day_fraction {
+            self.ecs.set_time_of_day(day_fraction);
+        }
         if menu_actions.world_save_requested
             && let Some(world_save) = self.world_save.as_mut()
         {
@@ -785,6 +793,9 @@ impl VoxApp {
                 gpu.frames[0].command_buffer,
                 self.config.render_features.sky_exposure_active(),
             );
+            if let Err(err) = engine_state.atmosphere.ensure_features(gpu, &self.config) {
+                error!("Falha ao ajustar nuvens e particulas: {}", err);
+            }
             voxel_rt.invalidate_history();
             entity_light.invalidate();
             self.config.lighting_direct_restir = self.config.render_features.direct_restir_active();
@@ -1308,6 +1319,39 @@ impl VoxApp {
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
+                    TELEMETRY_TAG_CLOUD_LAYER => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            92,
+                            93,
+                            "CloudLayer",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_PARTICLES_UPDATE => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            94,
+                            95,
+                            "ParticlesUpdate",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_DRAW_PARTICLES => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            96,
+                            97,
+                            "DrawParticles",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
                     TELEMETRY_TAG_UI_PASS => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
@@ -1460,6 +1504,15 @@ impl VoxApp {
                     TELEMETRY_TAG_GI_SPATIAL_VISIBILITY => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 91)
                     }
+                    TELEMETRY_TAG_CLOUD_LAYER => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 93)
+                    }
+                    TELEMETRY_TAG_PARTICLES_UPDATE => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 95)
+                    }
+                    TELEMETRY_TAG_DRAW_PARTICLES => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 97)
+                    }
                     TELEMETRY_TAG_UI_PASS => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 47)
                     }
@@ -1519,6 +1572,19 @@ impl VoxApp {
             );
         }
 
+        let atmosphere = engine_state.atmosphere.prepare_frame(AtmosphereInput {
+            gpu,
+            config: &self.config,
+            assets: voxel_assets,
+            voxel_engine,
+            ecs: &mut self.ecs,
+            command_buffer: frame.command_buffer,
+            frame_slot: self.frame_index as u32,
+            camera_position,
+            delta_seconds,
+            current_time_seconds,
+        });
+
         let mut world_input = WorldFrameInput {
             gpu,
             voxel_gpu,
@@ -1555,6 +1621,7 @@ impl VoxApp {
                 current_time_seconds,
                 engine_state.voxel_assets.biomes.globals.sea_level,
             ),
+            atmosphere,
         };
 
         let recorded =

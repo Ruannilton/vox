@@ -1,5 +1,6 @@
 use ash::vk;
 
+use crate::atmosphere::{AtmosphereFrame, with_fourth};
 use crate::config::{Config, SurfaceCacheFilterMode};
 use crate::voxel_entity_light::VoxelEntityLight;
 use crate::voxel_gpu::VoxelGpu;
@@ -7,8 +8,7 @@ use crate::voxel_types::{
     CHUNK_SIZE, ChunkCoordinate, DISTANCE_FOG_BORDER_CHUNKS, DISTANCE_FOG_START_FRACTION,
     ENTITY_LIGHT_GRID_CELL_COUNT, ENTITY_LIGHT_GRID_CELL_SIZE, ENTITY_LIGHT_GRID_DIM_X,
     ENTITY_LIGHT_GRID_DIM_Y, ENTITY_LIGHT_GRID_DIM_Z, GRID_SLOT_INVALID, LIGHT_GRID_DIM_X,
-    LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON, LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR,
-    LIGHT_SUN_DIRECTION, LightGlobals, LightInstance,
+    LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LightGlobals, LightInstance,
 };
 
 const LIGHT_AO_STRENGTH: f32 = 1.0;
@@ -47,6 +47,7 @@ pub fn update_light_globals(
     tick: u64,
     current_time_seconds: f32,
     dynamic_voxel_lights: &[LightInstance],
+    atmosphere: &AtmosphereFrame,
 ) {
     let _zone = vox_tracy::zone_span("light.globals_update");
     let grid_min = if has_published {
@@ -149,10 +150,10 @@ pub fn update_light_globals(
     ];
 
     let globals = LightGlobals {
-        sun_direction: LIGHT_SUN_DIRECTION,
-        sun_color: LIGHT_SUN_COLOR,
-        sky_zenith: LIGHT_SKY_ZENITH,
-        sky_horizon: LIGHT_SKY_HORIZON,
+        sun_direction: with_fourth(atmosphere.sky.main_light_direction, 0.0),
+        sun_color: with_fourth(atmosphere.sky.main_light_color, 0.0),
+        sky_zenith: with_fourth(atmosphere.sky.ambient_zenith, 0.0),
+        sky_horizon: with_fourth(atmosphere.sky.ambient_horizon, 0.0),
         grid_min_chunk: [grid_min[0], grid_min[1], grid_min[2], 0],
         grid_dim_chunks: [LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, 0],
         params: [
@@ -181,6 +182,7 @@ pub fn update_light_globals(
             frame_slot,
         ],
         distance_fog: distance_fog_range(config.lod_radius_coarse),
+        atmosphere: atmosphere.globals,
     };
 
     unsafe {

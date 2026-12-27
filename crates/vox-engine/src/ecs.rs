@@ -20,6 +20,9 @@ use crate::mob::{
 };
 use crate::mob_ai::mob_utility_ai_system;
 use crate::mob_nav::{MobPathfinderQueue, mob_astar_step_system, mob_steering_system};
+use crate::particle_emitters::{
+    ParticleEffectLookup, ParticleSpawnQueue, ParticleSpawnRequest,
+};
 use crate::physics::{JUMP_HEIGHT_VOXELS, PhysicsRayResult};
 use crate::physics_world::{
     FrozenInUnknownChunk, GameCollisionEvent, PHYSICS_GRAVITY_Y, PHYSICS_TERMINAL_VELOCITY_Y,
@@ -256,6 +259,7 @@ pub struct PendingWorldCommands {
     pub nav_requests: Vec<PendingNavRequest>,
     pub nav_reservations: Vec<PendingNavReservation>,
     pub nav_releases: Vec<u64>,
+    pub(crate) particle_spawns: Vec<ParticleSpawnRequest>,
     pub mouse_press_requests: Vec<i32>,
     pub cycle_block_delta: i32,
 }
@@ -359,6 +363,7 @@ impl EcsWorld {
         world.insert_resource(WorldClock::default());
         world.insert_resource(GameplayState::default());
         world.insert_resource(PendingWorldCommands::default());
+        world.insert_resource(ParticleSpawnQueue::default());
         world.insert_resource(NeighborCascadeTracker::default());
         world.insert_resource(InterpolatedRenderPose::default());
         world.insert_resource(Messages::<MouseDelta>::default());
@@ -800,6 +805,8 @@ impl EcsWorld {
             }
         }
         self.world
+            .insert_resource(ParticleEffectLookup(Arc::clone(&assets.particle_catalog)));
+        self.world
             .insert_resource(StructureTagLookup(Arc::new(structure_tags)));
         self.world
             .insert_resource(StructureNameLookup(Arc::new(structure_map)));
@@ -888,9 +895,9 @@ impl EcsWorld {
     }
 
     pub fn set_time_of_day(&mut self, day_fraction: f32) {
-        let mut world_clock = self.world.resource_mut::<WorldClock>();
-        let whole_days = world_clock.elapsed_days().floor();
-        world_clock.restore_elapsed_days(whole_days + f64::from(day_fraction));
+        self.world
+            .resource_mut::<WorldClock>()
+            .set_day_fraction(day_fraction);
     }
 
     pub fn step_and_update(
@@ -1271,7 +1278,11 @@ impl EcsWorld {
             self.post_fixed_schedule.run(&mut self.world);
         }
 
-        let pending = std::mem::take(&mut *self.world.resource_mut::<PendingWorldCommands>());
+        let mut pending =
+            std::mem::take(&mut *self.world.resource_mut::<PendingWorldCommands>());
+        self.world
+            .resource_mut::<ParticleSpawnQueue>()
+            .push_requests(&mut pending.particle_spawns);
         for (world_voxel, block_id) in pending.block_edit_requests {
             let cause = pending
                 .block_edit_causes

@@ -4,5 +4,8 @@
   "texture": "large_fern_bottom",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "biome_tint": {
+    "kind": "grass"
+  }
 }

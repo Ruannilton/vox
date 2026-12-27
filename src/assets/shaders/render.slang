@@ -175,7 +175,8 @@ float4 resolve_albedo(MeshVertex input, BlockDefinition block_definition, float3
         : fetch_texture_layer(input, block_definition.albedo_faces[face_index], normal, gradients);
     uint tint_kind = biome_tint_kind(block_definition, face_index);
     if (tint_kind == 0u) return albedo;
-    float mask = block_definition.biome_tint_mask != 0u && input.color == 0u
+    bool is_side_face = ((BIOME_TINT_SIDE_FACES >> face_index) & 1u) != 0u;
+    float mask = block_definition.biome_tint_mask != 0u && is_side_face && input.color == 0u
         ? fetch_texture_layer(input, block_definition.biome_tint_mask - 1u, normal, gradients).r
         : 1.0;
     return float4(biome_tinted_albedo(albedo.rgb, input.world_position.xz, tint_kind, mask), albedo.a);

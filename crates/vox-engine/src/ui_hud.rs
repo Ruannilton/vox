@@ -7,6 +7,8 @@ use crate::config::{
 use crate::world_save::WorldSaveStatus;
 
 const UI_HUD_FPS_SAMPLE_COUNT: usize = 60;
+const HOURS_PER_DAY: f32 = 24.0;
+const LAST_SELECTABLE_HOUR: f32 = 23.99;
 const SELECTOR_COLUMNS: usize = 10;
 const SELECTOR_TILE_SPACING: f32 = 6.0;
 const SELECTOR_TILE_HEIGHT: f32 = 88.0;
@@ -63,6 +65,7 @@ pub struct UiMenuActions {
     pub resume_requested: bool,
     pub exit_requested: bool,
     pub world_save_requested: bool,
+    pub day_fraction: Option<f32>,
 }
 
 pub struct UiHudState {
@@ -477,6 +480,7 @@ impl UiHudState {
         &self,
         egui_ctx: &egui::Context,
         config: &mut Config,
+        day_fraction: f32,
     ) -> UiMenuActions {
         let mut actions = UiMenuActions::default();
         if !self.mode_active {
@@ -520,6 +524,7 @@ impl UiHudState {
 
                 draw_resolution_and_distance_settings(ui, config);
                 draw_atmosphere_settings(ui, config);
+                actions.day_fraction = draw_time_of_day(ui, day_fraction);
 
                 ui.separator();
 
@@ -743,6 +748,19 @@ fn draw_atmosphere_settings(ui: &mut egui::Ui, config: &mut Config) {
             }
         });
     ui.checkbox(&mut settings.ground_fog, "Neblina junto ao chao");
+}
+
+fn draw_time_of_day(ui: &mut egui::Ui, day_fraction: f32) -> Option<f32> {
+    let mut hour = day_fraction * HOURS_PER_DAY;
+    let slider = egui::Slider::new(&mut hour, 0.0..=LAST_SELECTABLE_HOUR)
+        .text("Hora do dia")
+        .custom_formatter(|hour, _| {
+            let minutes = (hour * 60.0).round() as u32;
+            format!("{:02}:{:02}", minutes / 60, minutes % 60)
+        });
+    ui.add(slider)
+        .changed()
+        .then_some(hour / HOURS_PER_DAY)
 }
 
 fn cloud_mode_label(mode: CloudMode) -> &'static str {
@@ -1049,7 +1067,7 @@ mod tests {
         let mut shapes = Vec::new();
         for _ in 0..3 {
             let output = context.run(raw_input.clone(), |ctx| {
-                let _ = hud.build_menu_window(ctx, &mut config);
+                let _ = hud.build_menu_window(ctx, &mut config, 0.5);
             });
             shapes = output.shapes;
         }

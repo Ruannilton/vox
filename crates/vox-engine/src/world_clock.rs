@@ -78,8 +78,16 @@ impl WorldClock {
             None => config.fixed_time,
         };
         if let Some(fraction) = time_of_day {
+            self.set_day_fraction(fraction);
+        }
+    }
+
+    pub fn set_day_fraction(&mut self, day_fraction: f32) {
+        if self.is_fixed() {
+            self.fixed_fraction = Some(day_fraction);
+        } else {
             let whole_days = self.elapsed_days().floor();
-            self.restore_elapsed_days(whole_days + f64::from(fraction));
+            self.restore_elapsed_days(whole_days + f64::from(day_fraction));
         }
     }
 

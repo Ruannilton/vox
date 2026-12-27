@@ -20,7 +20,7 @@ const SECONDS_PER_MINUTE: f64 = 60.0;
 const WIND_DIRECTION: [f64; 2] = [0.8, 0.6];
 const _: () = assert!((CLOUD_MAP_SIZE * CLOUD_MAP_SIZE) as u64 == vox_config::CLOUD_MAP_BYTES);
 
-pub struct VoxelClouds {
+pub(crate) struct VoxelClouds {
     shader_module: vk::ShaderModule,
     pipeline: vk::Pipeline,
     coverage_map: Option<GpuBuffer>,
@@ -34,7 +34,7 @@ pub(crate) struct CloudLayerState {
 }
 
 impl VoxelClouds {
-    pub fn create(
+    pub(crate) fn create(
         gpu: &GpuContext,
         shader_dir: &Path,
         one_time_cmd: vk::CommandBuffer,
@@ -53,7 +53,7 @@ impl VoxelClouds {
         Ok(clouds)
     }
 
-    pub fn ensure_map(
+    pub(crate) fn ensure_map(
         &mut self,
         gpu: &GpuContext,
         one_time_cmd: vk::CommandBuffer,
@@ -82,7 +82,7 @@ impl VoxelClouds {
         Ok(())
     }
 
-    pub fn destroy(&mut self, gpu: &GpuContext) {
+    pub(crate) fn destroy(&mut self, gpu: &GpuContext) {
         if let Some(mut coverage_map) = self.coverage_map.take() {
             coverage_map.destroy(gpu);
         }

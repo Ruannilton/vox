@@ -1,0 +1,12 @@
+{
+  "texture": "particle_petal",
+  "lifetime": [5, 9],
+  "velocity": [0, -0.45, 0],
+  "spread": 0.12,
+  "gravity": 0.05,
+  "wind": 0.55,
+  "sway": 0.5,
+  "size": [0.1, 0.17],
+  "color": [1, 0.86, 0.92],
+  "opacity": 1
+}

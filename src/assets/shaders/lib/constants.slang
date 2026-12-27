@@ -161,6 +161,8 @@ static const float BIOME_TONE_SCALE           = 2.0;
 static const uint  BIOME_TINT_KIND_GRASS      = 1u;
 static const uint  BIOME_TINT_KIND_FOLIAGE    = 2u;
 static const uint  BIOME_TINT_FACE_SHIFT      = 8u;
+// bits 0..1 = faces x | bits 4..5 = faces z
+static const uint BIOME_TINT_SIDE_FACES = 0x33u;
 
 static const int   CLOUD_MAP_SIZE       = 256;
 static const float CLOUD_CELL_WIDTH     = 12.0;

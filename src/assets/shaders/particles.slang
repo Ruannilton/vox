@@ -69,6 +69,7 @@ struct ParticleVertex {
     nointerpolation uint   texture_layer : BLENDINDICES;
     nointerpolation float4 light_and_opacity : COLOR0;
     nointerpolation float4 fog : COLOR1;
+    nointerpolation float  view_distance : TEXCOORD1;
 };
 
 struct WboitOutput {
@@ -284,6 +285,7 @@ void build_particle_mesh(
     float exposure = sky_exposure_at_ray_end(particle.position);
     float4 light = particle_light(particle, effect, exposure);
     AtmosphericFog fog = atmospheric_fog(particle.position, exposure);
+    float view_distance = length(particle.position - push_constants.camera_position);
     uint first_vertex = local_id.x * 4u;
     [unroll]
     for (uint corner = 0u; corner < 4u; corner++) {
@@ -299,6 +301,7 @@ void build_particle_mesh(
         output.texture_layer = effect.texture_layer;
         output.light_and_opacity = light;
         output.fog = float4(fog.color, fog.amount);
+        output.view_distance = view_distance;
         verts[first_vertex + corner] = output;
     }
     tris[local_id.x * 2u] = uint3(first_vertex, first_vertex + 1u, first_vertex + 2u);
@@ -311,7 +314,7 @@ WboitOutput shade_particle(ParticleVertex input) {
     float opacity = texel.a * input.light_and_opacity.a;
     if (opacity < 0.02) discard;
     float3 color = lerp(texel.rgb * input.light_and_opacity.rgb, input.fog.rgb, input.fog.a);
-    float weight = wboit_weight(input.clip_position.w, opacity);
+    float weight = wboit_weight(input.view_distance, opacity);
     WboitOutput output;
     output.accum = float4(color * opacity * weight, opacity * weight);
     output.reveal = opacity;

@@ -9,5 +9,13 @@
   "tags": [
     "edible_grass",
     "soil"
-  ]
+  ],
+  "biome_tint": {
+    "kind": "grass",
+    "faces": [
+      "top",
+      "sides"
+    ],
+    "mask": "grass_side_tint_mask"
+  }
 }
