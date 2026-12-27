@@ -294,7 +294,7 @@ struct MeshVertex {
     uint   block_id       : BLENDINDICES;
     float2 uv             : TEXCOORD0;
     uint   color          : COLOR0;
-    uint   transition     : TEXCOORD1; // bits 0..1 = modo (0/1 sai/2 entra) | bits 8..15 = peso 0..255
+    uint   transition     : TEXCOORD1; // bits 0..1 = modo (0/1 sai/2 entra) | bits 8..15 = peso 0..255 | bits 16..18 = face + 1 | bit 19 = malha coarse
 };
 
 struct HeavyTemplate {
@@ -543,4 +543,5 @@ struct LightGlobals {
     int4   entity_grid_origin_cell;
     uint4  entity_grid_dims;
     uint4  viewport_and_frame;
+    float4 distance_fog;
 };

@@ -4,10 +4,11 @@ use crate::config::{Config, SurfaceCacheFilterMode};
 use crate::voxel_entity_light::VoxelEntityLight;
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_types::{
-    CHUNK_SIZE, ChunkCoordinate, ENTITY_LIGHT_GRID_CELL_COUNT, ENTITY_LIGHT_GRID_CELL_SIZE,
-    ENTITY_LIGHT_GRID_DIM_X, ENTITY_LIGHT_GRID_DIM_Y, ENTITY_LIGHT_GRID_DIM_Z, GRID_SLOT_INVALID,
-    LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON, LIGHT_SKY_ZENITH,
-    LIGHT_SUN_COLOR, LIGHT_SUN_DIRECTION, LightGlobals, LightInstance,
+    CHUNK_SIZE, ChunkCoordinate, DISTANCE_FOG_BORDER_CHUNKS, DISTANCE_FOG_START_FRACTION,
+    ENTITY_LIGHT_GRID_CELL_COUNT, ENTITY_LIGHT_GRID_CELL_SIZE, ENTITY_LIGHT_GRID_DIM_X,
+    ENTITY_LIGHT_GRID_DIM_Y, ENTITY_LIGHT_GRID_DIM_Z, GRID_SLOT_INVALID, LIGHT_GRID_DIM_X,
+    LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON, LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR,
+    LIGHT_SUN_DIRECTION, LightGlobals, LightInstance,
 };
 
 const LIGHT_AO_STRENGTH: f32 = 1.0;
@@ -175,6 +176,7 @@ pub fn update_light_globals(
             tick as u32,
             frame_slot,
         ],
+        distance_fog: distance_fog_range(config.lod_radius_coarse),
     };
 
     unsafe {
@@ -185,6 +187,12 @@ pub fn update_light_globals(
             as *mut LightGlobals;
         *dst = globals;
     }
+}
+
+fn distance_fog_range(coarse_radius: u32) -> [f32; 4] {
+    let border_chunks = (coarse_radius as f32 - DISTANCE_FOG_BORDER_CHUNKS).max(1.0);
+    let end = border_chunks * (CHUNK_SIZE as f32);
+    [end * DISTANCE_FOG_START_FRACTION, end, 0.0, 0.0]
 }
 
 pub fn light_grid_cell_index(
@@ -229,6 +237,15 @@ fn floor_div_i32(value: i32, divisor: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distance_fog_ends_before_the_coarse_border() {
+        let [start, end, ..] = distance_fog_range(24);
+        assert_eq!(end, 704.0);
+        assert!(start > 256.0 && start < end);
+        let [start, end, ..] = distance_fog_range(1);
+        assert!(start > 0.0 && start < end);
+    }
 
     #[test]
     fn light_grid_index_and_pack() {

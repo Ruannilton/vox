@@ -15,8 +15,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-47 | **Fog de distância no horizonte coarse LOD** | Suavizar transição e flicker distante na borda do anel coarse (`r = 24`) |
 | BLK-89 | **Linha fina na água vista do alto** | No lago `(1728, 576)` aparece uma linha branca de 1 pixel e pontos alinhados; conferir se é a emenda entre a malha distante e a dos chunks simulados |
+| BLK-91 | **Chão em sombra por um quadro na divisa de chunks** | Com a câmera parada em x = -960, 7 de 216 capturas (uma a cada 0,5 s) saem com quase todo o chão em sombra de blocos; em x = -944 e -970, nenhuma. Já ocorria na 0.1.140. O chunk da câmera e o número de chunks visíveis oscilam perto desses quadros |
 
 ### Otimização
 
@@ -37,7 +37,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-71 | **Buracos vistos de longe** | O LOD coarse mostra o terreno original onde o jogador cavou; exige resumo coarse por chunk alterado e remoção de células no shader |
 
 ### Otimização
 
@@ -60,8 +59,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | --- | --- | --- |
 | BLK-68 | **Consumo estimado no computador do jogador** | Corrigir a estimativa de GPU e CPU com medições feitas durante o jogo |
 | BLK-90 | **`extract_tracy_data.py` falha com `-nan(ind)`** | O Tracy no Windows exporta esse texto no desvio padrão de zonas com uma amostra; tratar como zero |
-| BLK-85 | **Árvores distantes sem copa** | `is_coarse_opaque_full_cube` recusa blocos transparentes, e as folhas somem do LOD coarse; sobra o tronco. Em implementação |
-| BLK-86 | **Frestas entre o terreno perto e o distante** | Ao chegar de outro lugar, colunas a 6–8 chunks ficam sem desenho nenhum (cor do céu) e não se corrigem com a câmera parada; o chunk da superfície está `cached`. Medido na 0.1.134 em (0, 260, 0) depois de 10 s no pântano. Hipótese: o LOD coarse não volta a cobrir esses chunks |
 
 ### Otimização
 

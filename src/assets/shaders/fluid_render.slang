@@ -1,5 +1,6 @@
 import common;
 import lib.pbr;
+import lib.distance_fog;
 
 struct FluidVertex {
     float4 clip_position  : SV_Position;
@@ -654,6 +655,7 @@ WboitOutput shade_fluid(FluidVertex input) {
 
     float base_alpha = saturate(definition.scattering_tint_and_alpha.a);
     float alpha = lerp(base_alpha, max(base_alpha, FLUID_MAX_SURFACE_ALPHA), saturate(fresnel + (1.0 - transmittance.b) * 0.35));
+    alpha *= 1.0 - distance_fog_amount(view_dist);
     float weight = fluid_wboit_weight(view_dist, alpha);
     output.accum = float4(color * alpha * weight, alpha * weight);
     output.reveal = alpha;

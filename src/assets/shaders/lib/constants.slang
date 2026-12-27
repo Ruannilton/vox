@@ -42,6 +42,7 @@ static const int  COARSE_GRID_SIZE                = 8;
 static const uint COARSE_CELL_COUNT               = 512;
 static const uint COARSE_OCCUPANCY_WORDS_PER_SLOT = 16;
 static const uint COARSE_VOXEL_SCALE              = 4;
+static const uint COARSE_CUTOUT_MIN_VOXELS        = 6;
 static const int  COARSE_REGION_SIZE              = 2;
 static const uint COARSE_REGIONS_PER_CHUNK        = 64;
 static const uint COARSE_WORK_QUEUE_STATE_WORDS   = 8;
@@ -85,6 +86,8 @@ static const uint BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL      = 16;
 static const uint BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES   = 32;
 static const uint BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK      = 64;
 static const uint BLOCK_DEFINITION_FLAG_TRANSLUCENT          = 128;
+static const uint TRANSITION_FACE_SHIFT              = 16u;
+static const uint TRANSITION_COARSE_MESH_BIT         = 1u << 19u;
 static const uint NO_TEMPLATE_UV_OFFSET              = 0xFFFFFFFFu;
 
 static const uint LIGHT_EMITTER_CAPACITY                    = 256;
@@ -134,6 +137,10 @@ static const uint SURFACE_CACHE_MAX_DIRTY_SPHERES = 32u;
 static const uint SURFACE_CACHE_TILE_INVALID      = 0xFFFFFFFFu;
 static const uint SURFACE_CACHE_COUNTERS_WORDS    = 32u;
 
+static const float3 SKY_BACKGROUND_LINEAR_COLOR = float3(0.0, 0.14, 1.0);
+static const float SUBMERGED_MINIMUM_SURFACE_HEIGHT = 4.0;
+static const float SUBMERGED_RAY_DEPTH = 0.01;
+
 static const uint NEIGHBOR_SLOT_INVALID = 0xFFFFFFFFu;
 static const uint GRID_SLOT_INVALID     = 0xFFFFu;
 
@@ -147,6 +154,8 @@ static const uint MAX_EDIT_JOBS_PER_FLUSH       = 256;
 static const uint MAX_EDITS_PER_CHUNK_PER_FLUSH = 1024;
 static const uint STAMP_VOXEL_INDEX_MASK        = 0x7FFFu;
 static const uint COARSE_STAMP_CELL_INDEX_MASK  = 0x1FFu;
+// Palavra do stamp coarse: bits 0..8 = célula | bit 9 = só escreve em célula vazia | bits 16..31 = bloco
+static const uint COARSE_STAMP_ONLY_EMPTY_BIT   = 0x200u;
 
 static const uint EDIT_HASH_CAPACITY                = 512;
 static const uint EDIT_HASH_EMPTY                   = 0xFFFFFFFFu;
@@ -163,6 +172,9 @@ static const uint EDIT_RESULT_CODE_MASK             = 0xFFFFu;
 static const uint EDIT_RESULT_FLAG_CHUNK_EMPTY      = 1u << 16u;
 static const uint CHUNK_GEN_FLAG_CLEAR_EMPTY        = 1u;
 static const uint COARSE_SOURCE_EMPTY_SLOT          = 0xFFFFFFFEu;
+static const uint COARSE_SOURCE_EDITED_WORLDGEN     = 0xFFFFFFFDu;
+static const uint COARSE_EDIT_MASK_WORDS_PER_JOB    = 1024u;
+static const uint COARSE_EDIT_MASK_WORD_BASE        = 131072u;
 
 static const uint HIZ_MAX_MIP_LEVELS           = 16u;
 static const uint HIZ_REJECTED_STATE_WORDS     = 8u;

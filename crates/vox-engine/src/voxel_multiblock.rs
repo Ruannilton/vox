@@ -22,10 +22,13 @@ use crate::voxel_hydrology::{
 };
 use crate::voxel_hydrology_stream::HydroTileMap;
 use crate::voxel_types::{
-    BLOCK_DEFINITION_FLAG_TRANSPARENT, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
-    BlockDefinition, CHUNK_SIZE, CHUNK_VOXEL_COUNT, COARSE_CELL_COUNT, COARSE_CHUNKS_PER_BATCH,
-    ChunkCoordinate, CoarseStampJob, MAX_COARSE_STAMP_CELLS_PER_BATCH, MeshTemplate,
-    NEIGHBOR_OFFSETS, StampChunkJob, TEMPLATE_FLAG_FULL_CUBE, VpackWasmModule, pack_voxel_edit,
+    BLOCK_DEFINITION_FLAG_CAST_SHADOWS, BLOCK_DEFINITION_FLAG_NON_SOLID,
+    BLOCK_DEFINITION_FLAG_TRANSLUCENT, BLOCK_DEFINITION_FLAG_TRANSPARENT, BiomeDefinition,
+    BiomeGlobals, BiomeNoiseLayer, BlockDefinition, CHUNK_SIZE, CHUNK_VOXEL_COUNT,
+    COARSE_CELL_COUNT, COARSE_CHUNKS_PER_BATCH, COARSE_CUTOUT_MIN_VOXELS,
+    COARSE_STAMP_ONLY_EMPTY_BIT, ChunkCoordinate, CoarseStampJob, MAX_COARSE_STAMP_CELLS_PER_BATCH,
+    MeshTemplate, NEIGHBOR_OFFSETS, StampChunkJob, TEMPLATE_FLAG_FULL_CUBE, VpackWasmModule,
+    pack_voxel_edit,
 };
 use crate::voxel_vegetation::{ChunkVegetation, VegetationStructure};
 use crate::wasm_runtime::{
@@ -217,19 +220,36 @@ impl MultiblockAssetsView {
         }
     }
 
-    fn is_coarse_opaque_full_cube(&self, block_id: u16) -> bool {
-        if block_id == 0 || (block_id as usize) >= self.registry.len() {
-            return false;
+    fn coarse_coverage(&self, block_id: u16) -> Option<CoarseCoverage> {
+        if block_id == 0 {
+            return None;
         }
-        let block_definition = self.registry[block_id as usize];
-        if (block_definition.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) != 0 {
-            return false;
+        let block_definition = self.registry.get(block_id as usize)?;
+        let template = self
+            .templates
+            .get(block_definition.mesh_template_index as usize)?;
+        let has_flag = |flag: u32| block_definition.flags & flag != 0;
+        if has_flag(BLOCK_DEFINITION_FLAG_NON_SOLID)
+            || template.flags & TEMPLATE_FLAG_FULL_CUBE == 0
+        {
+            None
+        } else if !has_flag(BLOCK_DEFINITION_FLAG_TRANSPARENT)
+            || has_flag(BLOCK_DEFINITION_FLAG_CAST_SHADOWS)
+        {
+            Some(CoarseCoverage::Opaque)
+        } else if has_flag(BLOCK_DEFINITION_FLAG_TRANSLUCENT) {
+            None
+        } else {
+            Some(CoarseCoverage::Cutout)
         }
-        let template_index = block_definition.mesh_template_index as usize;
-        if template_index >= self.templates.len() {
-            return false;
-        }
-        (self.templates[template_index].flags & TEMPLATE_FLAG_FULL_CUBE) != 0
+    }
+
+    fn pack_coarse_stamp(&self, cell_index: u32, block_id: u16) -> u32 {
+        let only_empty = match self.coarse_coverage(block_id) {
+            Some(CoarseCoverage::Cutout) => COARSE_STAMP_ONLY_EMPTY_BIT,
+            _ => 0,
+        };
+        cell_index | only_empty | (u32::from(block_id) << 16)
     }
 }
 
@@ -300,8 +320,48 @@ struct CellBlueprint {
 }
 
 struct CoarseEditCells {
-    opaque_cells: Vec<(u32, u16)>,
+    filled_cells: Vec<(u32, u16)>,
     removed_mask: [u64; COARSE_CELL_COUNT / 64],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CoarseCoverage {
+    Opaque,
+    Cutout,
+}
+
+#[derive(Clone, Default)]
+struct CoarseCellTally {
+    block_counts: Vec<(u16, u32)>,
+    opaque_voxels: u32,
+    cutout_voxels: u32,
+}
+
+impl CoarseCellTally {
+    fn add(&mut self, block_id: u16, coverage: CoarseCoverage) {
+        match coverage {
+            CoarseCoverage::Opaque => self.opaque_voxels += 1,
+            CoarseCoverage::Cutout => self.cutout_voxels += 1,
+        }
+        match self
+            .block_counts
+            .iter_mut()
+            .find(|(counted_block, _)| *counted_block == block_id)
+        {
+            Some((_, count)) => *count += 1,
+            None => self.block_counts.push((block_id, 1)),
+        }
+    }
+
+    fn dominant_block(&self) -> Option<u16> {
+        if self.opaque_voxels == 0 && self.cutout_voxels < COARSE_CUTOUT_MIN_VOXELS {
+            return None;
+        }
+        self.block_counts
+            .iter()
+            .max_by_key(|&&(block_id, count)| (count, std::cmp::Reverse(block_id)))
+            .map(|&(block_id, _)| block_id)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1159,6 +1219,7 @@ impl MultiblockRegistry {
         world_edits: &WorldEditStore,
     ) -> u32 {
         let _zone = vox_tracy::zone_span("multiblock_stamp_build_coarse");
+        let assets = Arc::clone(&self.assets);
         let job_base = ring_index * COARSE_CHUNKS_PER_BATCH;
         let cell_base = ring_index * MAX_COARSE_STAMP_CELLS_PER_BATCH;
         let mut stamp_job_count = 0u32;
@@ -1178,7 +1239,7 @@ impl MultiblockRegistry {
                 }
                 unsafe {
                     *coarse_stamp_cells_ptr.add(cell_base + cell_cursor) =
-                        cell_index | (u32::from(block_id) << 16);
+                        assets.pack_coarse_stamp(cell_index, block_id);
                 }
                 cell_cursor += 1;
             };
@@ -1188,7 +1249,7 @@ impl MultiblockRegistry {
             if let Some(edits) = edits {
                 let _edits_zone = vox_tracy::zone_span("world_edits_stamp_coarse");
                 let edit_cells = collect_coarse_edit_cells(&self.assets, edits);
-                for (cell_index, block_id) in edit_cells.opaque_cells {
+                for (cell_index, block_id) in edit_cells.filled_cells {
                     emit_cell(cell_index, block_id);
                 }
                 removed_mask = edit_cells.removed_mask;
@@ -1225,15 +1286,23 @@ impl MultiblockRegistry {
                 else {
                     continue;
                 };
-                for &packed_edit in blueprint.full_stamps.get(&coordinate).into_iter().flatten()
-                {
+                let mut surviving_cells: HashMap<u32, CoarseCellTally> = HashMap::new();
+                for &packed_edit in blueprint.full_stamps.get(&coordinate).into_iter().flatten() {
                     let voxel_index = (packed_edit & 0x7FFF) as u16;
                     let block_id = (packed_edit >> 16) as u16;
                     let cell_index = coarse_cell_index(voxel_index);
                     if is_marked(&removed_mask, cell_index as usize)
                         && edits.get(voxel_index).is_none()
-                        && self.assets.is_coarse_opaque_full_cube(block_id)
+                        && let Some(coverage) = self.assets.coarse_coverage(block_id)
                     {
+                        surviving_cells
+                            .entry(cell_index)
+                            .or_default()
+                            .add(block_id, coverage);
+                    }
+                }
+                for (cell_index, tally) in surviving_cells {
+                    if let Some(block_id) = tally.dominant_block() {
                         emit_cell(cell_index, block_id);
                     }
                 }
@@ -2290,28 +2359,26 @@ fn is_marked(mask: &[u64], index: usize) -> bool {
 
 fn collect_coarse_edit_cells(assets: &MultiblockAssetsView, edits: &ChunkEdits) -> CoarseEditCells {
     let mut removed_mask = [0u64; COARSE_CELL_COUNT / 64];
-    let mut opaque_voxels = Vec::new();
+    let mut tallies = vec![CoarseCellTally::default(); COARSE_CELL_COUNT];
     for (voxel_index, block_id) in edits.iter() {
-        let cell_index = coarse_cell_index(voxel_index);
-        if assets.is_coarse_opaque_full_cube(block_id) {
-            opaque_voxels.push((cell_index, block_id));
-        } else {
-            mark_first_write(&mut removed_mask, cell_index as usize);
+        let cell_index = coarse_cell_index(voxel_index) as usize;
+        match assets.coarse_coverage(block_id) {
+            Some(coverage) => tallies[cell_index].add(block_id, coverage),
+            None => {
+                mark_first_write(&mut removed_mask, cell_index);
+            }
         }
     }
-    opaque_voxels.sort_unstable();
-    let opaque_cells = opaque_voxels
-        .chunk_by(|left, right| left.0 == right.0)
-        .filter_map(|cell_voxels| {
-            cell_voxels
-                .chunk_by(|left, right| left.1 == right.1)
-                .rev()
-                .max_by_key(|run| run.len())
-                .map(|run| run[0])
-        })
-        .collect();
+    let mut filled_cells = Vec::new();
+    for (cell_index, tally) in tallies.iter().enumerate() {
+        if let Some(block_id) = tally.dominant_block() {
+            filled_cells.push((cell_index as u32, block_id));
+        } else if tally.cutout_voxels > 0 {
+            mark_first_write(&mut removed_mask, cell_index);
+        }
+    }
     CoarseEditCells {
-        opaque_cells,
+        filled_cells,
         removed_mask,
     }
 }
@@ -2325,7 +2392,8 @@ fn build_cell_blueprint(
     voxels: Vec<MultiblockVoxelEntry>,
 ) -> CellBlueprint {
     let mut full_stamps: HashMap<ChunkCoordinate, Vec<u32>> = HashMap::new();
-    let mut coarse_accumulators: HashMap<ChunkCoordinate, HashMap<u32, u16>> = HashMap::new();
+    let mut coarse_accumulators: HashMap<ChunkCoordinate, HashMap<u32, CoarseCellTally>> =
+        HashMap::new();
 
     for entry in &voxels {
         let (chunk_coord, dense_index) = voxel_chunk_and_index(entry.world_voxel);
@@ -2335,26 +2403,23 @@ fn build_cell_blueprint(
             .or_default()
             .push(packed_edit);
 
-        if assets.is_coarse_opaque_full_cube(entry.block_id) {
-            let local_x = entry.world_voxel[0] - chunk_coord[0] * CHUNK_SIZE;
-            let local_y = entry.world_voxel[1] - chunk_coord[1] * CHUNK_SIZE;
-            let local_z = entry.world_voxel[2] - chunk_coord[2] * CHUNK_SIZE;
-            let coarse_x = (local_x >> 2) as u32;
-            let coarse_y = (local_y >> 2) as u32;
-            let coarse_z = (local_z >> 2) as u32;
-            let cell_index = coarse_x | (coarse_z << 3) | (coarse_y << 6);
+        if let Some(coverage) = assets.coarse_coverage(entry.block_id) {
             coarse_accumulators
                 .entry(chunk_coord)
                 .or_default()
-                .insert(cell_index, entry.block_id);
+                .entry(coarse_cell_index(dense_index as u16))
+                .or_default()
+                .add(entry.block_id, coverage);
         }
     }
 
     let mut coarse_stamps: HashMap<ChunkCoordinate, Vec<u32>> = HashMap::new();
     for (chunk_coord, cells_map) in coarse_accumulators {
         let mut packed_cells = Vec::with_capacity(cells_map.len());
-        for (cell_index, block_id) in cells_map {
-            packed_cells.push((cell_index & 0x1FF) | ((block_id as u32) << 16));
+        for (cell_index, tally) in cells_map {
+            if let Some(block_id) = tally.dominant_block() {
+                packed_cells.push(assets.pack_coarse_stamp(cell_index, block_id));
+            }
         }
         coarse_stamps.insert(chunk_coord, packed_cells);
     }
@@ -3434,6 +3499,101 @@ mod tests {
     }
 
     #[test]
+    fn coarse_cells_need_enough_cutout_voxels_and_keep_the_most_common_block() {
+        let tally = |blocks: &[(u16, CoarseCoverage, usize)]| {
+            let mut tally = CoarseCellTally::default();
+            for &(block_id, coverage, count) in blocks {
+                for _ in 0..count {
+                    tally.add(block_id, coverage);
+                }
+            }
+            tally.dominant_block()
+        };
+        let minimum = COARSE_CUTOUT_MIN_VOXELS as usize;
+        assert_eq!(tally(&[]), None);
+        assert_eq!(tally(&[(50, CoarseCoverage::Cutout, minimum - 1)]), None);
+        assert_eq!(tally(&[(50, CoarseCoverage::Cutout, minimum)]), Some(50));
+        assert_eq!(tally(&[(7, CoarseCoverage::Opaque, 1)]), Some(7));
+        assert_eq!(
+            tally(&[
+                (7, CoarseCoverage::Opaque, 4),
+                (50, CoarseCoverage::Cutout, 20)
+            ]),
+            Some(50)
+        );
+        assert_eq!(
+            tally(&[
+                (9, CoarseCoverage::Opaque, 3),
+                (7, CoarseCoverage::Opaque, 3)
+            ]),
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn coarse_coverage_follows_the_block_flags() {
+        let mut assets = coarse_opaque_assets();
+        assets.registry[52].flags =
+            BLOCK_DEFINITION_FLAG_TRANSPARENT | BLOCK_DEFINITION_FLAG_TRANSLUCENT;
+        assets.registry[53].flags =
+            BLOCK_DEFINITION_FLAG_TRANSPARENT | BLOCK_DEFINITION_FLAG_NON_SOLID;
+        assets.registry[54].flags =
+            BLOCK_DEFINITION_FLAG_TRANSPARENT | BLOCK_DEFINITION_FLAG_CAST_SHADOWS;
+        assert_eq!(assets.coarse_coverage(0), None);
+        assert_eq!(assets.coarse_coverage(1), Some(CoarseCoverage::Opaque));
+        assert_eq!(assets.coarse_coverage(50), Some(CoarseCoverage::Cutout));
+        assert_eq!(assets.coarse_coverage(51), None);
+        assert_eq!(assets.coarse_coverage(52), None);
+        assert_eq!(assets.coarse_coverage(53), None);
+        assert_eq!(assets.coarse_coverage(54), Some(CoarseCoverage::Opaque));
+        assert_eq!(assets.coarse_coverage(1000), None);
+        assert_eq!(assets.pack_coarse_stamp(3, 1), 3 | (1 << 16));
+        assert_eq!(
+            assets.pack_coarse_stamp(3, 50),
+            3 | COARSE_STAMP_ONLY_EMPTY_BIT | (50 << 16)
+        );
+    }
+
+    #[test]
+    fn coarse_tree_crowns_shrink_as_their_leaves_are_removed() {
+        let mut registry = MultiblockRegistry::new(coarse_opaque_assets());
+        let leaves: Vec<MultiblockVoxelEntry> = (0..16)
+            .map(|index| MultiblockVoxelEntry {
+                world_voxel: [index & 3, 8, index >> 2],
+                block_id: 50,
+            })
+            .collect();
+        let structure = VegetationStructure {
+            definition_index: 0,
+            anchor: [0, 0, 0],
+            instance_seed: 1,
+        };
+        let cell = StructureCell {
+            tier: StructureTier::Vegetation,
+            coordinate: [0, 0],
+        };
+        let blueprint = build_cell_blueprint(&registry.assets, 0, [0, 0, 0], 0, 1, leaves.clone());
+        registry.cell_blueprints.insert(cell, blueprint);
+        let crown_cell = coarse_cell_index(voxel_chunk_and_index([0, 8, 0]).1 as u16);
+        let mut stamp_after_removing = |removed: usize| {
+            let mut store = WorldEditStore::default();
+            for leaf in &leaves[..removed] {
+                record_world_voxel(&mut store, leaf.world_voxel, 0);
+            }
+            stamp_coarse_tasks_with_vegetation(
+                &mut registry,
+                &[([0, 0, 0], 0, u32::MAX)],
+                &store,
+                &[vec![structure]],
+            )
+            .remove(0)
+        };
+        assert_eq!(stamp_after_removing(0), [(crown_cell, 50)]);
+        assert_eq!(stamp_after_removing(10), [(crown_cell, 50)]);
+        assert_eq!(stamp_after_removing(11), []);
+    }
+
+    #[test]
     fn world_edits_coarse_stamps_without_structures_with_negative_coordinates() {
         let mut registry = MultiblockRegistry::new(coarse_opaque_assets());
         let mut store = WorldEditStore::default();
@@ -3686,11 +3846,7 @@ mod tests {
         assert_eq!(bare.len() + edits.len(), complete.len());
         for packed_edit in edits {
             let index = (packed_edit & 0x7FFF) as i32;
-            let world_voxel = [
-                index & 31,
-                32 + (index >> 10),
-                -32 + ((index >> 5) & 31),
-            ];
+            let world_voxel = [index & 31, 32 + (index >> 10), -32 + ((index >> 5) & 31)];
             assert!(!bare.contains_key(&world_voxel));
             assert_eq!(complete[&world_voxel], packed_edit >> 16);
         }
@@ -3719,9 +3875,7 @@ mod tests {
         assert!(!registry.vegetation_touches_chunk(&VEGETATION_TREE, [-1, 1, -1]));
         let expected: HashSet<u32> = full
             .keys()
-            .map(|&world_voxel| {
-                coarse_cell_index(voxel_chunk_and_index(world_voxel).1 as u16)
-            })
+            .map(|&world_voxel| coarse_cell_index(voxel_chunk_and_index(world_voxel).1 as u16))
             .collect();
         let coarse = stamp_coarse_tasks_with_vegetation(
             &mut registry,
@@ -3729,7 +3883,10 @@ mod tests {
             &store,
             &[vec![VEGETATION_TREE]],
         );
-        let stamped: HashSet<u32> = coarse[0].iter().map(|&(cell_index, _)| cell_index).collect();
+        let stamped: HashSet<u32> = coarse[0]
+            .iter()
+            .map(|&(cell_index, _)| cell_index)
+            .collect();
         assert_eq!(stamped, expected);
     }
 }

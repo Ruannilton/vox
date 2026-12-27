@@ -297,6 +297,10 @@ fn worker_service_frame(
         service_completions(shared, handles, state, compute_telemetry);
     }
 
+    if state.last_camera_chunk != camera_chunk {
+        state.visible_set_initialized = false;
+        state.coarse_lod.invalidate_visible_cache();
+    }
     state.last_camera_chunk = camera_chunk;
     light_grid_recenter(state, handles.chunk_grid_ptr, camera_chunk);
 
@@ -412,9 +416,11 @@ fn worker_service_frame(
         let _zone = vox_tracy::zone_span("publish_world");
         let mut slot_guard = shared.publish_slots[slot_index].lock();
         let visible_count = publish_visible(state, &mut slot_guard.visible_entries);
-        let coarse_visible_count = state
-            .coarse_lod
-            .publish_visible(&mut slot_guard.coarse_visible_entries, camera_chunk);
+        let coarse_visible_count = state.coarse_lod.publish_visible(
+            &mut slot_guard.coarse_visible_entries,
+            &state.active_chunks,
+            camera_chunk,
+        );
         let publish_id = state.next_publish_id;
         state.next_publish_id += 1;
         slot_guard.meta = WorldSnapshotMeta {
@@ -522,6 +528,7 @@ fn service_completions(
                             visible_set_add(state, task.coordinate, task.storage_slot_index);
                         }
                         activated_chunks.push(task.coordinate);
+                        state.coarse_lod.full_chunk_changed(task.coordinate);
                     }
                 }
 
@@ -560,6 +567,7 @@ fn service_completions(
                         record.state = ChunkState::Empty;
                         record.storage_slot_index = SLOT_INDEX_INVALID;
                     }
+                    state.coarse_lod.full_chunk_changed(task.coordinate);
                     state.free_storage_slots.push(task.storage_slot_index);
                     state.empty_chunks_active += 1;
                     state.slots_saved_total += 1;
@@ -612,10 +620,17 @@ fn service_completions(
                 .get_semaphore_counter_value(handles.gpu.graphics_timeline)
                 .unwrap_or(0)
         };
+        let completed_coarse = unsafe {
+            handles
+                .gpu
+                .device
+                .get_semaphore_counter_value(handles.gpu.coarse_timeline)
+                .unwrap_or(0)
+        };
         let mut index = state.retiring_slots.len();
         while index > 0 {
             index -= 1;
-            if state.retiring_slots[index].release_frame_value <= completed_graphics {
+            if state.retiring_slots[index].is_released(completed_graphics, completed_coarse) {
                 let retired = state.retiring_slots.swap_remove(index);
                 state.free_storage_slots.push(retired.storage_slot_index);
             }
@@ -810,6 +825,7 @@ fn streaming_unload_chunk(
     let Some(record) = state.active_chunks.remove(&coordinate) else {
         return;
     };
+    state.coarse_lod.full_chunk_changed(coordinate);
     if record.state == ChunkState::Cached || record.state == ChunkState::Renderable {
         shared
             .lifecycle_events
@@ -844,6 +860,9 @@ fn streaming_unload_chunk(
         state.retiring_slots.push(RetiringSlot {
             storage_slot_index: record.storage_slot_index,
             release_frame_value: safe_frame + state.config.frames_in_flight as u64,
+            release_coarse_value: state
+                .coarse_lod
+                .full_slot_release_value(record.storage_slot_index),
         });
     }
     visible_set_remove(state, coordinate);
@@ -1333,19 +1352,12 @@ fn publish_visible(state: &mut WorkerState, destination: &mut [VisibleChunk]) ->
         }
         let distance_squared =
             calculate_squared_distance(state.last_camera_chunk, entry.coordinate);
-        let (transition_flags, transition_param) =
-            if let Some((mode, weight)) = state.coarse_lod.full_transition(entry.coordinate) {
-                (mode, weight)
-            } else {
-                if state
-                    .coarse_lod
-                    .is_coarse_level(entry.coordinate, distance_squared)
-                    && state.coarse_lod.ready(entry.coordinate)
-                {
-                    continue;
-                }
-                (0, 0)
-            };
+        let Some((transition_flags, transition_param)) = state
+            .coarse_lod
+            .full_draw_transition(entry.coordinate, distance_squared)
+        else {
+            continue;
+        };
         destination[count] = VisibleChunk {
             chunk_world_origin: [
                 entry.coordinate[0] * CHUNK_SIZE,
@@ -1879,6 +1891,7 @@ fn queue_empty_chunk(
         generation: state.slot_generations[slot as usize],
     };
     state.active_chunks.insert(coordinate, record);
+    state.coarse_lod.full_chunk_changed(coordinate);
     state.empty_chunks_active = state.empty_chunks_active.saturating_sub(1);
     state.task_buckets[0].push(GenerationTask {
         coordinate,
@@ -1935,7 +1948,6 @@ fn drain_pending_empty_transitions(
     let candidates = std::mem::take(&mut state.pending_empty_transitions);
     let requested_frame = shared.requested_frame.load(Ordering::Acquire);
     let safe_frame = completed_graphics.max(requested_frame);
-    let mut deferred = Vec::new();
     for meta in candidates {
         let matches_active = state
             .active_chunks
@@ -1946,10 +1958,6 @@ fn drain_pending_empty_transitions(
                     && record.generation == meta.generation
             });
         if !matches_active || edit.has_unresolved_edits_for(meta.coordinate) {
-            continue;
-        }
-        if state.coarse_lod.references_full_slot(meta.storage_slot_index) {
-            deferred.push(meta);
             continue;
         }
         full_unlink_slot_neighbors(state, meta.coordinate, meta.storage_slot_index);
@@ -1967,13 +1975,16 @@ fn drain_pending_empty_transitions(
         state.retiring_slots.push(RetiringSlot {
             storage_slot_index: meta.storage_slot_index,
             release_frame_value: safe_frame + state.config.frames_in_flight as u64,
+            release_coarse_value: state
+                .coarse_lod
+                .full_slot_release_value(meta.storage_slot_index),
         });
         state.empty_chunks_active += 1;
         state.slots_saved_total += 1;
         state.world_revision += 1;
         state.coarse_lod.mark_dirty(meta.coordinate);
+        state.coarse_lod.full_chunk_changed(meta.coordinate);
     }
-    state.pending_empty_transitions = deferred;
 }
 
 fn log_empty_stats(state: &mut WorkerState) {

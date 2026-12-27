@@ -19,6 +19,10 @@ SHALLOW_TINT_SCALE = 1.3
 SKY_REFLECTION_SCALE = 0.35
 DEEP_TINT_SCALE = 0.6
 MIN_VISIBLE_DELTA_E = 20.0
+SKY_BACKGROUND = (0.0, 0.14, 1.0)
+FOG_START = 457.6
+FOG_END = 704.0
+MAX_EDGE_DELTA_E = 0.5
 
 
 def saturate(value):
@@ -100,6 +104,38 @@ def delta_e(first, second):
     return math.dist(lab_first, lab_second)
 
 
+def fog_amount(distance):
+    position = saturate((distance - FOG_START) / (FOG_END - FOG_START))
+    return position * position * (3 - 2 * position)
+
+
+def fogged_water(definition, floor, water_distance, floor_distance, fog_before_water):
+    color, alpha = water_surface(definition, 0.35, water_distance, True)
+    alpha *= 1 - fog_amount(water_distance)
+    floor_fog = fog_amount(floor_distance)
+    if fog_before_water:
+        background = [mix(below, sky, floor_fog) for below, sky in zip(floor, SKY_BACKGROUND)]
+        return composite(background, color, alpha, alpha)
+    blended = composite(floor, color, alpha, alpha)
+    return [mix(value, sky, floor_fog) for value, sky in zip(blended, SKY_BACKGROUND)]
+
+
+def check_distance_fog(definition):
+    floor = lit_ground((0.5, 0.45, 0.35))
+    old_worst = 0.0
+    new_worst = 0.0
+    for water_distance in range(100, 720, 20):
+        color, alpha = water_surface(definition, 0.35, water_distance, True)
+        alpha *= 1 - fog_amount(water_distance)
+        over_sky = composite(SKY_BACKGROUND, color, alpha, alpha)
+        old_worst = max(old_worst, delta_e(over_sky, fogged_water(definition, floor, water_distance, FOG_END, False)))
+        new_worst = max(new_worst, delta_e(over_sky, fogged_water(definition, floor, water_distance, FOG_END, True)))
+    at_border = delta_e(SKY_BACKGROUND, fogged_water(definition, floor, FOG_END, FOG_END, True))
+    print(f"neblina: degrau entre agua sobre fundo apagado e sobre o ceu {old_worst:.1f} -> {new_worst:.1f}, borda {at_border:.1f}")
+    assert old_worst > MIN_VISIBLE_DELTA_E
+    assert new_worst < MAX_EDGE_DELTA_E and at_border < MAX_EDGE_DELTA_E
+
+
 def check_shader_contract():
     source = SHADER.read_text(encoding="utf-8")
     assert "output.reveal = alpha;" in source
@@ -119,6 +155,7 @@ def check_shader_contract():
 def main():
     check_shader_contract()
     definition = json.loads(next((ROOT / "mods/core").rglob("water.json")).read_text(encoding="utf-8"))
+    check_distance_fog(definition)
     failures = 0
     for ground_name in ("snow", "stone", "dirt", "sand"):
         if not (ROOT / f"mods/core/textures/{ground_name}.png").exists():
