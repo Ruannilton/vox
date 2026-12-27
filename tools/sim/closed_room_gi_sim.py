@@ -11,7 +11,6 @@ INTENSITY = 3.0 * 0.76
 TORCH_RANGE = 14.0
 EMISSION = 0.70
 ALBEDO = 0.5
-SUN_RADIANCE = 1.4
 R2_ALPHA = np.array([0.7548776662466927, 0.5698402909980532])
 UINT_SCALE = 1.0 / 4294967296.0
 
@@ -188,31 +187,7 @@ def report(name, images, expected, border):
     return grain, flicker, bias
 
 
-def covered_face_leak(samples=400_000):
-    """Sol que uma face de parede tapada pelo teto recolhe quando o raio nasce dentro do bloco do teto."""
-    generator = np.random.default_rng(11)
-    origin = np.stack([np.full(samples, 0.015), generator.random(samples), generator.random(samples)], axis=-1)
-    radius = np.sqrt(generator.random(samples))
-    angle = 2.0 * np.pi * generator.random(samples)
-    direction = np.stack([np.sqrt(1.0 - radius * radius), radius * np.cos(angle), radius * np.sin(angle)], axis=-1)
-    entry_plane = np.where(direction > 0.0, 0.0, 1.0)
-    entry = (entry_plane - origin) / direction
-    leaves_through_top = (np.argmax(entry, axis=-1) == 1) & (direction[:, 1] < 0.0)
-    return float(np.mean(leaves_through_top)) * SUN_RADIANCE * ALBEDO
-
-
-def edge_luxel_after_filter(tile_radiance, tile_has_data):
-    """Luxel da parede vizinho da face tapada, em sala sem luz, depois do filtro 1-2-1."""
-    return tile_radiance * 0.25 if tile_has_data else 0.0
-
-
 def main():
-    leak = covered_face_leak()
-    edge_before = edge_luxel_after_filter(leak, True)
-    edge_after = edge_luxel_after_filter(leak, False)
-    print(f"Face tapada pelo teto: sol recolhido={leak:.4f} borda da parede antes={edge_before:.4f} depois={edge_after:.4f}")
-    assert edge_before > 0.0, "a face tapada deveria vazar sol antes da correção"
-    assert edge_after == 0.0, "a face tapada ainda ilumina a sala"
     cache_before = report("Surface Cache, antes", *simulate_surface_cache(False, True), 4)
     cache_after = report("Surface Cache, depois", *simulate_surface_cache(True, False), 4)
     traced_before = report("Path tracing reduzido, antes", *simulate_reduced_path_tracing(12, 24, False, True), 8)

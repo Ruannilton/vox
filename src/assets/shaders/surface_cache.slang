@@ -6,7 +6,6 @@ import lib.surface_cache_common;
 static const uint SC_WF_FLAG_TEMPLATE_COLOR = 1u << 29u;
 static const uint SC_WF_FLAG_EMITTER_RAY    = 1u << 29u;
 static const uint SC_FLAG_GLOBAL_RESET      = 1u << 0u;
-static const uint SC_IDLE_CHECK_INTERVAL    = 64u;
 
 void sc_zero_tile_luxels(SurfaceCacheGlobals* sc, uint pool_slot, bool is_1x1) {
     SurfaceCacheLuxel empty_luxel;
@@ -157,26 +156,6 @@ uint sc_insert_or_touch(
     return target_slot;
 }
 
-bool sc_face_is_covered(int3 voxel, uint face_id) {
-    int3 front_voxel = voxel + int3(FACE_NORMALS[face_id]);
-    if (!opaque_at_world(front_voxel)) return false;
-    BlockDefinition front_definition = global_block_registry[read_world_block_id(front_voxel)];
-    return (mesh_templates[front_definition.mesh_template_index].flags & TEMPLATE_FLAG_FULL_CUBE) != 0u;
-}
-
-void sc_discard_tile(SurfaceCacheGlobals* sc, uint slot, SurfaceCacheTileHeader header) {
-    if ((header.meta & SC_TILE_FLAG_HAS_DATA) == 0u) return;
-    uint pool_slot = header.pool_slot_and_priority & 0xFFFFFu;
-    if ((header.meta & SC_TILE_FLAG_LOD_1X1) != 0u) {
-        sc_luxels_1x1(sc)[pool_slot].stats_meta = 0u;
-    } else {
-        for (uint i = 0u; i < SURFACE_CACHE_LUXELS_PER_4X4; i++) {
-            sc_luxels_4x4(sc)[pool_slot * SURFACE_CACHE_LUXELS_PER_4X4 + i].stats_meta = 0u;
-        }
-    }
-    sc_tile_headers(sc)[slot].meta = header.meta & ~SC_TILE_FLAG_HAS_DATA;
-}
-
 float sc_luminance(float3 color) {
     return dot(color, float3(0.2126, 0.7152, 0.0722));
 }
@@ -259,13 +238,7 @@ void sc_build_schedule(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             }
         }
 
-        bool in_use = current_frame - entry.last_used_frame <= 3u;
-        bool idle_check = ((slot ^ current_frame) & (SC_IDLE_CHECK_INTERVAL - 1u)) == 0u;
-        bool covered = (in_use || idle_check)
-            && sc_face_is_covered(int3(hdr.voxel_x, hdr.voxel_y, hdr.voxel_z), hdr.meta & 7u);
-        if (covered) {
-            sc_discard_tile(sc, slot, hdr);
-        } else if (in_use) {
+        if (current_frame - entry.last_used_frame <= 3u) {
             uint dirty_count = min(sc.params_0.z, SURFACE_CACHE_MAX_DIRTY_SPHERES);
             uint dirty_boost = 0u;
             float3 center = float3(float(hdr.voxel_x) + 0.5, float(hdr.voxel_y) + 0.5, float(hdr.voxel_z) + 0.5);
