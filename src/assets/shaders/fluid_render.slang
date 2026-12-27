@@ -40,26 +40,19 @@ static const float BAYER_4X4[16] = {
    15.0 / 16.0,  7.0 / 16.0, 13.0 / 16.0,  5.0 / 16.0
 };
 
-int fluid_region_of(int world_axis, int region_size) {
-    return (world_axis >= 0) ? (world_axis / region_size) : ((world_axis - region_size + 1) / region_size);
+uint settled_surface_tile(HydrologyTableHeader* header, int region_x, int region_z) {
+    HydrologyTableSlot* slots = (HydrologyTableSlot*)fluid_globals_ptr().settled_surfaces_address;
+    return find_hydrology_region(slots, header.window_side, region_x, region_z);
 }
 
-uint fluid_lookup_region_tile(HydrologyTableHeader* header, int rx, int rz) {
-    uint slot_idx = ((uint(rx) * 0x9E3779B9u) ^ (uint(rz) * 0x85EBCA6Bu)) & header.slot_mask;
-    HydrologyTableSlot* slots = (HydrologyTableSlot*)header.slots_address;
-    for (uint probe = 0u; probe < 32u; probe++) {
-        HydrologyTableSlot s = slots[(slot_idx + probe) & header.slot_mask];
-        if (s.tile_index == 0xFFFFFFFFu) return 0xFFFFFFFFu;
-        if (s.region_x == rx && s.region_z == rz) return s.tile_index;
-    }
-    return 0xFFFFFFFFu;
-}
-
-uint settled_surface_in_tile(uint tile_index, int region_size, int world_x, int world_z) {
-    uint16_t* surfaces = (uint16_t*)fluid_globals_ptr().settled_surfaces_address;
-    uint side = uint(region_size);
-    uint local_x = uint(world_x - fluid_region_of(world_x, region_size) * region_size);
-    uint local_z = uint(world_z - fluid_region_of(world_z, region_size) * region_size);
+uint settled_surface_in_tile(HydrologyTableHeader* header, uint tile_index, int world_x, int world_z) {
+    uint slot_count = header.window_side * header.window_side;
+    HydrologyTableSlot* slots = (HydrologyTableSlot*)fluid_globals_ptr().settled_surfaces_address;
+    uint16_t* surfaces = (uint16_t*)(slots + slot_count);
+    int region_size = int(header.region_size);
+    uint side = header.region_size;
+    uint local_x = uint(world_x - hydrology_region_of(world_x, region_size) * region_size);
+    uint local_z = uint(world_z - hydrology_region_of(world_z, region_size) * region_size);
     return uint(surfaces[tile_index * side * side + local_x + local_z * side]);
 }
 
@@ -69,13 +62,13 @@ uint settled_surface_level(int world_x, int world_z) {
     HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
     int region_size = int(header.region_size);
     if (region_size == 0) return 0u;
-    uint tile_index = fluid_lookup_region_tile(
+    uint tile_index = settled_surface_tile(
         header,
-        fluid_region_of(world_x, region_size),
-        fluid_region_of(world_z, region_size)
+        hydrology_region_of(world_x, region_size),
+        hydrology_region_of(world_z, region_size)
     );
-    if (tile_index == 0xFFFFFFFFu) return 0u;
-    return settled_surface_in_tile(tile_index, region_size, world_x, world_z) & SETTLED_LEVEL_MASK;
+    if (tile_index == HYDROLOGY_TILE_INVALID) return 0u;
+    return settled_surface_in_tile(header, tile_index, world_x, world_z) & SETTLED_LEVEL_MASK;
 }
 
 float settled_surface_height(uint level) {
@@ -405,6 +398,7 @@ void build_fluid_mesh(
 }
 
 groupshared uint shared_tile_index;
+groupshared uint shared_settled_tile_index;
 groupshared uint shared_simulated_layers;
 groupshared uint shared_ocean_cells;
 groupshared uint shared_cell_levels[MACRO_CELL_COUNT];
@@ -489,16 +483,20 @@ void build_macro_fluid_mesh(
     }
 
     if (local_id.x == 0u) {
-        shared_tile_index = fluid_lookup_region_tile(
-            header,
-            fluid_region_of(chunk_origin.x, region_size),
-            fluid_region_of(chunk_origin.y, region_size)
+        int region_x = hydrology_region_of(chunk_origin.x, region_size);
+        int region_z = hydrology_region_of(chunk_origin.y, region_size);
+        shared_tile_index = find_hydrology_region(
+            (HydrologyTableSlot*)header.slots_address,
+            header.window_side,
+            region_x,
+            region_z
         );
+        shared_settled_tile_index = settled_surface_tile(header, region_x, region_z);
         shared_simulated_layers = 0u;
         shared_ocean_cells = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (shared_tile_index == 0xFFFFFFFFu) {
+    if (shared_tile_index == HYDROLOGY_TILE_INVALID) {
         SetMeshOutputCounts(0u, 0u);
         return;
     }
@@ -515,8 +513,8 @@ void build_macro_fluid_mesh(
     for (uint cell = local_id.x; cell < MACRO_CELL_COUNT; cell += 32u) {
         int2 texel = int2(int(cell % MACRO_CELLS_PER_SIDE), int(cell / MACRO_CELLS_PER_SIDE));
         int2 region = int2(
-            fluid_region_of(chunk_origin.x, region_size),
-            fluid_region_of(chunk_origin.y, region_size)
+            hydrology_region_of(chunk_origin.x, region_size),
+            hydrology_region_of(chunk_origin.y, region_size)
         );
         uint2 tile_texel = uint2((chunk_origin - region * region_size) / texel_size + texel);
         uint sample_index = tile_texel.x + tile_texel.y * header.tile_res;
@@ -540,7 +538,7 @@ void build_macro_fluid_mesh(
         return;
     }
 
-    if (is_fine_chunk != is_fine_group) {
+    if (is_fine_chunk != is_fine_group || shared_settled_tile_index == HYDROLOGY_TILE_INVALID) {
         SetMeshOutputCounts(0u, 0u);
         return;
     }
@@ -556,7 +554,7 @@ void build_macro_fluid_mesh(
         uint level = 0u;
         for (uint corner = 0u; corner < (is_fine_group ? 1u : 4u); corner++) {
             int2 column = cell_origin + int2(int(corner & 1u), int(corner >> 1u)) * (cell_size - 1);
-            uint surface = settled_surface_in_tile(shared_tile_index, region_size, column.x, column.y);
+            uint surface = settled_surface_in_tile(header, shared_settled_tile_index, column.x, column.y);
             level = max(level, surface & SETTLED_LEVEL_MASK);
         }
         if (level != 0u) {

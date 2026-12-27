@@ -360,6 +360,10 @@ mod identifier_tests {
     use crate::library::ModLibrary;
 
     fn install_block_mod(paths: &LauncherPaths, id: &str, blocks: &[&str]) {
+        install_mod(paths, id, blocks, &[]);
+    }
+
+    fn install_mod(paths: &LauncherPaths, id: &str, blocks: &[&str], fluids: &[&str]) {
         let texture = fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/textures/andesite.png"),
         )
@@ -374,6 +378,13 @@ mod identifier_tests {
                     "texture": "andesite",
                 });
                 (format!("blocks/{block}.json"), definition.to_string())
+            })
+            .collect();
+        let fluid_definitions: Vec<(String, String)> = fluids
+            .iter()
+            .map(|fluid| {
+                let definition = serde_json::json!({ "name": fluid }).to_string();
+                (format!("fluids/{fluid}.json"), definition)
             })
             .collect();
         let mut entries = vec![
@@ -409,6 +420,15 @@ mod identifier_tests {
             path,
             data: data.as_bytes(),
         }));
+        entries.extend(
+            fluid_definitions
+                .iter()
+                .map(|(path, data)| VmodInputEntry {
+                    kind: VmodEntryKind::FluidJson,
+                    path,
+                    data: data.as_bytes(),
+                }),
+        );
         fs::create_dir_all(paths.mods_directory()).expect("criar pasta de mods");
         fs::write(
             paths.mods_directory().join(format!("{id}-1.0.0.vmod")),
@@ -435,11 +455,15 @@ mod identifier_tests {
                 assert_eq!(map[name], block_id as u32);
             }
         }
+        for (fluid_id, name) in pack.fluid_names.iter().enumerate().skip(1) {
+            if !name.is_empty() {
+                assert_eq!(map[&format!("fluid/{name}")], fluid_id as u32);
+            }
+        }
         map
     }
 
-    #[test]
-    fn launcher_pack_keeps_block_ids_across_builds() {
+    fn pack_tool() -> Option<PathBuf> {
         let tool = std::env::var_os("VOX_PACK_TOOL").map_or_else(
             || {
                 Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
@@ -451,8 +475,50 @@ mod identifier_tests {
         );
         if !tool.is_file() {
             eprintln!("vox-pack ausente em '{}': teste ignorado", tool.display());
-            return;
+            return None;
         }
+        Some(tool)
+    }
+
+    #[test]
+    fn launcher_pack_keeps_water_first_and_fluid_ids_across_builds() {
+        let Some(tool) = pack_tool() else {
+            return;
+        };
+        let directory = TemporaryDirectory::new("pack-fluids");
+        let paths = directory.paths();
+        fs::copy(&tool, paths.pack_tool()).expect("copiar vox-pack");
+        install_mod(&paths, "core", &["pedra"], &["water", "acid"]);
+        install_mod(&paths, "alfa", &[], &["lava", "oleo"]);
+        install_mod(&paths, "zeta", &[], &["mercurio"]);
+
+        let original = built_identifiers(&paths, &["core", "zeta"]);
+        assert_eq!(original["fluid/core:water"], 1);
+        let added = built_identifiers(&paths, &["core", "alfa", "zeta"]);
+        for (name, assigned_id) in &original {
+            assert_eq!(added[name], *assigned_id, "{name}");
+        }
+        assert_eq!(built_identifiers(&paths, &["core", "zeta"]), added);
+        assert_eq!(built_identifiers(&paths, &["core", "alfa", "zeta"]), added);
+
+        fs::write(
+            paths.profile_idmap("teste"),
+            r#"{"fluid/core:water":9,"fluid/core:acid":1,"fluid/alfa:lava":4,"fluid/x:y":999}"#,
+        )
+        .expect("gravar mapa");
+        let repaired = built_identifiers(&paths, &["core", "alfa"]);
+        assert_eq!(repaired["fluid/core:water"], 1);
+        assert_eq!(repaired["fluid/alfa:lava"], 4);
+        assert_eq!(repaired["fluid/alfa:oleo"], 2);
+        assert_eq!(repaired["fluid/core:acid"], 3);
+        assert!(!repaired.contains_key("fluid/x:y"));
+    }
+
+    #[test]
+    fn launcher_pack_keeps_block_ids_across_builds() {
+        let Some(tool) = pack_tool() else {
+            return;
+        };
         let directory = TemporaryDirectory::new("pack-identifiers");
         let paths = directory.paths();
         fs::copy(&tool, paths.pack_tool()).expect("copiar vox-pack");

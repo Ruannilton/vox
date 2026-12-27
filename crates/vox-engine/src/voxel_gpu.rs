@@ -66,7 +66,6 @@ pub struct VoxelGpu {
     pub hydrology_table_header: GpuBuffer,
     pub hydrology_table_slots: GpuBuffer,
     pub hydrology_tiles_pool: GpuBuffer,
-    pub prewarmed_hydro_tiles: Vec<std::sync::Arc<crate::voxel_hydrology::HydroTile>>,
     pub biome_custom_params: GpuBuffer,
     pub noise_graph_headers: GpuBuffer,
     pub noise_graph_ops: GpuBuffer,
@@ -615,19 +614,25 @@ impl VoxelGpu {
         )?;
         let hydrology_table_slots = GpuBuffer::create_host_sequential(
             gpu,
-            32 * (size_of::<crate::voxel_hydrology::HydrologyTableSlot>() as u64),
+            vox_config::hydrology_entries_bytes(config.hydrology_window_side()),
             vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
         )?;
         let hydrology_tiles_pool = GpuBuffer::create_host_sequential(
             gpu,
-            16 * (crate::voxel_hydrology::HYDRO_TILE_TEXELS as u64)
-                * (size_of::<crate::voxel_hydrology::HydroTileSample>() as u64),
+            vox_config::hydrology_tiles_bytes(config.hydrology_window_side()),
             vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
         )?;
+        unsafe {
+            std::ptr::write_bytes(
+                hydrology_table_slots.mapped_ptr,
+                u8::MAX,
+                hydrology_table_slots.size as usize,
+            )
+        };
         let biome_custom_params = GpuBuffer::create(
             gpu,
             (assets.biome_custom_params.len() as u64).max(16),
@@ -917,7 +922,6 @@ impl VoxelGpu {
             hydrology_table_header,
             hydrology_table_slots,
             hydrology_tiles_pool,
-            prewarmed_hydro_tiles: Vec::new(),
             biome_custom_params,
             noise_graph_headers,
             noise_graph_ops,

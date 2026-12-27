@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dmh5h0`
 - **Atualizado em**: 2026-12-26 20:00
-- **Próximo passo**: `DTF-05`, no PC do Ruan (fila parada, PC ocupado). Não integrar à `main` antes disso. A branch já inclui a `main` 0.1.143 e `claude/project-thread-wz12kd` (`coarse-foliage`, cuja `CFL-04` também está aberta)
-- **Bloqueios e achados**: conferido no PC em 0.1.145: frestas ausentes em (0, 260, 0) e poço de 16 blocos visível a 12 chunks, também depois de salvar e reabrir. A neblina sobre a água usava a distância do fundo; corrigida em 0.1.146, falta reconferir. a nuvem não tem placa de vídeo. A causa das frestas foi deduzida do código e falta confirmar no jogo. As candidatas corrigidas: chunk full só `CACHED` com a histerese pedindo full; coarse escondido enquanto regenerava; coarse regenerado a partir de um slot full já reciclado, comum ao se teleportar logo depois de a vegetação marcar os chunks; e degraus sem face lateral na borda.
+- **Próximo passo**: medir a 0.1.149 no PC (`DTF-05`) e integrar à `main`. A branch inclui a `main` 0.1.148 e `coarse-foliage` (`CFL-04` depende da mesma medição)
+- **Bloqueios e achados**: conferido no PC em 0.1.145: frestas ausentes em (0, 260, 0) e poço de 16 blocos visível a 12 chunks, também depois de salvar e reabrir. A neblina sobre a água usava a distância do fundo; corrigida e conferida em 0.1.146, com 0 VUIDs e `untracked_frees` 0. A medição da 0.1.146 mostrou `lod_publish` em 2,54 ms contra 0,30 ms da `main`, porque as faces da borda eram refeitas em toda publicação; a 0.1.149 refaz só onde a lista visível muda. a nuvem não tem placa de vídeo. A causa das frestas foi deduzida do código e falta confirmar no jogo. As candidatas corrigidas: chunk full só `CACHED` com a histerese pedindo full; coarse escondido enquanto regenerava; coarse regenerado a partir de um slot full já reciclado, comum ao se teleportar logo depois de a vegetação marcar os chunks; e degraus sem face lateral na borda.
 
 ## Regras de Execução
 

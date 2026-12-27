@@ -32,7 +32,7 @@ pub struct SettledWaterTile {
 
 #[derive(Clone, Default)]
 pub(crate) struct GeneratedWater {
-    tiles: HashMap<[i32; 2], Arc<SettledWaterTile>>,
+    tiles: Arc<HashMap<[i32; 2], Arc<SettledWaterTile>>>,
 }
 
 struct SettlementDomain {
@@ -65,13 +65,25 @@ impl SettledWaterTile {
 }
 
 impl GeneratedWater {
-    pub(crate) fn from_tiles(tiles: &[Arc<SettledWaterTile>]) -> Self {
+    pub(crate) fn from_tiles<'tiles>(
+        tiles: impl IntoIterator<Item = &'tiles Arc<SettledWaterTile>>,
+    ) -> Self {
         Self {
-            tiles: tiles
-                .iter()
-                .map(|tile| (tile.region_coord, Arc::clone(tile)))
-                .collect(),
+            tiles: Arc::new(
+                tiles
+                    .into_iter()
+                    .map(|tile| (tile.region_coord, Arc::clone(tile)))
+                    .collect(),
+            ),
         }
+    }
+
+    pub(crate) fn tiles(&self) -> impl Iterator<Item = &Arc<SettledWaterTile>> {
+        self.tiles.values()
+    }
+
+    pub(crate) fn tile(&self, region_coord: [i32; 2]) -> Option<&Arc<SettledWaterTile>> {
+        self.tiles.get(&region_coord)
     }
 
     #[cfg(test)]
@@ -194,12 +206,21 @@ impl SettlementDomain {
                 let sample_tile = &sample_tile;
                 scope.spawn(move || {
                     for offset in 0..tops.len() {
-                        let world_x = origin[0] + (offset % width) as i32;
-                        let world_z =
-                            origin[1] + (chunk_index * rows_per_thread + offset / width) as i32;
+                        let column_x = offset % width;
+                        let column_z = chunk_index * rows_per_thread + offset / width;
+                        let world_x = origin[0] + column_x as i32;
+                        let world_z = origin[1] + column_z as i32;
                         let height = sample_height(world_x, world_z);
                         let top = carve_generated_height(world_x, world_z, height, sample_tile);
                         tops[offset] = top;
+                        let is_edge = column_x == 0
+                            || column_z == 0
+                            || column_x + 1 == width
+                            || column_z + 1 == depth;
+                        if is_edge {
+                            oceans[offset] = top < sea_level - 1;
+                            continue;
+                        }
                         if let Some((surface_y, _, kind, _, _)) =
                             sample_generated_water(world_x, world_z, sample_tile)
                         {

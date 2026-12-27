@@ -14,9 +14,11 @@ use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
 use crate::physics::{BlockPhysicsTables, PhysicsRayHit, physics_raycast_with_mirror};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::EditManager;
-use crate::voxel_fluid_worker::{FluidCapture, FluidRestore, GeneratedWaterSource};
+use crate::voxel_fluid_worker::{FluidCapture, FluidRestore};
 use crate::voxel_gpu::VoxelGpu;
-use crate::voxel_hydrology::HydroTile;
+use crate::voxel_hydrology::{HYDRO_TILE_TEXELS, HydroTileSample, HydrologyTableSlot};
+use crate::voxel_hydrology_stream::{GeneratedTerrain, HydrologyStream, spawn_hydrology_stream};
+use crate::voxel_hydrology_window::{RegionTileTable, WorkerHydrology};
 use crate::voxel_lod::CoarseLodManager;
 use crate::voxel_mirror::{MirrorManager, VoxelSample};
 use crate::voxel_multiblock::{MultiblockAssetsView, MultiblockRegistry};
@@ -27,7 +29,6 @@ use crate::voxel_types::{
 };
 use crate::voxel_vegetation::VegetationManager;
 use crate::voxel_vegetation_gpu::VegetationDispatcher;
-use crate::voxel_water_settlement::GeneratedWater;
 use crate::voxel_worker::worker_thread_process;
 use crate::vulkan::GpuContext;
 use crate::world_edits::WorldEditStore;
@@ -330,6 +331,7 @@ pub(crate) struct WorkerState {
     pub(crate) coarse_lod: CoarseLodManager,
     pub(crate) world_edits: WorldEditStore,
     pub(crate) vegetation: Option<VegetationManager>,
+    pub(crate) hydrology: Option<WorkerHydrology>,
 }
 
 pub struct VoxelEngine {
@@ -339,6 +341,8 @@ pub struct VoxelEngine {
     raycast_pending_count: AtomicI32,
     worker: Option<JoinHandle<()>>,
     fluid_worker: Option<JoinHandle<()>>,
+    hydrology_stream: Option<Arc<HydrologyStream>>,
+    hydrology_worker: Option<JoinHandle<()>>,
     gpu_ring_publish_id: [u64; MAX_FRAMES_IN_FLIGHT as usize],
     frames_in_flight: u32,
 }
@@ -381,8 +385,7 @@ impl VoxelEngine {
             config.mirror_ring_slots,
         )));
 
-        let mut multiblock_assets = MultiblockAssetsView::from_voxel_assets(assets);
-        multiblock_assets.set_hydrology_tiles(&voxel_gpu.prewarmed_hydro_tiles);
+        let multiblock_assets = MultiblockAssetsView::from_voxel_assets(assets);
         let mut multiblock_registry = MultiblockRegistry::new(multiblock_assets);
         let registered_wasm = multiblock_registry.register_wasm_modules(&assets.wasm_modules);
         if registered_wasm > 0 {
@@ -456,7 +459,6 @@ impl VoxelEngine {
                 Arc::clone(&assets.vegetation_rules),
                 assets.biomes.globals.semente,
                 VegetationDispatcher::new(&gpu, vegetation_gpu, voxel_gpu.descriptor_set),
-                Arc::clone(&shared.fluid_bridge),
                 config.full_radius_unload,
                 config.lod_radius_coarse_unload,
             )
@@ -505,6 +507,21 @@ impl VoxelEngine {
             free_storage_slots.push(slot_index);
         }
 
+        let hydrology_stream = (config.fluids_enabled && assets.can_use_cpu_worldgen_parity)
+            .then(|| Arc::new(HydrologyStream::new()));
+        let worker_hydrology = hydrology_stream.as_ref().map(|stream| {
+            let table = unsafe {
+                RegionTileTable::new(
+                    config.hydrology_window_side(),
+                    config.hydrology_window_reach(),
+                    voxel_gpu.hydrology_table_slots.mapped_ptr as *mut HydrologyTableSlot,
+                    voxel_gpu.hydrology_tiles_pool.mapped_ptr,
+                    HYDRO_TILE_TEXELS * size_of::<HydroTileSample>(),
+                )
+            };
+            WorkerHydrology::new(Arc::clone(stream), table)
+        });
+
         let worker_state = WorkerState {
             config: config.clone(),
             active_chunks: HashMap::new(),
@@ -545,6 +562,7 @@ impl VoxelEngine {
             coarse_lod: CoarseLodManager::new(config),
             world_edits: initial_edits.store,
             vegetation,
+            hydrology: worker_hydrology,
         };
 
         let worker_shared = Arc::clone(&shared);
@@ -565,18 +583,24 @@ impl VoxelEngine {
             Some(crate::voxel_fluid_worker::spawn_fluid_worker(
                 Arc::clone(&shared.fluid_bridge),
                 Arc::clone(&shared.mirror),
-                generated_water_source(assets, &voxel_gpu.prewarmed_hydro_tiles),
+                assets.biomes.globals.sea_level.round() as i32,
+                hydrology_stream.clone(),
                 config.fluid_max_dense_pages as usize,
                 config.fluid_active_brick_budget_per_tick,
                 config.fluid_sim_hz,
                 fluid_restore,
             ))
         } else {
-            shared
-                .fluid_bridge
-                .publish_generated_water(GeneratedWater::default());
             None
         };
+
+        let hydrology_worker = hydrology_stream.as_ref().map(|stream| {
+            spawn_hydrology_stream(
+                Arc::clone(stream),
+                generated_terrain(assets, stream),
+                config.hydrology_window_reach() as i32,
+            )
+        });
 
         Self {
             shared,
@@ -585,6 +609,8 @@ impl VoxelEngine {
             raycast_pending_count: AtomicI32::new(0),
             worker: Some(worker),
             fluid_worker,
+            hydrology_stream,
+            hydrology_worker,
             gpu_ring_publish_id: [0; MAX_FRAMES_IN_FLIGHT as usize],
             frames_in_flight: config.frames_in_flight,
         }
@@ -801,6 +827,9 @@ impl VoxelEngine {
             .requested_frame
             .store(frame_value + 1, Ordering::Release);
         if previous_camera != packed_camera {
+            if let Some(stream) = &self.hydrology_stream {
+                stream.follow_camera(camera_chunk);
+            }
             worker_wake(&self.shared);
         }
     }
@@ -872,6 +901,9 @@ impl VoxelEngine {
     }
 
     pub fn stop_workers(&mut self) {
+        if let Some(stream) = &self.hydrology_stream {
+            stream.request_stop();
+        }
         if let Some(handle) = self.fluid_worker.take() {
             self.shared.fluid_bridge.request_stop();
             let _ = handle.join();
@@ -884,6 +916,9 @@ impl VoxelEngine {
             let _guard = self.shared.wake_mutex.lock();
             self.shared.wake_condvar.notify_all();
             drop(_guard);
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.hydrology_worker.take() {
             let _ = handle.join();
         }
     }
@@ -1009,16 +1044,17 @@ pub(crate) fn full_unlink_slot_neighbors(
     state.slot_neighbors[slot_index as usize] = [NEIGHBOR_SLOT_INVALID; 6];
 }
 
-fn generated_water_source(
-    assets: &VoxelAssets,
-    hydrology_tiles: &[Arc<HydroTile>],
-) -> GeneratedWaterSource {
+fn generated_terrain(assets: &VoxelAssets, stream: &Arc<HydrologyStream>) -> GeneratedTerrain {
     let biomes = assets.biomes.clone();
     let compiled_noise_graphs = assets.compiled_noise_graphs.clone();
-    GeneratedWaterSource {
-        hydrology_tiles: hydrology_tiles.to_vec(),
-        sea_level: biomes.globals.sea_level.round() as i32,
+    let stream = Arc::clone(stream);
+    let sea_level = biomes.globals.sea_level.round() as i32;
+    GeneratedTerrain {
+        sea_level,
         sample_height: Box::new(move |world_x, world_z| {
+            if stream.is_stopping() {
+                return sea_level;
+            }
             let (height, _, _) = worldgen_column_topographic_cpu(
                 biomes.globals,
                 &biomes.biomes,
