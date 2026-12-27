@@ -25,7 +25,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Instalar Rust
         shell: bash
@@ -38,11 +38,13 @@ jobs:
 
       - name: Instalar slangc e Odin
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           tools="$(cygpath -u "$RUNNER_TEMP")/tools"
           mkdir -p "$tools/slang" "$tools/odin"
           curl -fsSL --retry 3 -o "$tools/slang.zip" "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-windows-x86_64.zip"
-          curl -fsSL --retry 3 -o "$tools/odin.zip" "https://github.com/odin-lang/Odin/releases/download/${ODIN_VERSION}/odin-windows-amd64-${ODIN_VERSION}.zip"
+          gh release download "$ODIN_VERSION" --repo odin-lang/Odin --pattern 'odin-windows-amd64*.zip' --output "$tools/odin.zip"
           7z x -y "-o$(cygpath -w "$tools/slang")" "$(cygpath -w "$tools/slang.zip")" > /dev/null
           7z x -y "-o$(cygpath -w "$tools/odin")" "$(cygpath -w "$tools/odin.zip")" > /dev/null
           odin_executable="$(find "$tools/odin" -name odin.exe | head -n 1)"
