@@ -1795,6 +1795,9 @@ mod tests {
         for path in biome_paths {
             let raw = std::fs::read_to_string(&path).expect("ler json do bioma");
             let value: serde_json::Value = serde_json::from_str(&raw).expect("parsear bioma json");
+            if value["underground"].as_bool().unwrap_or(false) {
+                continue;
+            }
             let name = value["name"].as_str().unwrap_or("");
             if name == "oceano" {
                 ocean_biome_index = Some(biomes.len() as u32);

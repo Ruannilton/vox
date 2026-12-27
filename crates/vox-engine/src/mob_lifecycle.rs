@@ -780,26 +780,29 @@ mod tests {
 
     #[test]
     fn litter_respects_the_area_limit_hunger_and_distance() {
-        let mut schedule = Schedule::default();
-        schedule.add_systems(mob_reproduction_system);
+        let run_reproduction = |world: &mut World| {
+            let mut schedule = Schedule::default();
+            schedule.add_systems(mob_reproduction_system);
+            schedule.run(world);
+        };
 
         let mut crowded = mob_world(3);
         spawn_at(&mut crowded, 14.5, 14.5, None);
         spawn_at(&mut crowded, 17.5, 14.5, None);
-        schedule.run(&mut crowded);
+        run_reproduction(&mut crowded);
         assert_eq!(mob_count(&mut crowded), 3);
 
         let mut distant = mob_world(8);
         spawn_at(&mut distant, 4.5, 14.5, None);
         spawn_at(&mut distant, 24.5, 14.5, None);
-        schedule.run(&mut distant);
+        run_reproduction(&mut distant);
         assert_eq!(mob_count(&mut distant), 2);
 
         let mut hungry = mob_world(8);
         spawn_at(&mut hungry, 14.5, 14.5, None);
         let partner = spawn_at(&mut hungry, 17.5, 14.5, None);
         hungry.get_mut::<MobVitals>(partner).unwrap().hunger = 0.9;
-        schedule.run(&mut hungry);
+        run_reproduction(&mut hungry);
         assert_eq!(mob_count(&mut hungry), 2);
     }
 }
