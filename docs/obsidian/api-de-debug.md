@@ -136,7 +136,7 @@ Sem parâmetros.
           "vitals":{"health":1.0,"hunger":0.542,"fear":0.0,"energy":1.0},"action":"idle"},…]}
 ```
 
-`action` é `idle`, `wander`, `graze` ou `flee`. Mobs de chunks descarregados ficam guardados fora do mundo e não aparecem.
+`action` é `idle`, `wander`, `graze`, `flee`, `chase`, `attack`, `follow`, `drink`, `sleep`, `go_to` ou `shelter`. Mobs de chunks descarregados ficam guardados fora do mundo e não aparecem.
 
 ### `/api/world`
 

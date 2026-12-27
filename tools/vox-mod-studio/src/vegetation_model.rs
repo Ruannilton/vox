@@ -495,6 +495,25 @@ pub(crate) fn vegetation_tags(project: &ModProject) -> Vec<String> {
     tags
 }
 
+pub(crate) fn number_value(number: f64, is_integer: bool) -> Value {
+    if is_integer {
+        json!(number.round() as i64)
+    } else {
+        json!((number * DECIMAL_SCALE).round() / DECIMAL_SCALE)
+    }
+}
+
+pub(crate) fn set_or_remove(fields: &mut Map<String, Value>, key: &str, value: Option<Value>) {
+    match value {
+        Some(value) => {
+            fields.insert(key.to_string(), value);
+        }
+        None => {
+            fields.shift_remove(key);
+        }
+    }
+}
+
 fn parse_relation(value: &Value) -> Option<VegetationRelation> {
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
     let target = text("species")
@@ -511,25 +530,6 @@ fn species_path(name: &str) -> String {
 fn file_stem(relative_path: &str) -> &str {
     let file_name = relative_path.rsplit('/').next().unwrap_or(relative_path);
     file_name.strip_suffix(".json").unwrap_or(file_name)
-}
-
-fn number_value(number: f64, is_integer: bool) -> Value {
-    if is_integer {
-        json!(number.round() as i64)
-    } else {
-        json!((number * DECIMAL_SCALE).round() / DECIMAL_SCALE)
-    }
-}
-
-fn set_or_remove(fields: &mut Map<String, Value>, key: &str, value: Option<Value>) {
-    match value {
-        Some(value) => {
-            fields.insert(key.to_string(), value);
-        }
-        None => {
-            fields.shift_remove(key);
-        }
-    }
 }
 
 fn serialize_fields(fields: &Map<String, Value>) -> String {

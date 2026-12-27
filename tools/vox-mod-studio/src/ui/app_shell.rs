@@ -49,6 +49,7 @@ use crate::slang_validator::{
     slang_biome_generator_template, slang_world_pipeline_template, validate_worldgen_slang,
 };
 use crate::ui::app_shell_ecs::replaced_on_disk_note;
+use crate::ui::app_shell_mob_spawn::{MobSpawnEditorState, MobSpawnNumber};
 use crate::ui::app_shell_vegetation::{VegetationEditorState, VegetationNumber};
 use crate::ui::app_shell_wfc::WfcEditorState;
 use crate::ui::biomes_tab::render_biomes_tab;
@@ -161,6 +162,7 @@ pub enum NumberFieldTarget {
     GraphSeedOffset,
     GraphParam(usize),
     Vegetation(VegetationNumber),
+    MobSpawn(MobSpawnNumber),
 }
 
 #[derive(Clone, Debug)]
@@ -295,6 +297,7 @@ pub struct VoxModStudioApp {
     pub saved_scripts: Vec<ScriptAsset>,
     pub saved_mob_definitions: BTreeMap<String, String>,
     pub(crate) vegetation_editor: VegetationEditorState,
+    pub(crate) mob_spawn_editor: MobSpawnEditorState,
     pub saved_mob_rigs: BTreeMap<String, String>,
     pub saved_blockbench_models: BTreeMap<String, String>,
     pub saved_ecs_components: Vec<crate::model::ComponentSchemaAsset>,
@@ -2399,6 +2402,7 @@ impl VoxModStudioApp {
         ));
 
         let vegetation_editor = VegetationEditorState::new(&project, window, cx);
+        let mob_spawn_editor = MobSpawnEditorState::new(window, cx);
         let mut app = Self {
             project,
             saved_blocks,
@@ -2417,6 +2421,7 @@ impl VoxModStudioApp {
             saved_ecs_components,
             saved_ecs_systems,
             vegetation_editor,
+            mob_spawn_editor,
             active_tab: StudioTab::Blocks,
             selected_block_index: 0,
             selected_biome_index: 0,
@@ -4357,6 +4362,7 @@ impl VoxModStudioApp {
     }
 
     pub fn sync_mob_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_mob_spawn_controls(window, cx);
         let keys = sorted_mob_keys(&self.project);
         let Some(key) = keys
             .get(self.selected_mob_index.min(keys.len().saturating_sub(1)))
@@ -6313,6 +6319,9 @@ impl VoxModStudioApp {
             NumberFieldTarget::Vegetation(number) => {
                 self.vegetation_editor.number_mut(number).sync_range_inputs(window, cx);
             }
+            NumberFieldTarget::MobSpawn(number) => {
+                self.mob_spawn_editor.number_mut(number).sync_range_inputs(window, cx);
+            }
         }
         self.list_context_menu = None;
         self.active_popover = Some(ActivePopover::NumberFieldConfig { target, pos });
@@ -6328,6 +6337,7 @@ impl VoxModStudioApp {
             NumberFieldTarget::GraphParam(2) => &self.graph_node_param2_slider,
             NumberFieldTarget::GraphParam(_) => &self.graph_node_param3_slider,
             NumberFieldTarget::Vegetation(number) => self.vegetation_editor.number(number),
+            NumberFieldTarget::MobSpawn(number) => self.mob_spawn_editor.number(number),
         }
     }
 
@@ -6344,6 +6354,10 @@ impl VoxModStudioApp {
             NumberFieldTarget::GraphParam(index) => 2 + index.min(3),
             NumberFieldTarget::Vegetation(number) => {
                 self.apply_vegetation_number(number, value, window, cx);
+                return;
+            }
+            NumberFieldTarget::MobSpawn(number) => {
+                self.apply_mob_spawn_number(number, value, window, cx);
                 return;
             }
         };
@@ -8209,6 +8223,9 @@ impl Render for VoxModStudioApp {
                                 if tab == StudioTab::Vegetation {
                                     this.sync_vegetation_controls(window, cx);
                                     this.vegetation_editor.map.invalidate();
+                                }
+                                if tab == StudioTab::Mobs {
+                                    this.sync_mob_spawn_controls(window, cx);
                                 }
                                 if tab != StudioTab::Mobs && this.mob_anim_playing {
                                     this.mob_anim_playing = false;

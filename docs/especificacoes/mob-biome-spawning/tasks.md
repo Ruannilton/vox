@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-afeiep`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: `vox test mob_spawn` no PC; falta o formulário do Mod Studio (`MBS-06`) e `MBS-07`
-- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. `BiomeLookup` e `mob_spawn_rules.rs` são os da `main` (Antigravity), com o campo novo `layer` (`surface`, `cave`, `water`). O nascimento está em `mob_spawning.rs`; `mob_spawning_sim.py` passa.
+- **Próximo passo**: `vox test mob_spawn` no PC; depois abrir o formulário no Mod Studio (`MBS-06`) e medir (`MBS-07`)
+- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. `BiomeLookup` e `mob_spawn_rules.rs` são os da `main` (Antigravity), com o campo novo `layer` (`surface`, `cave`, `water`). O nascimento está em `mob_spawning.rs`; `mob_spawning_sim.py` passa. O formulário do Mod Studio (`mob_spawn_model.rs`, `ui/mob_spawn_form.rs`, `ui/app_shell_mob_spawn.rs`) foi escrito sem compilar, com testes em `mob_spawn_model.rs`. Documentação de `MBS-07` pronta; falta a medição.
 
 ## Regras de Execução
 

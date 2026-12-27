@@ -16,6 +16,7 @@ use vox_vpack::{
 use crate::atmosphere_model::{BiomeAtmosphereSpec, BlockBiomeTintSpec};
 use crate::disk_index::DiskIndex;
 use crate::item_folders::ProjectFolders;
+use crate::mob_spawn_model::spawn_problems;
 use crate::vegetation_model::VegetationAsset;
 use crate::vegetation_rules::validate_vegetation;
 use crate::wfc_structure::{WfcStructureAsset, validate_wfc_structures};
@@ -2829,6 +2830,13 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
                         message: format!("rig/modelo '{rig}' não encontrado no mod"),
                     });
                 }
+                issues.extend(spawn_problems(project, mob_name, json).into_iter().map(
+                    |message| ValidationIssue {
+                        severity: ValidationSeverity::Error,
+                        scope: format!("mob:{mob_name}"),
+                        message,
+                    },
+                ));
             }
             Err(err) => {
                 issues.push(ValidationIssue {

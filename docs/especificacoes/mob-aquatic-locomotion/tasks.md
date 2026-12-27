@@ -8,7 +8,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Branch**: `claude/project-thread-afeiep`
 - **Atualizado em**: 2026-12-27
 - **Próximo passo**: `vox test mob_aquatic` no PC, depois conferir no jogo e `MAQ-06`
-- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. Código em `mob_aquatic.rs`; `mob_aquatic_sim.py` passa. Espécies de referência: `peixe_prateado` e `sapo`.
+- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. Código em `mob_aquatic.rs`; `mob_aquatic_sim.py` passa. Espécies de referência: `peixe_prateado` e `sapo`. Documentação geral pronta (0.1.171); falta a medição no PC.
 
 ## Regras de Execução
 

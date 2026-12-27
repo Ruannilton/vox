@@ -22,6 +22,7 @@ use crate::ui::controls::{
     ListPanelRow, render_bottom_dock, render_inspector_section, render_foldered_list_panel,
     render_segmented, render_vertical_resize_handle, render_workspace_toolbar,
 };
+use crate::ui::mob_spawn_form::render_mob_spawn_form;
 use crate::ui::theme::{
     RADIUS_CONTROL, SPACE_1, SPACE_2, studio_accent, studio_border, studio_field, studio_muted,
     studio_raised, studio_raised_hover, studio_selection_bg, studio_surface, studio_text,
@@ -773,7 +774,8 @@ pub fn render_mobs_tab(
                         cx,
                     ))
                     .when_some(selected_key.clone(), |el, mob_key| {
-                        el.child(render_component_attachments_section(
+                        el.child(render_mob_spawn_form(app, &mob_key, cx))
+                        .child(render_component_attachments_section(
                             app,
                             AttachmentTarget::Mob(mob_key.clone()),
                             cx,
