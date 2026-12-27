@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::model::{ArrayLayout, ElementKind, JournalValue, SubjectId, SubjectKind};
 use crate::reader::{ArrayDelta, FieldDelta, JournalReader, JournalRecord, RecordKind};
+use crate::separate::SubjectPaths;
 
 const DEFAULT_MAXIMUM_CELLS: usize = 64;
 const CHUNK_EDGE: i64 = 32;
@@ -55,7 +56,7 @@ pub fn write_list(
         writeln!(
             output,
             "{:<40} {:>10} {:>12} {:>12} {:>14}",
-            reader.files()[index].0.to_string(),
+            reader.subject(index).to_string(),
             summary.records,
             tick_text(summary.first_tick),
             tick_text(summary.last_tick),
@@ -79,12 +80,12 @@ pub fn write_text(
     directory: Option<&Path>,
     output: &mut dyn Write,
 ) -> io::Result<()> {
+    let mut paths = SubjectPaths::default();
     for index in selected(reader, filters) {
-        let (subject, path) = &reader.files()[index];
+        let subject = reader.subject(index);
         match directory {
             Some(directory) => {
-                let relative = path.strip_prefix(reader.root()).unwrap_or(path);
-                let target = directory.join(relative).with_extension("txt");
+                let target = directory.join(paths.assign(subject, "txt"));
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent)?;
                 }
@@ -113,7 +114,7 @@ pub fn write_state(
         filters,
     };
     for index in selected(reader, filters) {
-        let subject = &reader.files()[index].0;
+        let subject = reader.subject(index);
         let Some(fields) = reader.state_at(subject, tick)? else {
             continue;
         };
@@ -124,10 +125,10 @@ pub fn write_state(
 
 fn selected(reader: &JournalReader, filters: &ReportFilters) -> Vec<usize> {
     reader
-        .files()
+        .subjects()
         .iter()
         .enumerate()
-        .filter(|(_, (subject, _))| {
+        .filter(|(_, subject)| {
             let label = subject.to_string();
             filters.subjects.is_empty()
                 || filters

@@ -64,7 +64,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-75 | **Páginas do mirror refeitas sem parar com mobs longe do jogador** | Após um teleporte, `materialized_total` sobe de 39 a 234 a cada 2 s com `live_pages` estável. Hipótese: a física dos mobs fora do raio de simulação pede páginas que `mirror_update_bubble` descarta. Não medido na versão anterior à API de debug |
-| BLK-81 | **Travadas de segundos com `--journal`** | Ao abrir o mundo e em teleportes a fila de 256 MiB enche e as threads esperam até 8,5 s. Gravar os arquivos em 8 threads não reduziu (medido na 0.1.129). Próximo passo: zonas Tracy na thread do gravador para separar codificação, criação e escrita de arquivos |
 | BLK-87 | **Custo da vegetação no teleporte distante** | p95 do quadro de 9,2 / 7,2 ms contra 5,2 / 5,0 antes das regras; `vegetation_resolve` chega a 115 ms na worker quando gera uma masmorra WFC, e `wasm_on_generate` passou de 542 para 2.590 chamadas no replay. Ideia: gerar as masmorras fora do orçamento da vegetação e montar as árvores em lotes menores |
 
 ### Feature
@@ -105,7 +104,6 @@ O que falta em features já iniciadas, quase sempre validação e documentação
 - `conservative-fluids` (`tasks.md` ainda marca `FLU-08`, `FLU-09`, `FLU-12`..`FLU-15` e `FLU-18` como abertas, embora parte delas exista no código; conferir task a task, replay `--full-teardown` e captura Tracy).
 - `game-launcher` (`GLN-05`, `GLN-07`..`GLN-10`, `GLN-12`, `GLN-15`..`GLN-17` — validações no PC e medições).
 - `world-saves` (`WSV-07` — conferir o clique em `Salvar mundo` no jogo).
-- `save-region-streaming` (`SRS-07` — conferir no PC com o jogo aberto e capturar o Tracy).
 - `debug-web-api` (`DWA-09` — diferença de tempo de quadro e memória).
 - `cull-vizinho-faces-internas` (`T7`..`T9` — validação final).
 - `edited-chunk-to-empty` (`ECE-07` — replay `--full-teardown`, captura Tracy e documentação).

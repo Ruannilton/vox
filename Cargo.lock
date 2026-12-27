@@ -8843,6 +8843,7 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "parking_lot",
+ "vox-tracy",
 ]
 
 [[package]]
@@ -8993,7 +8994,7 @@ dependencies = [
 
 [[package]]
 name = "vulkan-engine"
-version = "0.1.157"
+version = "0.1.158"
 dependencies = [
  "ash",
  "egui",
