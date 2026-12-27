@@ -7,7 +7,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-vhtstz`
 - **Atualizado em**: 2026-12-27 03:15
-- **Próximo passo**: Ruan escolher sobre a fase 4 (`ULO-07`, `ULO-08`), que não está integrada
+- **Próximo passo**: nenhum; Ruan escolheu integrar só a `ULO-07` (2026-12-27) e a `ULO-08` foi descartada
 - **Bloqueios e achados**:
   - `lighting_shader_check.py` precisa de `slangpy`, `numpy` e um driver Vulkan (funciona no lavapipe, sem GPU). Ele retira os bindings explícitos numa cópia temporária dos shaders.
   - Fases 1 a 3 comparadas com a `main` no lavapipe: raios idênticos e diferença máxima de 1,2e-5 na luz global e 4,3e-6 na direta. No cenário só com a tocha, todos os raios de sombra do passe espacial são reaproveitados.
@@ -63,14 +63,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 4 — Protótipos que mudam a imagem
 
-- [ ] **ULO-07 — Filtro da luz global em meia resolução**
+- [x] **ULO-07 — Filtro da luz global em meia resolução**
   - **Depende de**: `ULO-06`
-  - **Escopo**: dois passes em meia largura e um de reconstrução; não integrar.
+  - **Escopo**: dois passes em meia largura e um de reconstrução.
   - **Validação**: imagens lado a lado e diferença média para o Ruan decidir.
 
-- [ ] **ULO-08 — Atalho de exposição ao céu e oclusão no Composite**
+- [x] **ULO-08 — Atalho de exposição ao céu e oclusão no Composite**
   - **Depende de**: —
-  - **Escopo**: leitura única quando a luz global cobre o pixel; altera o reflexo do céu; não integrar.
+  - **Escopo**: leitura única quando a luz global cobre o pixel; altera o reflexo do céu; só comparação, descartado.
   - **Validação**: imagens lado a lado e diferença média para o Ruan decidir.
 
 ## Fase 5 — Medição e documentação
