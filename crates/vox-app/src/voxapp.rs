@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use ash::vk::{self};
 use tracing::{error, info};
 use vox_engine::cli::CliOptions;
-use vox_engine::config::Config;
+use vox_engine::config::{Config, StreamingPoolSignature};
 #[cfg(debug_assertions)]
 use vox_engine::debug::api::{DebugApi, MainView};
 use vox_engine::ecs::EcsWorld;
@@ -46,7 +46,7 @@ use vox_engine::ui_hud::{
     SelectorBlockEntry, SelectorMobEntry, UiHudMetrics, UiHudState, UiMenuActions,
     UiSelectorActions, display_item_name,
 };
-use vox_engine::voxel_engine::{WorldSnapshotMeta, chunk_coordinate_from_world};
+use vox_engine::voxel_engine::{VoxelEngine, WorldSnapshotMeta, chunk_coordinate_from_world};
 use vox_engine::voxel_types::{EditChunkJob, VisibleChunk, VisibleCoarseChunk};
 use vox_engine::vulkan::GpuContext;
 use vox_engine::world_save::{LoadedWorld, RestoredState, WorldSaveController};
@@ -76,6 +76,8 @@ pub struct VoxApp {
     debug_light_mode: u32,
     torch_enabled: bool,
     active_feature_signature: u32,
+    active_streaming_signature: StreamingPoolSignature,
+    pending_streaming_reconfig: bool,
     start_instant: Instant,
     last_frame_instant: Instant,
     frame_index: usize,
@@ -100,6 +102,7 @@ impl VoxApp {
     pub fn new(config: VoxAppConfig, loaded_world: Option<LoadedWorld>) -> Self {
         let cursor_capture_desired = config.cli.replay_path.is_none();
         let active_feature_signature = config.config.render_features.topology_signature();
+        let active_streaming_signature = config.config.streaming_pool_signature();
         Self {
             cli: config.cli,
             config: config.config,
@@ -120,6 +123,8 @@ impl VoxApp {
             debug_light_mode: 0,
             torch_enabled: true,
             active_feature_signature,
+            active_streaming_signature,
+            pending_streaming_reconfig: false,
             start_instant: Instant::now(),
             last_frame_instant: Instant::now(),
             frame_index: 0,
@@ -280,8 +285,94 @@ impl VoxApp {
         self.engine_state = None;
     }
 
+    fn reconfigure_streaming_runtime(&mut self) {
+        let _zone = vox_tracy::zone_span("streaming_reconfigure");
+        self.pending_streaming_reconfig = false;
+        let Some(engine_state) = self.engine_state.as_mut() else {
+            return;
+        };
+        let budget_bytes = engine_state.gpu.device_local_budget_bytes();
+        let new_config = match self.config.apply_pending_vision_limit(budget_bytes) {
+            Ok(config) => config,
+            Err(err) => {
+                error!("Falha ao reconfigurar streaming em runtime: {}", err);
+                self.config.rollback_pending_vision_limit();
+                self.ui_hud.set_save_status(format!("Erro: {err}"));
+                return;
+            }
+        };
+        let new_signature = new_config.streaming_pool_signature();
+        if new_signature == self.active_streaming_signature {
+            self.config = new_config;
+            return;
+        }
+
+        let preserved_edits = engine_state.voxel_engine.capture_for_reload();
+        engine_state.voxel_engine.stop_workers();
+        let _ = engine_state.gpu.wait_idle();
+        self.ecs.prepare_for_streaming_reload();
+        {
+            let allocator_guard = engine_state.gpu.allocator.lock();
+            if let Some(allocator) = allocator_guard.as_ref() {
+                engine_state
+                    .transient_pool
+                    .destroy_vulkan(&engine_state.gpu.device, allocator);
+            }
+        }
+        if let Err(err) = engine_state.voxel_gpu.recreate_streaming_buffers(
+            &engine_state.gpu,
+            &new_config,
+            &engine_state.voxel_assets,
+        ) {
+            error!("Falha ao recriar buffers de streaming: {}", err);
+            self.record_failure();
+            self.exit_requested = true;
+            return;
+        }
+        if let Err(err) = engine_state
+            .voxel_hiz
+            .recreate_rejected_buffers(&engine_state.gpu, &new_config)
+        {
+            error!("Falha ao recriar buffers de Hi-Z: {}", err);
+            self.record_failure();
+            self.exit_requested = true;
+            return;
+        }
+        engine_state.voxel_rt.invalidate_history();
+        engine_state.voxel_entity_light.invalidate();
+        engine_state.voxel_surface_cache.request_global_reset();
+        engine_state.voxel_sky_exposure.reset();
+        engine_state.voxel_engine = VoxelEngine::start(
+            Arc::clone(&engine_state.gpu),
+            &engine_state.voxel_gpu,
+            &new_config,
+            &engine_state.voxel_assets,
+            preserved_edits,
+        );
+        #[cfg(debug_assertions)]
+        if let Some(debug_api) = self.debug_api.as_ref() {
+            debug_api.replace_world_port(engine_state.voxel_engine.debug_port());
+        }
+        self.config = new_config;
+        self.active_streaming_signature = new_signature;
+        self.last_snapshot = WorldSnapshotMeta::default();
+        self.last_applied_edits = 0;
+        let camera_chunk = chunk_coordinate_from_world(self.ecs.render_pose().position.to_array());
+        engine_state
+            .voxel_engine
+            .request_frame(self.total_frames, camera_chunk);
+        info!(
+            "Streaming reconfigurado em runtime: {}",
+            self.config.summary()
+        );
+    }
+
     pub fn render_frame(&mut self, delta_seconds: f32) {
         let frame_zone = vox_tracy::zone_span("frame");
+
+        if self.pending_streaming_reconfig {
+            self.reconfigure_streaming_runtime();
+        }
 
         let Some(engine_state) = self.engine_state.as_mut() else {
             return;
@@ -633,6 +724,10 @@ impl VoxApp {
         }
         if menu_actions.exit_requested {
             self.exit_requested = true;
+        }
+
+        if self.config.has_pending_streaming_reconfig() {
+            self.pending_streaming_reconfig = true;
         }
 
         if swapchain.render_extent(self.config.render_scale_percent) != render_targets.extent {

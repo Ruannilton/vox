@@ -840,6 +840,22 @@ impl EcsWorld {
         self.world.insert_resource(manager);
     }
 
+    pub fn prepare_for_streaming_reload(&mut self) {
+        let _ = self.world.remove_resource::<MirrorHandle>();
+        let _ = self.world.remove_resource::<FluidHandle>();
+        self.world
+            .resource_scope(|world, mut cache: Mut<VoxelColliderCache>| {
+                let mut physics_world = world.resource_mut::<PhysicsWorld>();
+                cache.clear(&mut physics_world);
+            });
+        self.world.resource_scope(
+            |world, mut cache: Mut<crate::physics_world::SubvoxelColliderCache>| {
+                let mut physics_world = world.resource_mut::<PhysicsWorld>();
+                cache.clear(&mut physics_world);
+            },
+        );
+    }
+
     pub fn shutdown_wasm_mods(&mut self) {
         let _ = self.world.remove_resource::<WasmEcsManager>();
         let _ = self.world.remove_resource::<MirrorHandle>();

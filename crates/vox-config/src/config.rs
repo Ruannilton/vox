@@ -164,6 +164,46 @@ pub(crate) struct StreamingDistances {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamingPoolSignature {
+    pub radius_vision: u32,
+    pub radius_generation: u32,
+    pub radius_unload: u32,
+    pub radius_simulation: u32,
+    pub full_radius_vision: u32,
+    pub full_radius_generation: u32,
+    pub full_radius_unload: u32,
+    pub lod_radius_full: u32,
+    pub lod_radius_coarse: u32,
+    pub lod_radius_coarse_unload: u32,
+    pub light_radius: u32,
+    pub light_unload_radius: u32,
+    pub resident_slots: u32,
+    pub visible_capacity: u32,
+    pub work_queue_slot_words: u32,
+    pub mirror_pages: u32,
+    pub mirror_ring_slots: u32,
+    pub coarse_resident_slots: u32,
+    pub coarse_visible_capacity: u32,
+    pub coarse_work_queue_slot_words: u32,
+    pub light_resident_slots: u32,
+    pub hydrology_window_side: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StreamingReconfigRequest {
+    pub vision_limit: Option<u32>,
+    pub radius_vision: Option<u32>,
+    pub radius_generation: Option<u32>,
+    pub radius_unload: Option<u32>,
+    pub radius_simulation: Option<u32>,
+    pub shadow_distance: Option<u32>,
+    pub path_tracing_radius: Option<u32>,
+    pub lod_radius_full: Option<u32>,
+    pub lod_radius_coarse: Option<u32>,
+    pub lod_radius_coarse_unload: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenderFeatureSettings {
     pub lighting_mode: LightingMode,
     pub shadow_mode: ShadowMode,
@@ -618,7 +658,94 @@ impl Config {
     }
 
     pub fn vision_limit_pending_restart(&self) -> bool {
+        self.has_pending_streaming_reconfig()
+    }
+
+    pub fn has_pending_streaming_reconfig(&self) -> bool {
         self.vision_limit != self.applied_vision_limit
+    }
+
+    pub fn rollback_pending_vision_limit(&mut self) {
+        self.vision_limit = self.applied_vision_limit;
+    }
+
+    pub fn streaming_pool_signature(&self) -> StreamingPoolSignature {
+        StreamingPoolSignature {
+            radius_vision: self.radius_vision,
+            radius_generation: self.radius_generation,
+            radius_unload: self.radius_unload,
+            radius_simulation: self.radius_simulation,
+            full_radius_vision: self.full_radius_vision,
+            full_radius_generation: self.full_radius_generation,
+            full_radius_unload: self.full_radius_unload,
+            lod_radius_full: self.lod_radius_full,
+            lod_radius_coarse: self.lod_radius_coarse,
+            lod_radius_coarse_unload: self.lod_radius_coarse_unload,
+            light_radius: self.light_radius,
+            light_unload_radius: self.light_unload_radius,
+            resident_slots: self.resident_slots,
+            visible_capacity: self.visible_capacity,
+            work_queue_slot_words: self.work_queue_slot_words,
+            mirror_pages: self.mirror_pages,
+            mirror_ring_slots: self.mirror_ring_slots,
+            coarse_resident_slots: self.coarse_resident_slots,
+            coarse_visible_capacity: self.coarse_visible_capacity,
+            coarse_work_queue_slot_words: self.coarse_work_queue_slot_words,
+            light_resident_slots: self.light_resident_slots,
+            hydrology_window_side: self.hydrology_window_side(),
+        }
+    }
+
+    pub fn reconfigure_streaming(
+        &self,
+        request: StreamingReconfigRequest,
+        budget_bytes: u64,
+    ) -> Result<Config, ConfigError> {
+        let mut candidate = self.clone();
+        candidate.restore_requested_distances();
+        candidate.memory_fit_limit = 0;
+        if let Some(vision_limit) = request.vision_limit {
+            candidate.vision_limit = vision_limit;
+        }
+        if let Some(radius_vision) = request.radius_vision {
+            candidate.radius_vision = radius_vision;
+        }
+        if let Some(radius_generation) = request.radius_generation {
+            candidate.radius_generation = radius_generation;
+        }
+        if let Some(radius_unload) = request.radius_unload {
+            candidate.radius_unload = radius_unload;
+        }
+        if let Some(radius_simulation) = request.radius_simulation {
+            candidate.radius_simulation = radius_simulation;
+        }
+        if let Some(shadow_distance) = request.shadow_distance {
+            candidate.shadow_distance = shadow_distance;
+        }
+        if let Some(path_tracing_radius) = request.path_tracing_radius {
+            candidate.path_tracing_radius = path_tracing_radius;
+        }
+        if let Some(lod_radius_full) = request.lod_radius_full {
+            candidate.lod_radius_full = lod_radius_full;
+        }
+        if let Some(lod_radius_coarse) = request.lod_radius_coarse {
+            candidate.lod_radius_coarse = lod_radius_coarse;
+        }
+        if let Some(lod_radius_coarse_unload) = request.lod_radius_coarse_unload {
+            candidate.lod_radius_coarse_unload = lod_radius_coarse_unload;
+        }
+        derive_and_validate(&mut candidate)?;
+        candidate.fit_to_memory_budget(budget_bytes)
+    }
+
+    pub fn apply_pending_vision_limit(&self, budget_bytes: u64) -> Result<Config, ConfigError> {
+        self.reconfigure_streaming(
+            StreamingReconfigRequest {
+                vision_limit: Some(self.vision_limit),
+                ..Default::default()
+            },
+            budget_bytes,
+        )
     }
 
     pub fn distance_reduced_by_memory(&self) -> bool {
@@ -2468,5 +2595,77 @@ mod tests {
         assert_eq!(longest.autosave_minutes, 60);
         assert!(Config::parse_from_str("[save]\nautosave_minutes=61\n", "teste").is_err());
         assert!(Config::parse_from_str("[save]\nautosave_minutes=-1\n", "teste").is_err());
+    }
+
+    #[test]
+    fn reconfigure_streaming_updates_pools_and_restores_zero_limit() {
+        let base = large_streaming_config("");
+        let base_signature = base.streaming_pool_signature();
+
+        let reduced = base
+            .reconfigure_streaming(
+                StreamingReconfigRequest {
+                    vision_limit: Some(8),
+                    ..Default::default()
+                },
+                0,
+            )
+            .unwrap();
+        assert_eq!(reduced.applied_vision_limit, 8);
+        assert_eq!(reduced.radius_vision, 8);
+        assert!(!reduced.has_pending_streaming_reconfig());
+        assert!(reduced.resident_slots < base.resident_slots);
+        assert!(reduced.coarse_resident_slots < base.coarse_resident_slots);
+        assert_ne!(reduced.streaming_pool_signature(), base_signature);
+
+        let expanded = reduced
+            .reconfigure_streaming(
+                StreamingReconfigRequest {
+                    vision_limit: Some(12),
+                    ..Default::default()
+                },
+                0,
+            )
+            .unwrap();
+        assert_eq!(expanded.applied_vision_limit, 12);
+        assert_eq!(expanded.radius_vision, 12);
+        assert!(expanded.resident_slots > reduced.resident_slots);
+
+        let restored = expanded
+            .reconfigure_streaming(
+                StreamingReconfigRequest {
+                    vision_limit: Some(0),
+                    ..Default::default()
+                },
+                0,
+            )
+            .unwrap();
+        assert_eq!(restored.applied_vision_limit, 0);
+        assert_eq!(restored.radius_vision, base.radius_vision);
+        assert_eq!(restored.streaming_pool_signature(), base_signature);
+    }
+
+    #[test]
+    fn reconfigure_streaming_rejects_invalid_values_and_respects_budget() {
+        let mut base = large_streaming_config("vision_limit=10\n");
+        let invalid = base.reconfigure_streaming(
+            StreamingReconfigRequest {
+                vision_limit: Some(2),
+                ..Default::default()
+            },
+            0,
+        );
+        assert!(invalid.is_err());
+        assert_eq!(base.applied_vision_limit, 10);
+
+        base.vision_limit = 12;
+        assert!(base.has_pending_streaming_reconfig());
+        let tight_budget = base.provisioned_device_bytes;
+        let fitted = base.apply_pending_vision_limit(tight_budget).unwrap();
+        assert!(!fitted.has_pending_streaming_reconfig());
+        assert!(fitted.distance_reduced_by_memory());
+
+        base.auto_fit_memory = false;
+        assert!(base.apply_pending_vision_limit(tight_budget).is_err());
     }
 }

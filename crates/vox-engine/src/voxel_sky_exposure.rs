@@ -68,6 +68,10 @@ impl VoxelSkyExposure {
         Ok(())
     }
 
+    pub fn reset(&mut self) {
+        self.schedule = SkyExposureSchedule::default();
+    }
+
     pub fn destroy(&mut self, gpu: &GpuContext) {
         if let Some(mut volume) = self.volume.take() {
             volume.destroy(gpu);

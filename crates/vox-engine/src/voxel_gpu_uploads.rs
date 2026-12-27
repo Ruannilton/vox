@@ -357,6 +357,63 @@ fn upload_biome_tables(
             &vk::BufferDeviceAddressInfo::default().buffer(voxel_gpu.column_tiles_scratch.handle),
         )
     };
+    upload_hydrology_header_and_biome_globals_inner(
+        gpu,
+        command_buffer,
+        config,
+        assets,
+        voxel_gpu,
+        graph_headers_address,
+        graph_ops_address,
+        column_tiles_address,
+    )
+}
+
+pub(crate) fn upload_hydrology_header_and_biome_globals(
+    gpu: &GpuContext,
+    command_buffer: vk::CommandBuffer,
+    config: &Config,
+    assets: &VoxelAssets,
+    voxel_gpu: &VoxelGpu,
+) -> ash::prelude::VkResult<()> {
+    let graph_headers_address = unsafe {
+        gpu.device.get_buffer_device_address(
+            &vk::BufferDeviceAddressInfo::default().buffer(voxel_gpu.noise_graph_headers.handle),
+        )
+    };
+    let graph_ops_address = unsafe {
+        gpu.device.get_buffer_device_address(
+            &vk::BufferDeviceAddressInfo::default().buffer(voxel_gpu.noise_graph_ops.handle),
+        )
+    };
+    let column_tiles_address = unsafe {
+        gpu.device.get_buffer_device_address(
+            &vk::BufferDeviceAddressInfo::default().buffer(voxel_gpu.column_tiles_scratch.handle),
+        )
+    };
+    upload_hydrology_header_and_biome_globals_inner(
+        gpu,
+        command_buffer,
+        config,
+        assets,
+        voxel_gpu,
+        graph_headers_address,
+        graph_ops_address,
+        column_tiles_address,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn upload_hydrology_header_and_biome_globals_inner(
+    gpu: &GpuContext,
+    command_buffer: vk::CommandBuffer,
+    config: &Config,
+    assets: &VoxelAssets,
+    voxel_gpu: &VoxelGpu,
+    graph_headers_address: u64,
+    graph_ops_address: u64,
+    column_tiles_address: u64,
+) -> ash::prelude::VkResult<()> {
     let hydrology_slots_address = unsafe {
         gpu.device.get_buffer_device_address(
             &vk::BufferDeviceAddressInfo::default().buffer(voxel_gpu.hydrology_table_slots.handle),

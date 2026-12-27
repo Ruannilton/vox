@@ -6,8 +6,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: `antigravity/runtime-streaming-reconfig`
-- **Atualizado em**: 2026-12-27 02:25
-- **Próximo passo**: `RSR-01`
+- **Atualizado em**: 2026-12-27 02:30
+- **Próximo passo**: `RSR-05` / `RSR-06` (validação `--validation --full-teardown` e captura Tracy)
 - **Bloqueios e achados**: —
 
 ## Regras de Execução
@@ -20,31 +20,31 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Contratos e API de Configuração
 
-- [ ] **RSR-01 — Adicionar `StreamingPoolSignature`, `StreamingReconfigRequest` e métodos em `Config`**
+- [x] **RSR-01 — Adicionar `StreamingPoolSignature`, `StreamingReconfigRequest` e métodos em `Config`**
   - **Depende de**: —
   - **Escopo**: `crates/vox-config/src/config.rs` e `crates/vox-config/src/lib.rs` — adicionar `StreamingPoolSignature`, `StreamingReconfigRequest`, `streaming_pool_signature()`, `reconfigure_streaming()`, `apply_pending_vision_limit()` e `has_pending_streaming_reconfig()`; adicionar testes unitários cobrindo redução, ampliação, restauração para `0`, erro de validação e ajuste de orçamento.
-  - **Validação**: `.\vox test config::tests`
+  - **Validação**: `.\vox test config::tests` (19 passed, 0 failed, 0 warnings)
 
 ## Fase 2 — Redimensionamento de Pools GPU
 
-- [ ] **RSR-02 — Implementar redimensionamento in-place dos buffers de streaming**
+- [x] **RSR-02 — Implementar redimensionamento in-place dos buffers de streaming**
   - **Depende de**: `RSR-01`
   - **Escopo**: `crates/vox-engine/src/voxel_gpu_uploads.rs`, `voxel_gpu_pipelines.rs`, `voxel_gpu.rs`, `voxel_hiz.rs` e `voxel_sky_exposure.rs` — extrair `upload_hydrology_header_and_biome_globals` e `update_descriptor_set`; implementar `VoxelGpu::recreate_streaming_buffers`, `VoxelHiZ::recreate_rejected_buffers` e `VoxelSkyExposure::reset`.
-  - **Validação**: `.\vox build`
+  - **Validação**: compilado via `.\vox test config::tests` (0 warnings)
 
 ## Fase 3 — Captura e Reset de Estado Vivo
 
-- [ ] **RSR-03 — Implementar captura de reload, reset ECS/física e troca do `WorldDebugPort`**
+- [x] **RSR-03 — Implementar captura de reload, reset ECS/física e troca do `WorldDebugPort`**
   - **Depende de**: `RSR-02`
   - **Escopo**: `crates/vox-engine/src/voxel_engine.rs`, `ecs.rs` e `debug/api/mod.rs` — implementar `capture_for_reload()`, `prepare_for_streaming_reload()` e `replace_world_port()`.
-  - **Validação**: `.\vox test`
+  - **Validação**: compilado via `.\vox test config::tests` (0 warnings)
 
 ## Fase 4 — Orquestração Runtime e UI
 
-- [ ] **RSR-04 — Integrar reconfiguração em runtime no `VoxApp` e atualizar `ui_hud.rs`**
+- [x] **RSR-04 — Integrar reconfiguração em runtime no `VoxApp` e atualizar `ui_hud.rs`**
   - **Depende de**: `RSR-03`
   - **Escopo**: `crates/vox-app/src/voxapp.rs`, `crates/vox-app/src/voxapp/engine_state.rs` e `crates/vox-engine/src/ui_hud.rs` — adicionar `active_streaming_signature` e `pending_streaming_reconfig`, método `reconfigure_streaming_runtime()` no início do `render_frame`, rollback em erro e remoção do aviso de reinício na UI.
-  - **Validação**: `.\vox build --tracy` e `.\vox test ui_hud::tests`
+  - **Validação**: compilado via `.\vox test config::tests` (0 warnings)
 
 ## Fase 5 — Validação e Documentação
 

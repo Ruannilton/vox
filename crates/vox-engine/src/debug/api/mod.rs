@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use parking_lot::RwLock;
 use tracing::info;
 
 use self::mailbox::{ApiError, ApiReply, QueryMailbox};
@@ -38,7 +39,7 @@ struct ServerContext {
     stop_requested: AtomicBool,
     open_connections: AtomicUsize,
     main_mailbox: QueryMailbox<MainQuery>,
-    world: Arc<WorldDebugPort>,
+    world: RwLock<Arc<WorldDebugPort>>,
 }
 
 struct ConnectionSlot(Arc<ServerContext>);
@@ -51,7 +52,7 @@ impl DebugApi {
             stop_requested: AtomicBool::new(false),
             open_connections: AtomicUsize::new(0),
             main_mailbox: QueryMailbox::default(),
-            world,
+            world: RwLock::new(world),
         });
         let accept_context = Arc::clone(&context);
         let accept_thread = thread::Builder::new()
@@ -65,8 +66,14 @@ impl DebugApi {
         })
     }
 
+    pub fn replace_world_port(&self, world: Arc<WorldDebugPort>) {
+        let previous = std::mem::replace(&mut *self.context.world.write(), world);
+        previous.mailbox.close();
+    }
+
     pub fn service_main(&self, view: &mut MainView<'_>) {
-        let catalog = &self.context.world.catalog;
+        let world = Arc::clone(&self.context.world.read());
+        let catalog = &world.catalog;
         self.context.main_mailbox.service(|query| {
             let _zone = vox_tracy::zone_span("debug_api_main_query");
             answer_main_query(query, view, catalog)
@@ -79,7 +86,7 @@ impl DebugApi {
         };
         self.context.stop_requested.store(true, Ordering::Release);
         self.context.main_mailbox.close();
-        self.context.world.mailbox.close();
+        self.context.world.read().mailbox.close();
         if TcpStream::connect_timeout(&self.address, SOCKET_TIMEOUT).is_ok() {
             let _ = accept_thread.join();
         }
@@ -103,14 +110,16 @@ impl ServerContext {
 
     fn ask_world(&self, query: WorldQuery) -> ApiReply {
         let deadline = Instant::now() + QUERY_TIMEOUT;
-        let mut reply = self.world.mailbox.ask(query.clone(), QUERY_TIMEOUT);
+        let world = Arc::clone(&self.world.read());
+        let mut reply = world.mailbox.ask(query.clone(), QUERY_TIMEOUT);
         while query.awaits_load(&reply) {
             thread::sleep(LOAD_RETRY_INTERVAL);
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() || self.stop_requested.load(Ordering::Acquire) {
                 break;
             }
-            match self.world.mailbox.ask(query.clone(), remaining) {
+            let world = Arc::clone(&self.world.read());
+            match world.mailbox.ask(query.clone(), remaining) {
                 Err(ApiError { status: 503, .. }) => break,
                 next => reply = next,
             }
@@ -218,6 +227,7 @@ mod tests {
         while !client.is_finished() {
             api.context
                 .world
+                .read()
                 .mailbox
                 .service(|_| Ok(json!({ "revision": 7 })));
             thread::sleep(Duration::from_millis(1));
@@ -235,7 +245,7 @@ mod tests {
         let client = thread::spawn(move || get(address, "/api/block?x=0&y=0&z=0&load=true"));
         let mut calls = 0;
         while !client.is_finished() {
-            api.context.world.mailbox.service(|_| {
+            api.context.world.read().mailbox.service(|_| {
                 calls += 1;
                 Ok(if calls < 3 {
                     json!({ "available": false, "reason": "not_in_mirror" })

@@ -1196,6 +1196,235 @@ impl VoxelGpu {
         Ok(voxel_gpu)
     }
 
+    pub fn recreate_streaming_buffers(
+        &mut self,
+        gpu: &GpuContext,
+        config: &Config,
+        assets: &VoxelAssets,
+    ) -> ash::prelude::VkResult<()> {
+        let _zone = vox_tracy::zone_span("streaming_recreate_buffers");
+        self.occupancy_pool.destroy(gpu);
+        self.material_plane_pool.destroy(gpu);
+        self.chunk_headers.destroy(gpu);
+        self.special_voxel_records.destroy(gpu);
+        self.visible_chunks.destroy(gpu);
+        self.work_queue.destroy(gpu);
+        self.chunk_result_flags.destroy(gpu);
+        self.chunk_emitter_masks.destroy(gpu);
+        self.mirror_export_ring.destroy(gpu);
+        self.mirror_heightmap_ring.destroy(gpu);
+        self.coarse_occupancy_pool.destroy(gpu);
+        self.coarse_material_pool.destroy(gpu);
+        self.coarse_chunk_headers.destroy(gpu);
+        self.coarse_visible_chunks.destroy(gpu);
+        self.coarse_work_queue.destroy(gpu);
+        self.light_pool.destroy(gpu);
+        self.hydrology_table_slots.destroy(gpu);
+        self.hydrology_tiles_pool.destroy(gpu);
+        if let Some(mut fluid_gpu) = self.fluid_gpu.take() {
+            fluid_gpu.destroy(gpu);
+        }
+
+        self.occupancy_pool = GpuBuffer::create(
+            gpu,
+            (config.resident_slots as u64)
+                * (OCCUPANCY_WORDS_PER_CHUNK as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_SRC
+                | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        self.material_plane_pool = GpuBuffer::create(
+            gpu,
+            (config.resident_slots as u64)
+                * (MATERIAL_WORDS_PER_CHUNK as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        self.chunk_headers = GpuBuffer::create(
+            gpu,
+            (config.resident_slots as u64) * (size_of::<ChunkHeader>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        self.special_voxel_records = GpuBuffer::create(
+            gpu,
+            (config.resident_slots as u64)
+                * (SPECIAL_RECORDS_PER_CHUNK as u64)
+                * (size_of::<SpecialVoxelRecord>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        self.visible_chunks = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (config.visible_capacity as u64)
+                * (size_of::<VisibleChunk>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        self.work_queue = GpuBuffer::create(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (config.work_queue_slot_words as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::INDIRECT_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        self.mirror_export_ring = GpuBuffer::create_host_random(
+            gpu,
+            (config.mirror_ring_slots as u64)
+                * (CHUNK_VOXEL_COUNT as u64)
+                * (size_of::<u16>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        self.mirror_heightmap_ring = GpuBuffer::create_host_random(
+            gpu,
+            (config.mirror_ring_slots as u64)
+                * (CHUNK_SIZE as u64)
+                * (CHUNK_SIZE as u64)
+                * (size_of::<u16>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        self.chunk_result_flags = GpuBuffer::create_host_random(
+            gpu,
+            (config.resident_slots as u64) * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        unsafe {
+            let slice = std::slice::from_raw_parts_mut(
+                self.chunk_grid.mapped_ptr as *mut u32,
+                LIGHT_GRID_CELL_COUNT,
+            );
+            slice.fill(NEIGHBOR_SLOT_INVALID);
+        }
+        self.light_pool = if config.legacy_block_light {
+            GpuBuffer::create(
+                gpu,
+                (config.light_resident_slots as u64)
+                    * (CHUNK_VOXEL_COUNT as u64)
+                    * (size_of::<u16>() as u64),
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+            )?
+        } else {
+            GpuBuffer::default()
+        };
+        let chunk_emitter_masks_bytes = (config.resident_slots as u64)
+            * (CHUNK_EMITTER_MASK_WORDS_PER_SLOT as u64)
+            * (size_of::<u32>() as u64);
+        self.chunk_emitter_masks = GpuBuffer::create(
+            gpu,
+            chunk_emitter_masks_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        fill_buffer_zero(
+            gpu,
+            self.compute_command_buffers[0],
+            self.chunk_emitter_masks.handle,
+            chunk_emitter_masks_bytes,
+        )?;
+        self.coarse_occupancy_pool = GpuBuffer::create(
+            gpu,
+            (config.coarse_resident_slots as u64)
+                * (COARSE_OCCUPANCY_WORDS_PER_SLOT as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        self.coarse_material_pool = GpuBuffer::create(
+            gpu,
+            (config.coarse_resident_slots as u64)
+                * (COARSE_CELL_COUNT as u64)
+                * (size_of::<u16>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        self.coarse_chunk_headers = GpuBuffer::create(
+            gpu,
+            (config.coarse_resident_slots as u64) * (size_of::<CoarseChunkHeader>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        self.coarse_visible_chunks = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (config.coarse_visible_capacity as u64)
+                * (size_of::<VisibleCoarseChunk>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        self.coarse_work_queue = GpuBuffer::create(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (config.coarse_work_queue_slot_words as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::INDIRECT_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        self.hydrology_table_slots = GpuBuffer::create_host_sequential(
+            gpu,
+            vox_config::hydrology_entries_bytes(config.hydrology_window_side()),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        self.hydrology_tiles_pool = GpuBuffer::create_host_sequential(
+            gpu,
+            vox_config::hydrology_tiles_bytes(config.hydrology_window_side()),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        unsafe {
+            std::ptr::write_bytes(
+                self.hydrology_table_slots.mapped_ptr,
+                u8::MAX,
+                self.hydrology_table_slots.size as usize,
+            );
+        }
+        crate::voxel_gpu_uploads::upload_hydrology_header_and_biome_globals(
+            gpu,
+            self.compute_command_buffers[0],
+            config,
+            assets,
+            self,
+        )?;
+        if config.fluids_enabled {
+            self.fluid_gpu = Some(crate::voxel_fluid_gpu::VoxelFluidGpu::create(
+                gpu,
+                config,
+                &assets.fluid_definitions,
+            )?);
+        }
+        crate::voxel_gpu_pipelines::update_descriptor_set(gpu, config, self);
+        #[cfg(debug_assertions)]
+        {
+            use crate::debug::journal::vram_capture::name_buffers;
+            name_buffers!(
+                self, slots = config.resident_slots;
+                occupancy_pool,
+                material_plane_pool,
+                chunk_headers,
+                special_voxel_records,
+                chunk_emitter_masks,
+                chunk_result_flags,
+            );
+            name_buffers!(
+                self;
+                visible_chunks,
+                work_queue,
+                mirror_export_ring,
+                mirror_heightmap_ring,
+                coarse_occupancy_pool,
+                coarse_material_pool,
+                coarse_chunk_headers,
+                coarse_visible_chunks,
+                coarse_work_queue,
+                light_pool,
+                hydrology_table_slots,
+                hydrology_tiles_pool,
+            );
+        }
+        Ok(())
+    }
+
     pub fn probe_worldgen_columns(
         &self,
         gpu: &GpuContext,

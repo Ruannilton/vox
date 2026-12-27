@@ -229,6 +229,23 @@ impl VoxelHiZ {
         Ok(())
     }
 
+    pub fn recreate_rejected_buffers(
+        &mut self,
+        gpu: &GpuContext,
+        config: &Config,
+    ) -> ash::prelude::VkResult<()> {
+        for mut frame in self.rejected_frames.drain(..) {
+            frame.destroy(gpu);
+        }
+        let mut rejected_frames = Vec::with_capacity(config.frames_in_flight as usize);
+        for _ in 0..config.frames_in_flight {
+            rejected_frames.push(HiZRejectedFrameBuffers::create(gpu, config)?);
+        }
+        self.rejected_frames = rejected_frames;
+        self.hiz_valid = false;
+        Ok(())
+    }
+
     pub fn update_globals(
         &self,
         voxel_gpu: &VoxelGpu,

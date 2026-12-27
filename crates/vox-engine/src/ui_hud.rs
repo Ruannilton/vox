@@ -763,9 +763,6 @@ fn draw_resolution_and_distance_settings(ui: &mut egui::Ui, config: &mut Config)
                 ui.selectable_value(&mut config.vision_limit, limit, vision_limit_label(limit));
             }
         });
-    if config.vision_limit_pending_restart() {
-        ui.label("O limite de visao vale na proxima abertura do jogo.");
-    }
     if config.distance_reduced_by_memory() {
         ui.label("Distancia reduzida para caber na memoria da placa.");
     }

@@ -616,6 +616,40 @@ impl VoxelEngine {
         }
     }
 
+    pub fn capture_for_reload(&self) -> InitialEdits {
+        let _zone = vox_tracy::zone_span("streaming_capture_reload");
+        let timeout = std::time::Duration::from_secs(5);
+        let voxel_receiver = self.request_world_capture();
+        let fluid_receiver = self.request_fluid_capture();
+        let voxel_capture = voxel_receiver.recv_timeout(timeout).unwrap_or_default();
+        let fluids: Vec<(ChunkCoordinate, Vec<crate::voxel_fluid::DormantFluidRun>)> =
+            fluid_receiver
+                .and_then(|receiver| receiver.recv_timeout(timeout).ok())
+                .map(|capture| capture.into_iter().collect())
+                .unwrap_or_default();
+        let chunks: HashMap<ChunkCoordinate, crate::world_edits::ChunkEdits> = voxel_capture
+            .chunks
+            .into_iter()
+            .map(|(coordinate, edits)| {
+                (
+                    coordinate,
+                    Arc::try_unwrap(edits).unwrap_or_else(|shared| (*shared).clone()),
+                )
+            })
+            .collect();
+        info!(
+            "Streaming reload capturado: chunks_editados={} estruturas={} fluidos={}",
+            chunks.len(),
+            voxel_capture.spawned_structures.len(),
+            fluids.len()
+        );
+        InitialEdits {
+            store: WorldEditStore::from_chunks(chunks),
+            fluids,
+            spawned_structures: voxel_capture.spawned_structures,
+        }
+    }
+
     pub(crate) fn request_world_capture(&self) -> mpsc::Receiver<VoxelCapture> {
         let (sender, receiver) = mpsc::channel();
         if self

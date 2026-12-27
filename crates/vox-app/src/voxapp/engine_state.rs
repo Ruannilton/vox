@@ -69,6 +69,7 @@ impl EngineState {
         vox_app.active_feature_signature = vox_app.config.render_features.topology_signature();
 
         vox_app.config = Self::fit_config_to_memory(&gpu, &vox_app.config, event_loop)?;
+        vox_app.active_streaming_signature = vox_app.config.streaming_pool_signature();
 
         let gpu_crash_dump = Self::init_gpu_crash_dump(&gpu)?;
 

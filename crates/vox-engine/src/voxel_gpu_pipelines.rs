@@ -1021,6 +1021,11 @@ fn create_and_update_descriptor_set(
         .descriptor_pool(voxel_gpu.descriptor_pool)
         .set_layouts(&set_layouts);
     voxel_gpu.descriptor_set = unsafe { gpu.device.allocate_descriptor_sets(&allocate_info)? }[0];
+    update_descriptor_set(gpu, config, voxel_gpu);
+    Ok(())
+}
+
+pub(crate) fn update_descriptor_set(gpu: &GpuContext, config: &Config, voxel_gpu: &VoxelGpu) {
 
     let light_pool_handle = if config.legacy_block_light {
         voxel_gpu.light_pool.handle
@@ -1145,7 +1150,6 @@ fn create_and_update_descriptor_set(
     unsafe {
         gpu.device.update_descriptor_sets(&writes, &[]);
     }
-    Ok(())
 }
 
 fn create_fluid_wboit_mesh_pipeline(
