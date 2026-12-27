@@ -5,7 +5,7 @@ use ash::vk;
 use bevy_ecs::prelude::World;
 use vox_vpack::atmosphere::{BiomeAtmosphere, BiomeFog};
 
-use crate::biome_lookup::BiomeColumnSource;
+use crate::biome_lookup::BiomeLookup;
 use crate::config::Config;
 use crate::ecs::EcsWorld;
 use crate::particle_emitters::{EmissionFrame, WorldParticleEmitters};
@@ -14,9 +14,7 @@ use crate::voxel_biome_map::VoxelBiomeMap;
 use crate::voxel_clouds::{VoxelClouds, cloud_layer_state, wind_vector};
 use crate::voxel_engine::VoxelEngine;
 use crate::voxel_particles::{ParticleFrame, VoxelParticles, emission_rate_scale};
-use crate::voxel_types::{
-    AtmosphereGlobals, LIGHT_SKY_HORIZON, LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR, LIGHT_SUN_DIRECTION,
-};
+use crate::voxel_types::AtmosphereGlobals;
 use crate::vulkan::GpuContext;
 use crate::world_clock::{SkyState, sky_state};
 
@@ -26,11 +24,8 @@ const FOG_SUN_GLOW: f32 = 0.35;
 const FOG_AMBIENT_SHARE: f32 = 0.6;
 const FOG_DIRECT_SHARE: f32 = 0.45;
 const MINIMUM_DAYLIGHT: f32 = 0.06;
-const SUN_DISC_HIDDEN_ELEVATION: f32 = -0.05;
-const SUN_DISC_FULL_ELEVATION: f32 = 0.1;
-const MOON_DAY_VISIBILITY: f32 = 0.25;
+const REFERENCE_DAY_FRACTION: f32 = 0.5;
 const MAXIMUM_EMISSION_SECONDS: f32 = 0.1;
-const LIGHT_JUMP_THRESHOLD: f32 = 0.12;
 const FOG_BY_HOUR: [(f32, f32); 9] = [
     (0.0, 0.65),
     (0.2, 1.0),
@@ -51,7 +46,6 @@ pub struct WorldAtmosphere {
     biomes: Arc<[BiomeAtmosphere]>,
     blend: Option<BiomeBlend>,
     last_camera_position: Option<[f32; 3]>,
-    last_main_light: Option<[f32; 3]>,
 }
 
 pub struct AtmosphereInput<'a> {
@@ -70,10 +64,8 @@ pub struct AtmosphereInput<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct AtmosphereFrame {
     pub(crate) globals: AtmosphereGlobals,
-    pub(crate) sky: SkyState,
     pub(crate) cloud_pipeline: Option<vk::Pipeline>,
     pub(crate) particles: Option<ParticleFrame>,
-    pub(crate) light_jumped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -107,7 +99,9 @@ impl WorldAtmosphere {
             biome_map: VoxelBiomeMap::create(
                 gpu,
                 config.frames_in_flight,
-                BiomeColumnSource::from_assets(assets),
+                assets
+                    .can_use_cpu_worldgen_parity
+                    .then(|| BiomeLookup::from_assets(assets, None)),
                 &assets.biome_atmospheres,
             )?,
             clouds: VoxelClouds::create(
@@ -129,7 +123,6 @@ impl WorldAtmosphere {
             biomes: Arc::clone(&assets.biome_atmospheres),
             blend: None,
             last_camera_position: None,
-            last_main_light: None,
         })
     }
 
@@ -160,8 +153,7 @@ impl WorldAtmosphere {
 
     pub fn prepare_frame(&mut self, input: AtmosphereInput<'_>) -> AtmosphereFrame {
         let _zone = vox_tracy::zone_span("atmosphere_prepare");
-        let clock = input.ecs.world_clock();
-        let sky = sky_state(clock.day_fraction(), clock.day_index());
+        let sky = input.ecs.current_sky_state();
         self.forget_after_teleport(input.camera_position);
         self.biome_map.record_updates(
             input.gpu,
@@ -181,7 +173,11 @@ impl WorldAtmosphere {
             delta_seconds: input.delta_seconds,
             day_fraction: sky.day_fraction,
         });
-        let cloud_state = cloud_layer_state(input.config, &clock);
+        let cloud_state = cloud_layer_state(
+            input.config,
+            &input.ecs.world_clock(),
+            input.ecs.simulation_tick(),
+        );
         let [wind_x, wind_y, wind_z] = wind_vector(input.current_time_seconds);
         let mut globals =
             atmosphere_globals(&sky, &blend, input.config.render_features.ground_fog);
@@ -193,18 +189,10 @@ impl WorldAtmosphere {
         globals.cloud_map_address = self.clouds.map_address(input.gpu);
         globals.particle_globals_address = particles.map_or(0, |frame| frame.globals_address);
 
-        let light_jumped = self.last_main_light.is_some_and(|previous| {
-            (0..3).any(|channel| {
-                (previous[channel] - sky.main_light_color[channel]).abs() > LIGHT_JUMP_THRESHOLD
-            })
-        });
-        self.last_main_light = Some(sky.main_light_color);
         AtmosphereFrame {
             globals,
-            sky,
             cloud_pipeline: self.clouds.active_pipeline(),
             particles,
-            light_jumped,
         }
     }
 
@@ -334,25 +322,13 @@ impl BiomeBlend {
     }
 }
 
-pub(crate) fn with_fourth([first, second, third]: [f32; 3], fourth: f32) -> [f32; 4] {
+fn with_fourth([first, second, third]: [f32; 3], fourth: f32) -> [f32; 4] {
     [first, second, third, fourth]
 }
 
 fn atmosphere_globals(sky: &SkyState, blend: &BiomeBlend, ground_fog: bool) -> AtmosphereGlobals {
-    let light_level: [f32; 3] = std::array::from_fn(|channel| {
-        scene_light(
-            sky.ambient_zenith[channel],
-            sky.ambient_horizon[channel],
-            sky.main_light_color[channel],
-        )
-    });
-    let reference_level: [f32; 3] = std::array::from_fn(|channel| {
-        scene_light(
-            LIGHT_SKY_ZENITH[channel],
-            LIGHT_SKY_HORIZON[channel],
-            LIGHT_SUN_COLOR[channel],
-        )
-    });
+    let light_level = scene_light(sky);
+    let reference_level = scene_light(&sky_state(REFERENCE_DAY_FRACTION, 0));
     let daylight =
         (luminance(light_level) / luminance(reference_level)).clamp(MINIMUM_DAYLIGHT, 1.0);
     let density = if ground_fog {
@@ -360,30 +336,8 @@ fn atmosphere_globals(sky: &SkyState, blend: &BiomeBlend, ground_fog: bool) -> A
     } else {
         0.0
     };
-    let [_, reference_y, reference_z, _] = LIGHT_SUN_DIRECTION;
-    let axis_length = reference_y.hypot(reference_z);
-    let [moon_x, moon_y, moon_z] = sky.sun_direction.map(|axis| -axis);
     AtmosphereGlobals {
-        sun_disc_direction: with_fourth(sky.sun_direction, 0.0),
-        moon_direction_and_phase: [moon_x, moon_y, moon_z, sky.moon_phase],
-        sky_axis_and_day_fraction: [
-            0.0,
-            -reference_z / axis_length,
-            reference_y / axis_length,
-            sky.day_fraction,
-        ],
-        sky_effects: [
-            sky.star_intensity,
-            smoothstep(
-                SUN_DISC_HIDDEN_ELEVATION,
-                SUN_DISC_FULL_ELEVATION,
-                sky.sun_elevation,
-            ),
-            MOON_DAY_VISIBILITY + (1.0 - MOON_DAY_VISIBILITY) * sky.star_intensity,
-            sky.twilight,
-        ],
-        visible_zenith: with_fourth(multiply(sky.visible_zenith, blend.sky), 0.0),
-        visible_horizon: with_fourth(multiply(sky.visible_horizon, blend.sky), 0.0),
+        sky_tint: with_fourth(blend.sky, 0.0),
         fog_color_density: with_fourth(multiply(blend.fog.color, light_level), density),
         fog_height_params: [blend.fog.base, blend.fog.height, FOG_SUN_GLOW, 0.0],
         water_tint: with_fourth(blend.water, daylight),
@@ -431,8 +385,11 @@ fn fog_strength_at_hour(day_fraction: f32) -> f32 {
         })
 }
 
-fn scene_light(zenith: f32, horizon: f32, direct: f32) -> f32 {
-    zenith * FOG_AMBIENT_SHARE + horizon * FOG_AMBIENT_SHARE + direct * FOG_DIRECT_SHARE
+fn scene_light(sky: &SkyState) -> [f32; 3] {
+    std::array::from_fn(|channel| {
+        (sky.sky_zenith[channel] + sky.sky_horizon[channel]) * FOG_AMBIENT_SHARE
+            + sky.primary_light_color[channel] * FOG_DIRECT_SHARE
+    })
 }
 
 fn luminance([red, green, blue]: [f32; 3]) -> f32 {
@@ -451,7 +408,6 @@ fn smoothstep(start: f32, end: f32, value: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world_clock::reference_day_fraction;
     use vox_vpack::particles::{DayRange, ParticleEmitter};
 
     fn foggy_biome(density: f32, base: f32) -> BiomeAtmosphere {
@@ -500,7 +456,7 @@ mod tests {
 
     #[test]
     fn atmosphere_daylight_is_full_at_the_reference_hour() {
-        let reference = sky_state(reference_day_fraction(), 0);
+        let reference = sky_state(REFERENCE_DAY_FRACTION, 0);
         let day = atmosphere_globals(&reference, &BiomeBlend::neutral(), true);
         let night = atmosphere_globals(&sky_state(0.0, 0), &BiomeBlend::neutral(), true);
         assert!((day.water_tint[3] - 1.0).abs() < 0.02);

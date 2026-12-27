@@ -45,12 +45,6 @@ pub const TASK_DISTANCE_BUCKET_COUNT: usize = 64;
 pub const TASK_DISTANCE_BUCKET_SHIFT: u32 = 4;
 pub const OPPOSITE_NEIGHBOR_INDEX: [usize; 6] = [1, 0, 3, 2, 5, 4];
 
-#[derive(Default)]
-pub struct ReloadCapture {
-    voxels: VoxelCapture,
-    fluids: FluidCapture,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChunkState {
     Generating,
@@ -70,6 +64,12 @@ pub struct ChunkRecord {
 pub struct VisibleSetEntry {
     pub coordinate: ChunkCoordinate,
     pub storage_slot_index: u32,
+}
+
+#[derive(Default)]
+pub struct ReloadWorldCapture {
+    voxels: VoxelCapture,
+    fluids: FluidCapture,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -183,7 +183,7 @@ pub struct RetiringSlot {
     pub release_coarse_value: Option<u64>,
 }
 
-impl ReloadCapture {
+impl ReloadWorldCapture {
     fn into_regions(self, loaded_regions: Vec<RegionCoordinate>) -> BTreeMap<RegionCoordinate, Self> {
         let mut regions: BTreeMap<RegionCoordinate, Self> = loaded_regions
             .into_iter()
@@ -335,6 +335,7 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) quiet_regions: Mutex<Vec<RegionCoordinate>>,
     pub(crate) last_generate_us_bits: AtomicU64,
     pub(crate) last_pack_us_bits: AtomicU64,
+    pub(crate) biome_probe_bridge: Arc<crate::biome_lookup::BiomeProbeBridge>,
     #[cfg(debug_assertions)]
     pub(crate) debug_port: Arc<crate::debug::state::WorldDebugPort>,
 }
@@ -401,6 +402,10 @@ pub struct VoxelEngine {
 impl VoxelEngine {
     pub fn fluid_bridge(&self) -> Arc<crate::voxel_fluid_worker::FluidBridge> {
         Arc::clone(&self.shared.fluid_bridge)
+    }
+
+    pub(crate) fn biome_probe_bridge(&self) -> Arc<crate::biome_lookup::BiomeProbeBridge> {
+        Arc::clone(&self.shared.biome_probe_bridge)
     }
 
     #[cfg(debug_assertions)]
@@ -472,6 +477,7 @@ impl VoxelEngine {
             quiet_regions: Mutex::new(Vec::new()),
             last_generate_us_bits: AtomicU64::new(0),
             last_pack_us_bits: AtomicU64::new(0),
+            biome_probe_bridge: Arc::new(crate::biome_lookup::BiomeProbeBridge::new()),
             #[cfg(debug_assertions)]
             debug_port: Arc::new(crate::debug::state::WorldDebugPort::from_assets(assets)),
         });
@@ -553,6 +559,10 @@ impl VoxelEngine {
 
         let area_shared = Arc::clone(&shared);
         let large_areas = LargeAreaStream::spawn(move || worker_wake(&area_shared));
+        let biome_wake_shared = Arc::clone(&shared);
+        shared
+            .biome_probe_bridge
+            .set_wake_callback(Box::new(move || worker_wake(&biome_wake_shared)));
 
         let worker_state = WorkerState {
             config: config.clone(),
@@ -653,13 +663,11 @@ impl VoxelEngine {
         }
     }
 
-    pub fn capture_for_reload(&self) -> ReloadCapture {
+    pub fn capture_for_reload(&self) -> ReloadWorldCapture {
         let _zone = vox_tracy::zone_span("streaming_capture_reload");
         let voxel_receiver = self.request_world_capture();
         let fluid_receiver = self.request_fluid_capture();
-        let voxels = voxel_receiver
-            .recv_timeout(RELOAD_CAPTURE_TIMEOUT)
-            .unwrap_or_default();
+        let voxels = voxel_receiver.recv_timeout(RELOAD_CAPTURE_TIMEOUT).unwrap_or_default();
         let fluids = fluid_receiver
             .and_then(|receiver| receiver.recv_timeout(RELOAD_CAPTURE_TIMEOUT).ok())
             .unwrap_or_default();
@@ -669,11 +677,16 @@ impl VoxelEngine {
             voxels.spawned_structures.len(),
             fluids.len()
         );
-        ReloadCapture { voxels, fluids }
+        ReloadWorldCapture { voxels, fluids }
     }
 
-    pub fn restore_after_reload(&self, capture: ReloadCapture, loaded_regions: Vec<[i32; 3]>) {
-        for (region, content) in capture.into_regions(loaded_regions) {
+    pub fn restore_from_reload(
+        &self,
+        captured: ReloadWorldCapture,
+        loaded_regions: Vec<RegionCoordinate>,
+    ) {
+        let _zone = vox_tracy::zone_span("streaming_restore_reload");
+        for (region, content) in captured.into_regions(loaded_regions) {
             self.restore_region(region, content.voxels, content.fluids);
         }
     }
@@ -1361,7 +1374,7 @@ mod tests {
             instance_seed: 9,
         };
         let far_chunk = [40, 0, 0];
-        let capture = ReloadCapture {
+        let capture = ReloadWorldCapture {
             voxels: VoxelCapture {
                 chunks: HashMap::from([(far_chunk, Arc::default()), ([0, 0, 0], Arc::default())]),
                 spawned_structures: vec![structure],

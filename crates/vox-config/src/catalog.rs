@@ -1,9 +1,8 @@
 use crate::config::{
     CLOUD_COVERAGE_MAX, CLOUD_COVERAGE_MIN, CLOUD_HEIGHT_MAX, CLOUD_HEIGHT_MIN, CLOUD_SPEED_MAX,
     CLOUD_SPEED_MIN, CLOUD_THICKNESS_MAX, CLOUD_THICKNESS_MIN, Config, ConfigError,
-    DAY_LENGTH_MINUTES_MAX, DAY_LENGTH_MINUTES_MIN, FIXED_TIME_CYCLE,
     RENDER_QUALITY_PRESETS, RenderQualityPreset, ao_mode_name, cloud_mode_name,
-    derive_and_validate, direct_light_mode_name, fixed_time_text, gi_mode_name, gi_quality_name,
+    derive_and_validate, direct_light_mode_name, gi_mode_name, gi_quality_name,
     ground_fog_name, lighting_mode_name, parse_ini, particle_mode_name, shadow_mode_name,
     surface_cache_filter_name, texture_filter_name,
 };
@@ -92,13 +91,13 @@ const PARTICLE_MODES: &[SettingChoice] = &[
     choice("full", "Completas"),
 ];
 
-const FIXED_TIME_CHOICES: &[SettingChoice] = &[
-    choice(FIXED_TIME_CYCLE, "Dia e noite"),
-    choice("0.25", "Sempre 6h"),
-    choice("0.375", "Sempre 9h"),
-    choice("0.5", "Sempre 12h"),
-    choice("0.75", "Sempre 18h"),
-    choice("0", "Sempre 0h"),
+const WORLD_FIXED_TIME_CHOICES: &[SettingChoice] = &[
+    choice("", "Ciclo ligado"),
+    choice("0.25", "Amanhecer (6h)"),
+    choice("0.375", "Manhã (9h)"),
+    choice("0.5", "Meio-dia (12h)"),
+    choice("0.75", "Entardecer (18h)"),
+    choice("0.0", "Meia-noite (0h)"),
 ];
 
 const SETTING_CATALOG: &[SettingDescriptor] = &[
@@ -482,14 +481,14 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         "day_length_minutes",
         "Duração do dia (minutos)",
         SettingGroup::World,
-        integer(DAY_LENGTH_MINUTES_MIN, DAY_LENGTH_MINUTES_MAX, 5),
+        integer(5, 120, 5),
     ),
     basic(
         "world",
         "fixed_time",
-        "Hora do dia",
+        "Hora fixa do mundo",
         SettingGroup::World,
-        SettingKind::Choice(FIXED_TIME_CHOICES),
+        SettingKind::Choice(WORLD_FIXED_TIME_CHOICES),
     ),
     basic(
         "world",
@@ -706,12 +705,31 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("graphics", "clouds") => choice_value(cloud_mode_name(features.clouds)),
         ("graphics", "ground_fog") => choice_value(ground_fog_name(features.ground_fog)),
         ("graphics", "particles") => choice_value(particle_mode_name(features.particles)),
-        ("world", "day_length_minutes") => SettingValue::Integer(configuration.day_length_minutes),
         ("world", "cloud_height") => SettingValue::Integer(configuration.cloud_height),
         ("world", "cloud_thickness") => SettingValue::Integer(configuration.cloud_thickness),
         ("world", "cloud_coverage") => SettingValue::Integer(configuration.cloud_coverage),
         ("world", "cloud_speed") => SettingValue::Integer(configuration.cloud_speed),
-        ("world", "fixed_time") => SettingValue::Choice(fixed_time_text(configuration.fixed_time)),
+        ("world", "day_length_minutes") => {
+            SettingValue::Integer(configuration.world_day_length_minutes)
+        }
+        ("world", "fixed_time") => match configuration.world_fixed_time {
+            None => choice_value(""),
+            Some(value) => {
+                if (value - 0.0).abs() < 1e-4 {
+                    choice_value("0.0")
+                } else if (value - 0.25).abs() < 1e-4 {
+                    choice_value("0.25")
+                } else if (value - 0.375).abs() < 1e-4 {
+                    choice_value("0.375")
+                } else if (value - 0.5).abs() < 1e-4 {
+                    choice_value("0.5")
+                } else if (value - 0.75).abs() < 1e-4 {
+                    choice_value("0.75")
+                } else {
+                    SettingValue::Choice(value.to_string())
+                }
+            }
+        },
         _ => SettingValue::Choice(String::new()),
     }
 }

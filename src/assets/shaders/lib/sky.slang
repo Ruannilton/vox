@@ -1,100 +1,110 @@
-import common;
+import lib.bindings;
 
-static const float SKY_GRADIENT_EXPONENT  = 2.6;
-static const float SKY_GLOW_EXPONENT      = 6.0;
-static const float SKY_HALO_EXPONENT      = 220.0;
-static const float SKY_SUN_RADIUS         = 0.034;
-static const float SKY_MOON_RADIUS        = 0.03;
-static const float SKY_DISC_SOFTNESS      = 0.0025;
-static const float SKY_STAR_CELLS         = 40.0;
-static const float SKY_STAR_RADIUS        = 0.075;
-static const float SKY_STAR_DENSITY       = 0.55;
-static const float3 SKY_GLOW_COLOR        = float3(1.0, 0.42, 0.14);
-static const float3 SKY_SUN_DISC_COLOR    = float3(1.0, 0.9, 0.72);
-static const float3 SKY_MOON_DISC_COLOR   = float3(0.78, 0.84, 0.95);
-
-float3 sky_gradient(float3 direction) {
-    float height = saturate(direction.y);
-    float3 base_color = lerp(
-        light_globals.visible_horizon.rgb,
-        light_globals.visible_zenith.rgb,
-        1.0 - pow(1.0 - height, SKY_GRADIENT_EXPONENT));
-    float sun_alignment = saturate(dot(direction, light_globals.sun_disc_direction.xyz));
-    float glow = pow(sun_alignment, SKY_GLOW_EXPONENT) * light_globals.sky_effects.w * (1.0 - height);
-    float halo = pow(sun_alignment, SKY_HALO_EXPONENT) * light_globals.sky_effects.y * 0.25;
-    return base_color + SKY_GLOW_COLOR * (glow * 0.6) + SKY_SUN_DISC_COLOR * halo;
+float sky_exposure_multiplier() {
+    return light_globals.sun_direction.w > 0.0 ? light_globals.sun_direction.w : 1.0;
 }
 
-float sky_hash(float3 value) {
-    float3 mixed = frac(value * 0.1031);
-    mixed += dot(mixed, mixed.zyx + 31.32);
-    return frac((mixed.x + mixed.y) * mixed.z);
-}
-
-float sky_stars(float3 direction) {
-    float3 axis = light_globals.sky_axis_and_day_fraction.xyz;
-    float3 sun = light_globals.sun_disc_direction.xyz;
-    float3 rotated = float3(dot(direction, sun), dot(direction, cross(axis, sun)), dot(direction, axis));
-    float3 magnitude = abs(rotated);
-    float2 face_position;
-    float face_index;
-    if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) {
-        face_position = rotated.yz / magnitude.x;
-        face_index = rotated.x > 0.0 ? 1.0 : 2.0;
-    } else if (magnitude.y >= magnitude.z) {
-        face_position = rotated.xz / magnitude.y;
-        face_index = rotated.y > 0.0 ? 3.0 : 4.0;
+float3 evaluate_sky_atmosphere(float3 view_dir) {
+    float3 dir = normalize(view_dir);
+    float3 base_sky;
+    if (dir.y >= 0.0) {
+        float zenith_t = pow(saturate(dir.y), 0.55);
+        base_sky = lerp(light_globals.sky_horizon.rgb, light_globals.sky_zenith.rgb, zenith_t);
     } else {
-        face_position = rotated.xy / magnitude.z;
-        face_index = rotated.z > 0.0 ? 5.0 : 6.0;
+        float ground_t = saturate(-dir.y * 2.5);
+        base_sky = lerp(light_globals.sky_horizon.rgb, light_globals.ambient_ground.rgb, ground_t);
     }
-    float2 scaled = (face_position * 0.5 + 0.5) * SKY_STAR_CELLS;
-    float2 cell = floor(scaled);
-    float presence = sky_hash(float3(cell, face_index));
-    if (presence > SKY_STAR_DENSITY) return 0.0;
-    float2 center = 0.2 + 0.6 * float2(
-        sky_hash(float3(cell.yx + 17.0, face_index)),
-        sky_hash(float3(cell + 53.0, face_index + 9.0)));
-    float brightness = 0.25 + 0.75 * presence / SKY_STAR_DENSITY;
-    float distance_to_star = length(scaled - cell - center);
-    return brightness * (1.0 - smoothstep(SKY_STAR_RADIUS * 0.4, SKY_STAR_RADIUS, distance_to_star));
-}
-
-float sky_moon_light(float3 direction, float3 moon) {
-    float3 axis = light_globals.sky_axis_and_day_fraction.xyz;
-    float2 disc = float2(dot(direction, cross(axis, moon)), dot(direction, axis)) / SKY_MOON_RADIUS;
-    float radius_squared = dot(disc, disc);
-    if (radius_squared >= 1.0 || dot(direction, moon) <= 0.0) return 0.0;
-    float phase_angle = light_globals.moon_direction_and_phase.w * 6.2831853;
-    float surface_depth = sqrt(1.0 - radius_squared);
-    float lit = disc.x * sin(phase_angle) + surface_depth * cos(phase_angle);
-    float edge = 1.0 - smoothstep(0.88, 1.0, radius_squared);
-    return (0.06 + 0.94 * smoothstep(-0.05, 0.15, lit)) * edge;
-}
-
-float3 sky_color(float3 direction) {
-    float3 color = sky_gradient(direction);
-    float above_horizon = smoothstep(-0.03, 0.05, direction.y);
-    if (above_horizon <= 0.0) return color;
-    float3 sun = light_globals.sun_disc_direction.xyz;
-    float sun_distance = length(direction - sun);
-    float sun_disc = 1.0 - smoothstep(SKY_SUN_RADIUS, SKY_SUN_RADIUS + SKY_DISC_SOFTNESS, sun_distance);
-    color += SKY_SUN_DISC_COLOR * (sun_disc * light_globals.sky_effects.y * 6.0 * above_horizon);
-    float3 moon = light_globals.moon_direction_and_phase.xyz;
-    float moon_light = sky_moon_light(direction, moon);
-    float star_visibility = light_globals.sky_effects.x * above_horizon;
-    if (star_visibility > 0.0) {
-        float hidden_by_moon = length(direction - moon) < SKY_MOON_RADIUS ? 0.0 : 1.0;
-        color += float3(0.85, 0.92, 1.0) * (sky_stars(direction) * star_visibility * hidden_by_moon * 0.9);
+    base_sky *= light_globals.sky_tint.rgb;
+    float3 sun_dir = normalize(light_globals.celestial_sun_direction.xyz);
+    float glow_strength = light_globals.sky_glow_color.w;
+    if (glow_strength > 0.001) {
+        float sun_align = pow(saturate(dot(dir, sun_dir)), 3.0);
+        float horizon_band = exp(-abs(dir.y) * 5.0);
+        base_sky += light_globals.sky_glow_color.rgb * (glow_strength * sun_align * horizon_band);
     }
-    return color + SKY_MOON_DISC_COLOR * (moon_light * light_globals.sky_effects.z * above_horizon);
+    return base_sky;
 }
 
-float3 view_ray_direction(int2 pixel) {
-    float3 ray_point = reconstruct_world_position(
-        pixel,
-        SUBMERGED_RAY_DEPTH,
-        rt_globals.viewport_and_flags.xy,
-        rt_globals.inv_view_projection_matrix);
-    return normalize(ray_point - push_constants.camera_position);
+uint sky_star_hash(int3 cell) {
+    uint h = uint(cell.x) * 374761393u + uint(cell.y) * 668265263u + uint(cell.z) * 2147483647u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return h ^ (h >> 16u);
+}
+
+float3 evaluate_sky_stars(float3 dir, float star_intensity, float moon_mask) {
+    if (star_intensity <= 0.001 || dir.y <= 0.02) {
+        return float3(0.0);
+    }
+    float3 scaled = dir * 240.0;
+    int3 cell = int3(floor(scaled));
+    uint hash = sky_star_hash(cell);
+    if ((hash & 0x3Fu) > 1u) {
+        return float3(0.0);
+    }
+    float3 jitter = float3(
+        float((hash >> 6u) & 0xFFu),
+        float((hash >> 14u) & 0xFFu),
+        float((hash >> 22u) & 0xFFu)
+    ) * (1.0 / 255.0);
+    float3 star_pos = float3(cell) + 0.15 + jitter * 0.7;
+    float3 delta = scaled - star_pos;
+    float dist_sq = dot(delta, delta);
+    float star_shape = smoothstep(0.18, 0.01, dist_sq);
+    if (star_shape <= 0.0) {
+        return float3(0.0);
+    }
+    float brightness = 0.35 + 0.65 * float((hash >> 10u) & 0x1Fu) * (1.0 / 31.0);
+    float twinkle = 0.85 + 0.15 * sin(light_globals.params.w * 2.2 + float(hash & 0xFFu));
+    float horizon_fade = smoothstep(0.02, 0.25, dir.y);
+    float3 tint = lerp(float3(0.75, 0.85, 1.0), float3(1.0, 0.90, 0.75), float((hash >> 18u) & 0xFu) * (1.0 / 15.0));
+    return tint * (star_shape * brightness * twinkle * horizon_fade * star_intensity * moon_mask * 1.4);
+}
+
+float3 evaluate_sky_full(float3 view_dir) {
+    float3 dir = normalize(view_dir);
+    float3 color = evaluate_sky_atmosphere(dir);
+    float horizon_mask = smoothstep(-0.03, 0.04, dir.y);
+
+    float3 sun_dir = normalize(light_globals.celestial_sun_direction.xyz);
+    float sun_vis = smoothstep(-0.08, 0.06, sun_dir.y) * horizon_mask;
+    if (sun_vis > 0.001) {
+        float cos_sun = dot(dir, sun_dir);
+        float sun_disc = smoothstep(0.9991, 0.99945, cos_sun);
+        float sun_halo = pow(saturate(cos_sun), 64.0) * 0.35 + pow(saturate(cos_sun), 8.0) * 0.08;
+        float3 sun_tint = lerp(float3(1.0, 0.55, 0.25), float3(1.0, 0.97, 0.90), smoothstep(0.0, 0.35, sun_dir.y));
+        color += sun_tint * ((sun_disc * 4.0 + sun_halo) * sun_vis);
+    }
+
+    float moon_mask = 1.0;
+    float3 moon_dir = normalize(light_globals.celestial_moon_direction.xyz);
+    float moon_vis = smoothstep(-0.08, 0.06, moon_dir.y) * horizon_mask;
+    if (moon_vis > 0.001) {
+        float cos_moon = dot(dir, moon_dir);
+        float moon_halo = pow(saturate(cos_moon), 48.0) * 0.12 * light_globals.celestial_moon_direction.w;
+        color += float3(0.55, 0.68, 0.92) * (moon_halo * moon_vis);
+
+        if (cos_moon > 0.9985) {
+            float3 ref_up = abs(moon_dir.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+            float3 moon_right = normalize(cross(ref_up, moon_dir));
+            float3 moon_up = cross(moon_dir, moon_right);
+            float moon_radius = 0.031;
+            float u = dot(dir - moon_dir, moon_right) / moon_radius;
+            float v = dot(dir - moon_dir, moon_up) / moon_radius;
+            float r2 = u * u + v * v;
+            if (r2 < 1.0) {
+                float3 local_normal = float3(u, v, sqrt(max(0.0, 1.0 - r2)));
+                float phase_angle = light_globals.sky_horizon.w * 6.2831853;
+                float3 lit_dir = normalize(float3(sin(phase_angle), 0.15, cos(phase_angle)));
+                float phase_lit = smoothstep(-0.08, 0.14, dot(local_normal, lit_dir));
+                float maria = 0.85 + 0.15 * sin(u * 6.5 + v * 4.2) * cos(u * 3.1 - v * 5.7);
+                float edge = smoothstep(1.0, 0.88, r2);
+                float3 moon_color = float3(0.86, 0.90, 0.98) * maria * (0.06 + 0.94 * phase_lit);
+                color = lerp(color, moon_color, edge * moon_vis);
+                moon_mask = 1.0 - edge * moon_vis;
+            }
+        }
+    }
+
+    color += evaluate_sky_stars(dir, light_globals.sky_zenith.w, moon_mask);
+    return color;
 }

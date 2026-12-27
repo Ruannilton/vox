@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use ash::vk;
 use vox_vpack::atmosphere::{BiomeAtmosphere, TINT_MULTIPLIER_LIMIT};
 
-use crate::biome_lookup::{BiomeColumnSource, biome_index_at_column};
+use crate::biome_lookup::BiomeLookup;
 use crate::vulkan::{GpuBuffer, GpuContext};
 
 pub(crate) const BIOME_MAP_TILES_PER_AXIS: i32 = 32;
@@ -49,7 +49,7 @@ pub(crate) enum BiomeMapUpdate {
 }
 
 struct BiomeMapBuilder {
-    source: BiomeColumnSource,
+    lookup: BiomeLookup,
     tones: Vec<[u32; 2]>,
     window_origin: Option<[i32; 2]>,
     stored: Vec<Option<[i32; 2]>>,
@@ -74,7 +74,7 @@ impl VoxelBiomeMap {
     pub(crate) fn create(
         gpu: &GpuContext,
         frames_in_flight: u32,
-        source: Option<BiomeColumnSource>,
+        lookup: Option<BiomeLookup>,
         atmospheres: &[BiomeAtmosphere],
     ) -> ash::prelude::VkResult<Self> {
         let mut map = Self {
@@ -88,13 +88,13 @@ impl VoxelBiomeMap {
         let has_atmosphere = atmospheres
             .iter()
             .any(|atmosphere| *atmosphere != BiomeAtmosphere::neutral(atmosphere.fog.base));
-        let Some(source) = source.filter(|_| has_atmosphere) else {
+        let Some(lookup) = lookup.filter(|_| has_atmosphere) else {
             return Ok(map);
         };
         if atmospheres.iter().any(changes_vegetation_tone) {
             map.create_buffers(gpu, frames_in_flight)?;
         }
-        let builder = BiomeMapBuilder::new(source, atmospheres);
+        let builder = BiomeMapBuilder::new(lookup, atmospheres);
         let shared = Arc::clone(&map.shared);
         let builds_tiles = map.buffer.is_some();
         map.worker = std::thread::Builder::new()
@@ -255,9 +255,9 @@ impl Drop for VoxelBiomeMap {
 }
 
 impl BiomeMapBuilder {
-    fn new(source: BiomeColumnSource, atmospheres: &[BiomeAtmosphere]) -> Self {
+    fn new(lookup: BiomeLookup, atmospheres: &[BiomeAtmosphere]) -> Self {
         Self {
-            source,
+            lookup,
             tones: atmospheres
                 .iter()
                 .map(|atmosphere| [pack_tone(atmosphere.grass), pack_tone(atmosphere.foliage)])
@@ -309,7 +309,7 @@ impl BiomeMapBuilder {
         Some(self.build_tile(coordinate))
     }
 
-    fn build_tile(&self, coordinate: [i32; 2]) -> BiomeTile {
+    fn build_tile(&mut self, coordinate: [i32; 2]) -> BiomeTile {
         let _zone = vox_tracy::zone_span("biome_map_build");
         let origin_texel = coordinate.map(|tile| tile * BIOME_MAP_TEXELS_PER_TILE);
         let samples: Vec<[u32; 2]> = (0..PADDED_SIDE * PADDED_SIDE)
@@ -332,7 +332,7 @@ impl BiomeMapBuilder {
         tile
     }
 
-    fn weights_around(&self, camera_block: [i32; 2]) -> BiomeWeights {
+    fn weights_around(&mut self, camera_block: [i32; 2]) -> BiomeWeights {
         let mut weights = BiomeWeights::new();
         let mut total = 0.0;
         for step_z in -BLEND_SAMPLE_RADIUS..=BLEND_SAMPLE_RADIUS {
@@ -343,11 +343,10 @@ impl BiomeMapBuilder {
                 if weight <= 0.0 {
                     continue;
                 }
-                let Some(biome) = biome_index_at_column(
-                    &self.source,
+                let Some(biome) = self.biome_at([
                     camera_block[0] + offset[0],
                     camera_block[1] + offset[1],
-                ) else {
+                ]) else {
                     continue;
                 };
                 total += weight;
@@ -363,13 +362,23 @@ impl BiomeMapBuilder {
         weights
     }
 
-    fn tone_at(&self, block: [i32; 2]) -> [u32; 2] {
-        biome_index_at_column(&self.source, block[0], block[1])
-            .and_then(|biome| self.tones.get(biome as usize).copied())
+    fn tone_at(&mut self, block: [i32; 2]) -> [u32; 2] {
+        self.biome_at(block)
+            .and_then(|biome| self.tones.get(usize::from(biome)).copied())
             .unwrap_or_else(|| [pack_tone([1.0; 3]); 2])
     }
 
-    fn nearest_known_tone(&self, previous: [i32; 2], coordinate: [i32; 2]) -> Option<[u32; 2]> {
+    fn biome_at(&mut self, block: [i32; 2]) -> Option<u16> {
+        self.lookup
+            .biome_at(block[0], block[1])
+            .and_then(|biome| u16::try_from(biome).ok())
+    }
+
+    fn nearest_known_tone(
+        &mut self,
+        previous: [i32; 2],
+        coordinate: [i32; 2],
+    ) -> Option<[u32; 2]> {
         let last = BIOME_MAP_TILES_PER_AXIS - 1;
         let nearest: [i32; 2] = std::array::from_fn(|axis| {
             coordinate[axis].clamp(previous[axis], previous[axis] + last)

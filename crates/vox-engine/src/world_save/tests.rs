@@ -736,6 +736,9 @@ fn save_player_and_clock_round_trip() {
     ecs.restore_player_pose(Vec3::new(10.5, -3.25, 7.0), Vec3::new(12.0, 45.0, 0.0));
     ecs.set_selected_block(2);
     ecs.world.resource_mut::<SimulationClock>().tick = 900;
+    ecs.world
+        .resource_mut::<crate::world_clock::WorldClock>()
+        .set_time_ticks(900, 3 * 72_000 + 66_000);
     ecs.world.resource_mut::<WasmFrameContext>().elapsed_seconds = 15.5;
     ecs.world
         .resource_mut::<crate::mob::MobSpawnerState>()
@@ -768,6 +771,22 @@ fn save_player_and_clock_round_trip() {
     assert_eq!(pose.rotation, Vec3::new(12.0, 45.0, 0.0));
     assert_eq!(restored.selected_block(), 2);
     assert_eq!(restored.world.resource::<SimulationClock>().tick, 900);
+    let restored_clock = restored.world.resource::<crate::world_clock::WorldClock>();
+    assert_eq!(restored_clock.day_index(900), 3);
+    assert!((restored_clock.day_fraction(900) - (22.0 / 24.0)).abs() < 1e-4);
+    drop(session);
+
+    let mut legacy_session = world.open(&full_names());
+    if let Some(simulation) = legacy_session.restored.simulation.as_mut() {
+        simulation.world_time_ticks = None;
+        simulation.world_day_length_ticks = None;
+    }
+    let mut legacy_ecs = EcsWorld::new();
+    legacy_ecs.spawn_player(Vec3::new(0.5, 80.0, 0.5), 640, 360, &config);
+    restore_ecs_state(&mut legacy_ecs, &legacy_session.restored, &block_names);
+    let legacy_clock = legacy_ecs.world.resource::<crate::world_clock::WorldClock>();
+    assert_eq!(legacy_clock.day_index(900), 0);
+    assert!((legacy_clock.day_fraction(900) - 0.375).abs() < 1e-4);
     assert_eq!(
         restored
             .world

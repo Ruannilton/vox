@@ -44,6 +44,10 @@ pub enum WorldCondition {
         min_y: i32,
         max_y: i32,
     },
+    TimeOfDay {
+        from: f32,
+        to: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,6 +112,7 @@ pub struct WorldConditionCatalog {
     conditions: Vec<WorldCondition>,
     block_rules_by_id: Vec<Option<CompiledBlockRules>>,
     has_support_rules: bool,
+    current_day_fraction: f32,
 }
 
 impl WorldConditionCatalog {
@@ -243,6 +248,25 @@ impl WorldConditionCatalog {
         &self.block_rules_by_id
     }
 
+    pub fn set_day_fraction(&mut self, day_fraction: f32) {
+        self.current_day_fraction = crate::world_clock::normalize_day_fraction(day_fraction);
+    }
+
+    pub fn evaluate_with_time(
+        &self,
+        condition_id: u32,
+        coord: [i32; 3],
+        mirror: &MirrorManager,
+        block_tags: &HashMap<u64, Vec<u32>>,
+        day_fraction: f32,
+    ) -> bool {
+        let _zone = vox_tracy::zone_span("world_condition_eval");
+        let Some(condition) = self.conditions.get(condition_id as usize) else {
+            return false;
+        };
+        eval_condition_node(condition, coord, mirror, block_tags, day_fraction)
+    }
+
     pub fn evaluate(
         &self,
         condition_id: u32,
@@ -250,11 +274,7 @@ impl WorldConditionCatalog {
         mirror: &MirrorManager,
         block_tags: &HashMap<u64, Vec<u32>>,
     ) -> bool {
-        let _zone = vox_tracy::zone_span("world_condition_eval");
-        let Some(condition) = self.conditions.get(condition_id as usize) else {
-            return false;
-        };
-        eval_condition_node(condition, coord, mirror, block_tags)
+        self.evaluate_with_time(condition_id, coord, mirror, block_tags, self.current_day_fraction)
     }
 
     pub fn check_placement(
@@ -374,6 +394,14 @@ pub fn parse_world_condition_json(
         let max_y = alt_obj.get("max_y").and_then(json_as_i64).unwrap_or(i32::MAX as i64) as i32;
         return Some(WorldCondition::AltitudeRange { min_y, max_y });
     }
+    if let Some(time_obj) = obj.get("time_of_day").and_then(Value::as_object) {
+        let from = time_obj.get("from").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        let to = time_obj.get("to").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+        return Some(WorldCondition::TimeOfDay {
+            from: from.clamp(0.0, 1.0),
+            to: to.clamp(0.0, 1.0),
+        });
+    }
     if obj.get("always").and_then(Value::as_bool) == Some(true) {
         return Some(WorldCondition::Always);
     }
@@ -385,16 +413,19 @@ fn eval_condition_node(
     coord: [i32; 3],
     mirror: &MirrorManager,
     block_tags: &HashMap<u64, Vec<u32>>,
+    day_fraction: f32,
 ) -> bool {
     match condition {
         WorldCondition::Always => true,
         WorldCondition::All(items) => items
             .iter()
-            .all(|item| eval_condition_node(item, coord, mirror, block_tags)),
+            .all(|item| eval_condition_node(item, coord, mirror, block_tags, day_fraction)),
         WorldCondition::Any(items) => items
             .iter()
-            .any(|item| eval_condition_node(item, coord, mirror, block_tags)),
-        WorldCondition::Not(inner) => !eval_condition_node(inner, coord, mirror, block_tags),
+            .any(|item| eval_condition_node(item, coord, mirror, block_tags, day_fraction)),
+        WorldCondition::Not(inner) => {
+            !eval_condition_node(inner, coord, mirror, block_tags, day_fraction)
+        }
         WorldCondition::BlockAtOffset {
             offset,
             block_id,
@@ -511,6 +542,18 @@ fn eval_condition_node(
             true
         }
         WorldCondition::AltitudeRange { min_y, max_y } => coord[1] >= *min_y && coord[1] <= *max_y,
+        WorldCondition::TimeOfDay { from, to } => time_of_day_in_range(day_fraction, *from, *to),
+    }
+}
+
+pub fn time_of_day_in_range(day_fraction: f32, from: f32, to: f32) -> bool {
+    let time = crate::world_clock::normalize_day_fraction(day_fraction);
+    let start = from.clamp(0.0, 1.0);
+    let end = to.clamp(0.0, 1.0);
+    if start <= end {
+        time >= start && time <= end
+    } else {
+        time >= start || time <= end
     }
 }
 
@@ -625,5 +668,31 @@ mod tests {
         let from_assets = WorldConditionCatalog::from_assets(&assets_json);
         assert_eq!(from_assets.blast_resistance(2), 6.0);
         assert_eq!(from_assets.blast_resistance(1), DEFAULT_BLAST_RESISTANCE);
+    }
+
+    #[test]
+    fn time_of_day_normal_and_midnight_wrap_intervals() {
+        let block_names = HashMap::new();
+        let mirror = MirrorManager::new(1, 1);
+        let block_tags = HashMap::new();
+
+        let wrap_json = serde_json::json!({ "time_of_day": { "from": 0.75, "to": 0.25 } });
+        let day_json = serde_json::json!({ "time_of_day": { "from": 0.25, "to": 0.75 } });
+        let wrap_cond = parse_world_condition_json(&wrap_json, &block_names).unwrap();
+        let day_cond = parse_world_condition_json(&day_json, &block_names).unwrap();
+
+        let mut catalog = WorldConditionCatalog::default();
+        let wrap_id = catalog.register_condition(wrap_cond);
+        let day_id = catalog.register_condition(day_cond);
+
+        assert!(catalog.evaluate_with_time(day_id, [0, 0, 0], &mirror, &block_tags, 0.50));
+        assert!(!catalog.evaluate_with_time(day_id, [0, 0, 0], &mirror, &block_tags, 0.00));
+        assert!(!catalog.evaluate_with_time(day_id, [0, 0, 0], &mirror, &block_tags, 0.90));
+
+        assert!(catalog.evaluate_with_time(wrap_id, [0, 0, 0], &mirror, &block_tags, 0.80));
+        assert!(catalog.evaluate_with_time(wrap_id, [0, 0, 0], &mirror, &block_tags, 0.00));
+        assert!(catalog.evaluate_with_time(wrap_id, [0, 0, 0], &mirror, &block_tags, 0.25));
+        assert!(!catalog.evaluate_with_time(wrap_id, [0, 0, 0], &mirror, &block_tags, 0.50));
+        assert!(!catalog.evaluate_with_time(wrap_id, [0, 0, 0], &mirror, &block_tags, 0.74));
     }
 }

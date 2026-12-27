@@ -7,6 +7,7 @@ use thiserror::Error;
 use tracing::info;
 use vox_vpack::atmosphere::{BiomeAtmosphere, compile_biome_atmospheres};
 use vox_vpack::particles::{ParticleCatalog, ParticleEmitter, ParticleError};
+use vox_vpack::mob_spawn_rules::{MobSpawnCatalog, MobSpawnRules};
 use vox_vpack::vegetation::{VegetationCatalog, VegetationRules};
 use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
@@ -48,6 +49,7 @@ pub struct VoxelBiomes {
     pub globals: BiomeGlobals,
     pub biomes: Vec<BiomeDefinition>,
     pub layers: Vec<BiomeNoiseLayer>,
+    pub names: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -103,6 +105,7 @@ pub struct VoxelAssets {
     pub particle_catalog: Arc<ParticleCatalog>,
     pub block_particle_emitters: Arc<std::collections::HashMap<u16, Vec<ParticleEmitter>>>,
     pub mob_particle_emitters: Arc<std::collections::HashMap<String, Vec<ParticleEmitter>>>,
+    pub mob_spawn_rules: Arc<MobSpawnRules>,
     pub wasm_modules: Vec<VpackWasmModule>,
     pub ecs_wasm_modules: Vec<VpackEcsWasmModule>,
     pub worldgen_modules: Vec<VpackWorldgenModule>,
@@ -230,11 +233,27 @@ impl VoxelAssets {
             &decoded.biome_generators,
         );
 
+        let mob_spawn_rules = MobSpawnRules::compile(
+            &decoded.mob_species,
+            &MobSpawnCatalog {
+                biome_names: &decoded.biome_names,
+                biome_count: decoded.biome_definitions.len(),
+                block_names: &decoded.block_names,
+                block_tags: &decoded.block_tags,
+            },
+        )
+        .map(Arc::new)
+        .map_err(|error| AssetsError::Validation {
+            path: target_path.clone(),
+            message: error.to_string(),
+        })?;
+
         let biomes = VoxelBiomes {
             loaded: true,
             globals: decoded.biome_globals,
             biomes: decoded.biome_definitions,
             layers: decoded.biome_noise_layers,
+            names: decoded.biome_names,
         };
 
         let mut block_prefabs_by_id: std::collections::HashMap<u32, Vec<VpackEntityPrefab>> =
@@ -319,6 +338,7 @@ impl VoxelAssets {
             particle_catalog: atmosphere.particles,
             block_particle_emitters: atmosphere.block_emitters,
             mob_particle_emitters: atmosphere.mob_emitters,
+            mob_spawn_rules,
             wasm_modules: decoded.wasm_modules,
             ecs_wasm_modules: decoded.ecs_wasm_modules,
             worldgen_modules: decoded.worldgen_modules,

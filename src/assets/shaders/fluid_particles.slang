@@ -89,7 +89,10 @@ void fluid_micro_mesh(
         float3 wp = p.position + right * offsets[c].x + up * offsets[c].y;
         v.clip_position = mul(push_constants.view_projection_matrix, float4(wp, 1.0));
         v.quad_uv = uvs[c];
-        v.color = float4(0.85, 0.94, 1.0, alpha * 0.65);
+        float3 light_tint = ((light_globals.counts.z & RENDER_FLAG_LIT) != 0u)
+            ? max(light_globals.sun_color.rgb + light_globals.sky_zenith.rgb * 0.6, float3(0.18))
+            : float3(1.0);
+        v.color = float4(float3(0.85, 0.94, 1.0) * light_tint, alpha * 0.65);
         verts[base_v + c] = v;
     }
     tris[base_t + 0u] = uint3(base_v + 0u, base_v + 1u, base_v + 2u);

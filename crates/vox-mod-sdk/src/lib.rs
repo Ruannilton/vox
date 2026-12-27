@@ -212,6 +212,7 @@ unsafe extern "C" {
     fn register_chunk_ticker(desc_ptr: u32);
     fn world_fluid_get(x: i32, y: i32, z: i32, out_ptr: u32) -> u32;
     fn world_fluid_add_mass(x: i32, y: i32, z: i32, fluid_id: u32, delta_mass: i32) -> i32;
+    fn world_time_of_day() -> f32;
     fn log_message(level: u32, msg_ptr: u32, msg_len: u32);
 }
 
@@ -439,6 +440,10 @@ unsafe fn register_edit_guard(_guard_id: u32, _event_kind: u32, _rules_ptr: u32,
 unsafe fn register_chunk_ticker(_desc_ptr: u32) {}
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn log_message(_level: u32, _msg_ptr: u32, _msg_len: u32) {}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn world_time_of_day() -> f32 {
+    0.375
+}
 
 pub trait PodField: Copy + 'static {}
 impl PodField for u8 {}
@@ -749,6 +754,14 @@ impl HasEntityTarget for RandomStructureTickMessage {
 impl ModMessage for RandomChunkTickMessage {
     const NAME: &'static str = MESSAGE_RANDOM_CHUNK_TICK;
 }
+pub fn world_time_of_day_now() -> f32 {
+    unsafe { world_time_of_day() }
+}
+
+impl ModMessage for DayPhaseChangedMessage {
+    const NAME: &'static str = MESSAGE_DAY_PHASE_CHANGED;
+}
+
 impl ModMessage for ChunkLoadedMessage {
     const NAME: &'static str = MESSAGE_CHUNK_LOADED;
 }

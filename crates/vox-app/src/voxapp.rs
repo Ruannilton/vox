@@ -109,6 +109,8 @@ impl VoxApp {
         let cursor_capture_desired = config.cli.replay_path.is_none();
         let active_feature_signature = config.config.render_features.topology_signature();
         let active_streaming_signature = config.config.streaming_pool_signature();
+        let mut ecs = EcsWorld::new();
+        ecs.configure_world_clock(&config.config, &config.cli);
         Self {
             cli: config.cli,
             config: config.config,
@@ -120,7 +122,7 @@ impl VoxApp {
             _log_guard: config.log_guard,
             ui_hud: UiHudState::new(),
             engine_state: None,
-            ecs: EcsWorld::new(),
+            ecs,
             camera_chunk_tracker: CameraChunkTracker::default(),
             last_snapshot: WorldSnapshotMeta::default(),
             peak_loaded_chunks: 0,
@@ -365,7 +367,7 @@ impl VoxApp {
             .unwrap_or_default();
         engine_state
             .voxel_engine
-            .restore_after_reload(preserved_edits, loaded_regions);
+            .restore_from_reload(preserved_edits, loaded_regions);
         #[cfg(debug_assertions)]
         if let Some(debug_api) = self.debug_api.as_ref() {
             debug_api.replace_world_port(engine_state.voxel_engine.debug_port());
@@ -591,7 +593,7 @@ impl VoxApp {
         };
         self.ui_hud
             .set_world_save_status(self.world_save.as_ref().map(WorldSaveController::status));
-        let day_fraction = self.ecs.world_clock().day_fraction();
+        let day_fraction = self.ecs.current_sky_state().day_fraction;
         let mut menu_actions = UiMenuActions::default();
         let mut selector_actions = UiSelectorActions::default();
         let allocator_guard = gpu.allocator.lock();
@@ -1631,6 +1633,7 @@ impl VoxApp {
                 engine_state.voxel_assets.biomes.globals.sea_level,
             ),
             atmosphere,
+            sky_state: self.ecs.current_sky_state(),
         };
 
         let recorded =

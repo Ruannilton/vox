@@ -151,9 +151,9 @@ test_vmod_structure_json_roundtrip :: proc(test_context: ^testing.T) {
 
 @(test)
 test_vpack_struct_layout_contracts :: proc(test_context: ^testing.T) {
-	testing.expect_value(test_context, int(VPCK_VERSION), 14)
-	testing.expect_value(test_context, VPACK_SECTION_COUNT, 50)
-	testing.expect_value(test_context, size_of(VpackHeader), 1172)
+	testing.expect_value(test_context, int(VPCK_VERSION), 15)
+	testing.expect_value(test_context, VPACK_SECTION_COUNT, 51)
+	testing.expect_value(test_context, size_of(VpackHeader), 1224)
 	testing.expect_value(test_context, size_of(BiomeDefinition), 80)
 	testing.expect_value(test_context, int(offset_of(BiomeDefinition, packed_structures)), 44)
 	testing.expect_value(test_context, size_of(StructureDefinition), 64)
@@ -501,4 +501,36 @@ test_vpack_text_rules_roundtrip :: proc(test_context: ^testing.T) {
 	testing.expect_value(test_context, decoded.vegetation_rules[1].value, `{"block":"core:rose","name":"core:rose"}`)
 	testing.expect_value(test_context, decoded.biome_properties[0].key, "core:prado")
 	testing.expect_value(test_context, decoded.particle_effects[0].value, `{"size":0.1}`)
+}
+
+@(test)
+test_vpack_v14_biome_names_roundtrip :: proc(test_context: ^testing.T) {
+	mip0 := make([]u8, 4 * 4 * 4)
+	defer delete(mip0)
+	mip_chain := texture_mip_chain_generate(mip0, 4, 4, 1, 0, true)
+	defer texture_mip_chain_destroy(&mip_chain)
+
+	source := VpackData {
+		block_names         = []string{"core:air"},
+		block_registry      = []BlockDefinition{{}},
+		block_physics       = []PhysicsDefinition{{}},
+		mesh_templates      = []MeshTemplate{{}},
+		sparse_descriptors  = []SparseTemplateDescriptor{{}},
+		emitter_definitions = []LightEmitterDefinition{{}},
+		biome_definitions   = []BiomeDefinition{{}, {}},
+		biome_names         = []string{"core:planicies", "core:planicies 2"},
+		texture_mip_chain   = mip_chain,
+	}
+
+	encoded, encode_error := vpack_encode(&source)
+	testing.expect_value(test_context, encode_error, "")
+	defer delete(encoded)
+
+	decoded, decode_error := vpack_decode(encoded)
+	testing.expect_value(test_context, decode_error, "")
+	defer vpack_data_destroy(&decoded)
+
+	testing.expect_value(test_context, len(decoded.biome_names), 2)
+	testing.expect_value(test_context, decoded.biome_names[0], "core:planicies")
+	testing.expect_value(test_context, decoded.biome_names[1], "core:planicies 2")
 }

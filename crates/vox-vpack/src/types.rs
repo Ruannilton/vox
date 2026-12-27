@@ -109,7 +109,8 @@ pub const VPCK_VERSION_V10: u32 = 10;
 pub const VPCK_VERSION_V11: u32 = 11;
 pub const VPCK_VERSION_V12: u32 = 12;
 pub const VPCK_VERSION_V13: u32 = 13;
-pub const VPCK_VERSION: u32 = 14;
+pub const VPCK_VERSION_V14: u32 = 14;
+pub const VPCK_VERSION: u32 = 15;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
 pub const VPACK_SECTION_COUNT_V2: usize = 27;
@@ -124,7 +125,8 @@ pub const VPACK_SECTION_COUNT_V10: usize = 44;
 pub const VPACK_SECTION_COUNT_V11: usize = 46;
 pub const VPACK_SECTION_COUNT_V12: usize = 47;
 pub const VPACK_SECTION_COUNT_V13: usize = 48;
-pub const VPACK_SECTION_COUNT: usize = 50;
+pub const VPACK_SECTION_COUNT_V14: usize = 49;
+pub const VPACK_SECTION_COUNT: usize = 51;
 pub const VPACK_HEADER_BYTES_V2: usize = 772;
 pub const VPACK_HEADER_BYTES_V3: usize = 792;
 pub const VPACK_HEADER_BYTES_V4: usize = 860;
@@ -137,7 +139,8 @@ pub const VPACK_HEADER_BYTES_V10: usize = 1096;
 pub const VPACK_HEADER_BYTES_V11: usize = 1132;
 pub const VPACK_HEADER_BYTES_V12: usize = 1152;
 pub const VPACK_HEADER_BYTES_V13: usize = 1172;
-pub const VPACK_HEADER_BYTES: usize = 1208;
+pub const VPACK_HEADER_BYTES_V14: usize = 1188;
+pub const VPACK_HEADER_BYTES: usize = 1224;
 
 pub const MAX_FLUID_ID: usize = 255;
 // bit 0 = OCEAN_DEFAULT | bit 1 = EXTINGUISH_FIRE | bit 2 = DAMAGING | bit 3 = WAVE_ANIMATION

@@ -18,6 +18,7 @@ use crate::mob::{
 };
 use crate::physics::PhysicsRayResult;
 use crate::tick_schedule::SimulationClock;
+use crate::world_clock::WorldClock;
 use crate::voxel_engine::{WorldSnapshotMeta, chunk_coordinate_from_world};
 
 pub struct MainView<'a> {
@@ -59,11 +60,19 @@ fn status_reply(view: &MainView<'_>) -> Value {
     let process = sample_process_memory_bytes().map(|(working_set, private)| {
         json!({ "working_set_bytes": working_set, "private_bytes": private })
     });
+    let simulation_tick = world.resource::<SimulationClock>().tick;
+    let world_clock = world.resource::<WorldClock>();
+    let day_fraction = world_clock.day_fraction(simulation_tick);
+    let day_index = world_clock.day_index(simulation_tick);
+    let day_phase = world_clock.day_phase(simulation_tick).label();
     json!({
         "version": view.engine_version,
         "uptime_seconds": view.uptime.as_secs_f64(),
         "frame": view.frame,
-        "tick": world.resource::<SimulationClock>().tick,
+        "tick": simulation_tick,
+        "day_fraction": day_fraction,
+        "day_index": day_index,
+        "day_phase": day_phase,
         "frame_milliseconds": f64::from(time.last_frame_delta_seconds) * 1000.0,
         "gpu_milliseconds": view.gpu_milliseconds,
         "entity_count": world.entity_count(),

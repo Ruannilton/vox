@@ -14,14 +14,15 @@ use crate::types::{
     TemplateMeshlet, TextureMipChain, TextureMipLevelInfo, VPACK_HEADER_BYTES,
     VPACK_HEADER_BYTES_V2, VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4, VPACK_HEADER_BYTES_V5,
     VPACK_HEADER_BYTES_V6, VPACK_HEADER_BYTES_V7, VPACK_HEADER_BYTES_V8, VPACK_HEADER_BYTES_V9,
-    VPACK_HEADER_BYTES_V10, VPACK_HEADER_BYTES_V11, VPACK_HEADER_BYTES_V12,
-    VPACK_HEADER_BYTES_V13, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V13,
-    VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPACK_SECTION_COUNT_V4, VPACK_SECTION_COUNT_V5,
-    VPACK_SECTION_COUNT_V6, VPACK_SECTION_COUNT_V7, VPACK_SECTION_COUNT_V8, VPACK_SECTION_COUNT_V9,
-    VPACK_SECTION_COUNT_V10, VPACK_SECTION_COUNT_V11, VPACK_SECTION_COUNT_V12, VPCK_MAGIC,
-    VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3, VPCK_VERSION_V4, VPCK_VERSION_V5,
-    VPCK_VERSION_V6, VPCK_VERSION_V7, VPCK_VERSION_V8, VPCK_VERSION_V9, VPCK_VERSION_V10,
-    VPCK_VERSION_V11, VPCK_VERSION_V12, VPCK_VERSION_V13,
+    VPACK_HEADER_BYTES_V10, VPACK_HEADER_BYTES_V11, VPACK_HEADER_BYTES_V12, VPACK_HEADER_BYTES_V13,
+    VPACK_HEADER_BYTES_V14, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3,
+    VPACK_SECTION_COUNT_V4, VPACK_SECTION_COUNT_V5, VPACK_SECTION_COUNT_V6, VPACK_SECTION_COUNT_V7,
+    VPACK_SECTION_COUNT_V8, VPACK_SECTION_COUNT_V9, VPACK_SECTION_COUNT_V10,
+    VPACK_SECTION_COUNT_V11, VPACK_SECTION_COUNT_V12, VPACK_SECTION_COUNT_V13,
+    VPACK_SECTION_COUNT_V14, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3,
+    VPCK_VERSION_V4, VPCK_VERSION_V5, VPCK_VERSION_V6, VPCK_VERSION_V7, VPCK_VERSION_V8,
+    VPCK_VERSION_V9, VPCK_VERSION_V10, VPCK_VERSION_V11, VPCK_VERSION_V12, VPCK_VERSION_V13,
+    VPCK_VERSION_V14,
 };
 use crate::vmod::has_wasm_magic;
 
@@ -79,8 +80,9 @@ pub enum VpackSectionId {
     FluidDefinitions = 45,
     WfcRules = 46,
     VegetationRules = 47,
-    BiomeProperties = 48,
-    ParticleEffects = 49,
+    BiomeNames = 48,
+    BiomeProperties = 49,
+    ParticleEffects = 50,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -296,6 +298,7 @@ pub struct VpackData {
     pub worldgen_modules: Vec<VpackWorldgenModule>,
     pub worldgen_config: VpackWorldgenConfig,
     pub biome_generators: Vec<String>,
+    pub biome_names: Vec<String>,
     pub biome_custom_params: Vec<u8>,
     pub worldgen_graphs: Vec<VpackWorldgenGraph>,
     pub ecs_wasm_modules: Vec<VpackEcsWasmModule>,
@@ -416,7 +419,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         has_v11_fields,
         has_v12_fields,
         has_v13_fields,
-        has_v14_fields,
+        has_v15_fields,
     ) = match declared_version {
         VPCK_VERSION_V2 => (
             VPACK_HEADER_BYTES_V2,
@@ -598,6 +601,21 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             false,
         ),
+        VPCK_VERSION_V14 => (
+            VPACK_HEADER_BYTES_V14,
+            VPACK_SECTION_COUNT_V14,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
+        ),
         _ => (
             VPACK_HEADER_BYTES,
             VPACK_SECTION_COUNT,
@@ -708,7 +726,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     } else {
         0
     };
-    let particle_effect_count = if has_v14_fields {
+    let particle_effect_count = if has_v15_fields {
         cursor.read_u32()?
     } else {
         0
@@ -818,6 +836,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         VPCK_VERSION_V11 => VPACK_HEADER_BYTES_V11,
         VPCK_VERSION_V12 => VPACK_HEADER_BYTES_V12,
         VPCK_VERSION_V13 => VPACK_HEADER_BYTES_V13,
+        VPCK_VERSION_V14 => VPACK_HEADER_BYTES_V14,
         _ => VPACK_HEADER_BYTES,
     };
     let biome_globals_bytes: u64 = if header.version < VPCK_VERSION_V5 {
@@ -1241,6 +1260,14 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             })
             .collect()
     };
+    let biome_names = if header.version < VPCK_VERSION_V14 {
+        Vec::new()
+    } else {
+        decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::BiomeNames),
+            header.biome_count as usize,
+        )?
+    };
     let biome_properties = if header.version < VPCK_VERSION {
         Vec::new()
     } else {
@@ -1431,6 +1458,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         worldgen_modules,
         worldgen_config,
         biome_generators,
+        biome_names,
         biome_custom_params,
         worldgen_graphs,
         ecs_wasm_modules,
@@ -1808,7 +1836,7 @@ mod tests {
     fn minimal_pack(version: u32, header_bytes: usize, section_count: usize) -> Vec<u8> {
         let count_fields = match version {
             VPCK_VERSION => 36,
-            VPCK_VERSION_V13 => 35,
+            VPCK_VERSION_V13 | VPCK_VERSION_V14 => 35,
             _ => 34,
         };
         let mut payloads = vec![Vec::new(); section_count];
@@ -1833,9 +1861,18 @@ mod tests {
             payloads[VpackSectionId::VegetationRules as usize] =
                 string_table(&["core:rose", r#"{"name":"core:rose"}"#]);
         }
+        if version >= VPCK_VERSION {
+            payloads[VpackSectionId::BiomeDefinitions as usize] =
+                vec![0; size_of::<BiomeDefinition>()];
+            payloads[VpackSectionId::BiomeGenerators as usize] = string_table(&[""]);
+            payloads[VpackSectionId::BiomeNames as usize] = string_table(&["core:planicies"]);
+        }
 
         let mut counts = vec![0u32; count_fields];
         counts[1] = 1;
+        if version >= VPCK_VERSION {
+            counts[12] = 1;
+        }
         counts[33] = 1;
         if version >= VPCK_VERSION_V13 {
             counts[34] = 1;
@@ -1874,7 +1911,7 @@ mod tests {
     #[test]
     fn decode_biome_properties_and_particle_effects_from_current_version() {
         let raw_bytes = minimal_pack(VPCK_VERSION, VPACK_HEADER_BYTES, VPACK_SECTION_COUNT);
-        let decoded = decode_vpack(&raw_bytes).expect("v14 deve decodificar");
+        let decoded = decode_vpack(&raw_bytes).expect("v15 deve decodificar");
         assert_eq!(decoded.biome_properties[0].name, "core:prado");
         assert_eq!(
             decoded.biome_properties[0].json_source,
@@ -1885,13 +1922,13 @@ mod tests {
     }
 
     #[test]
-    fn decode_vegetation_rules_from_version_13() {
+    fn decode_vegetation_rules_and_biome_names_from_version_14() {
         let raw_bytes = minimal_pack(
-            VPCK_VERSION_V13,
-            VPACK_HEADER_BYTES_V13,
-            VPACK_SECTION_COUNT_V13,
+            VPCK_VERSION_V14,
+            VPACK_HEADER_BYTES_V14,
+            VPACK_SECTION_COUNT_V14,
         );
-        let decoded = decode_vpack(&raw_bytes).expect("v13 deve decodificar");
+        let decoded = decode_vpack(&raw_bytes).expect("v14 deve decodificar");
         assert_eq!(
             decoded.vegetation_rules,
             vec![VpackVegetationRule {
@@ -1899,9 +1936,22 @@ mod tests {
                 json_source: r#"{"name":"core:rose"}"#.to_owned(),
             }]
         );
+        assert_eq!(decoded.biome_names, vec!["core:planicies".to_owned()]);
         assert_eq!(decoded.wfc_rules.len(), 1);
         assert!(decoded.biome_properties.is_empty());
         assert!(decoded.particle_effects.is_empty());
+    }
+
+    #[test]
+    fn decode_version_13_without_biome_names() {
+        let raw_bytes = minimal_pack(
+            VPCK_VERSION_V13,
+            VPACK_HEADER_BYTES_V13,
+            VPACK_SECTION_COUNT_V13,
+        );
+        let decoded = decode_vpack(&raw_bytes).expect("v13 deve continuar abrindo");
+        assert!(decoded.biome_names.is_empty());
+        assert_eq!(decoded.vegetation_rules.len(), 1);
     }
 
     #[test]

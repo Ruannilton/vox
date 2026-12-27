@@ -2,7 +2,6 @@ import common;
 import lib.sky_exposure_common;
 import lib.atmospheric_fog;
 import lib.clouds_common;
-import lib.sky;
 
 static const float CLOUD_EXTINCTION       = 0.16;
 static const float CLOUD_OPAQUE_LIMIT     = 0.02;

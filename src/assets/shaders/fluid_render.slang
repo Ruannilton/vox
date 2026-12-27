@@ -24,8 +24,6 @@ static const float FLUID_MAX_SURFACE_ALPHA = 0.95;
 static const float FLUID_SHALLOW_TINT_SCALE = 1.3;
 static const float FLUID_SKY_REFLECTION_SCALE = 0.35;
 static const float FLUID_DEEP_TINT_SCALE = 0.6;
-static const float FLUID_AMBIENT_SCALE = 1.15;
-static const float FLUID_DIRECT_SCALE = 0.6;
 static const float3 FLUID_FOAM_COLOR = float3(0.45, 0.88, 0.96);
 
 static const float FLUID_FULL_CELL_HEIGHT = 0.88;
@@ -656,12 +654,21 @@ WboitOutput shade_fluid(FluidVertex input) {
     bool is_lit = (light_globals.counts.z & RENDER_FLAG_LIT) != 0u;
     float sky_exposure = sky_exposure_at_surface(input.world_position, normal);
     float3 sun_light = light_globals.sun_color.rgb * cloud_shadow(input.world_position);
-    float3 ambient_light = lerp(light_globals.sky_horizon.rgb, light_globals.sky_zenith.rgb, 0.5);
-    float3 surface_light = is_lit
-        ? ambient_light * FLUID_AMBIENT_SCALE + sun_light * (FLUID_DIRECT_SCALE * ndotl)
-        : float3(0.40 + 0.60 * ndotl);
-    float3 sky_reflect = light_globals.visible_horizon.rgb;
-    float3 color = lerp(base_color * surface_light, sky_reflect, fresnel * FLUID_SKY_REFLECTION_SCALE)
+    float3 sky_reflect = light_globals.sky_tint.rgb * pbr_sky_environment_reflection(
+        reflect(-view_dir, normal),
+        sun_dir,
+        light_globals.sun_color.rgb,
+        light_globals.sky_horizon.rgb,
+        light_globals.sky_zenith.rgb,
+        roughness);
+    float3 sky_ambient = lerp(
+        light_globals.sky_horizon.rgb,
+        light_globals.sky_zenith.rgb,
+        normal.y * 0.5 + 0.5);
+    float3 water_lit = is_lit
+        ? base_color * (sky_ambient * 0.85 + sun_light * (0.60 * ndotl))
+        : base_color;
+    float3 color = lerp(water_lit, sky_reflect, fresnel * FLUID_SKY_REFLECTION_SCALE)
         + sun_light * (ggx * fresnel * ndotl * 0.25)
         + definition.emission_rgb;
 

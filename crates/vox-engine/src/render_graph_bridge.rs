@@ -160,6 +160,7 @@ pub struct WorldFrameInput<'a> {
     pub subvoxel_instances: &'a [crate::voxel_types::SubvoxelRenderInstance],
     pub camera_fluid_state: [f32; 4],
     pub atmosphere: AtmosphereFrame,
+    pub sky_state: crate::world_clock::SkyState,
 }
 
 impl RenderTargets {
@@ -444,7 +445,12 @@ where
     if has_world {
         input.voxel_rt.check_camera_cut(input.camera_position);
     }
-    if (input.edit_job_count > 0 || input.atmosphere.light_jumped) && gi_wavefront_active {
+    if input.edit_job_count > 0 && gi_wavefront_active {
+        input.voxel_rt.invalidate_history();
+    }
+
+    let sky_change_rate = input.surface_cache.update_sky_state(input.sky_state);
+    if sky_change_rate >= 0.99 && input.surface_cache.did_reset_for_sky_jump() {
         input.voxel_rt.invalidate_history();
     }
 
@@ -461,6 +467,8 @@ where
         input.render_extent,
         input.tick,
         input.current_time_seconds,
+        input.sky_state,
+        sky_change_rate,
         input.dynamic_voxel_lights,
         &input.atmosphere,
     );

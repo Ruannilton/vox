@@ -15,9 +15,6 @@ pub const BRICKS_PER_CHUNK: u64 = 1024;
 pub const WORK_QUEUE_STATE_WORDS: u32 = 8;
 pub const COARSE_REGIONS_PER_CHUNK: u64 = 64;
 pub const COARSE_WORK_QUEUE_STATE_WORDS: u32 = 8;
-pub const DAY_LENGTH_MINUTES_DEFAULT: u32 = 20;
-pub const DAY_LENGTH_MINUTES_MIN: u32 = 5;
-pub const DAY_LENGTH_MINUTES_MAX: u32 = 120;
 pub const CLOUD_HEIGHT_DEFAULT: u32 = 288;
 pub const CLOUD_HEIGHT_MIN: u32 = 64;
 pub const CLOUD_HEIGHT_MAX: u32 = 1024;
@@ -30,7 +27,6 @@ pub const CLOUD_COVERAGE_MAX: u32 = 90;
 pub const CLOUD_SPEED_DEFAULT: u32 = 72;
 pub const CLOUD_SPEED_MIN: u32 = 0;
 pub const CLOUD_SPEED_MAX: u32 = 600;
-pub(crate) const FIXED_TIME_CYCLE: &str = "cycle";
 pub const SURFACE_CACHE_RAY_BUDGET_DEFAULT: u32 = 200_000;
 pub const SURFACE_CACHE_RAY_BUDGET_MIN: u32 = 32_768;
 pub const SURFACE_CACHE_RAY_BUDGET_MAX: u32 = 524_288;
@@ -52,6 +48,9 @@ const SUBVOXEL_HASH_CAPACITY: u64 = 65_536;
 
 pub const AUTOSAVE_MINUTES_DEFAULT: u32 = 5;
 pub const AUTOSAVE_MINUTES_MAX: u32 = 60;
+pub const WORLD_DAY_LENGTH_MINUTES_DEFAULT: u32 = 20;
+pub const WORLD_DAY_LENGTH_MINUTES_MIN: u32 = 5;
+pub const WORLD_DAY_LENGTH_MINUTES_MAX: u32 = 120;
 
 const SURFACE_CACHE_PERSISTENT_ESTIMATE_BYTES: u64 = 26_738_688;
 
@@ -548,12 +547,12 @@ pub struct Config {
     pub subvoxel_render_radius: u32,
     pub subvoxel_exact_collider_rebuild_budget: u32,
     pub autosave_minutes: u32,
-    pub day_length_minutes: u32,
+    pub world_day_length_minutes: u32,
+    pub world_fixed_time: Option<f32>,
     pub cloud_height: u32,
     pub cloud_thickness: u32,
     pub cloud_coverage: u32,
     pub cloud_speed: u32,
-    pub fixed_time: Option<f32>,
 }
 
 #[derive(Debug, Error)]
@@ -638,12 +637,12 @@ impl Default for Config {
             subvoxel_render_radius: SUBVOXEL_RENDER_RADIUS_DEFAULT,
             subvoxel_exact_collider_rebuild_budget: SUBVOXEL_EXACT_COLLIDER_REBUILD_BUDGET_DEFAULT,
             autosave_minutes: AUTOSAVE_MINUTES_DEFAULT,
-            day_length_minutes: DAY_LENGTH_MINUTES_DEFAULT,
+            world_day_length_minutes: WORLD_DAY_LENGTH_MINUTES_DEFAULT,
+            world_fixed_time: None,
             cloud_height: CLOUD_HEIGHT_DEFAULT,
             cloud_thickness: CLOUD_THICKNESS_DEFAULT,
             cloud_coverage: CLOUD_COVERAGE_DEFAULT,
             cloud_speed: CLOUD_SPEED_DEFAULT,
-            fixed_time: None,
         };
         configuration.requested_distances = configuration.current_distances();
         configuration
@@ -1249,6 +1248,63 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
             configuration.quality_selected_by_player = true;
         }
 
+        if section == "world" {
+            match key {
+                "day_length_minutes" => {
+                    configuration.world_day_length_minutes =
+                        parse_u32_value(value_raw, path, line_index, "[world] day_length_minutes")?;
+                }
+                "fixed_time" => {
+                    configuration.world_fixed_time = if value_raw.is_empty() {
+                        None
+                    } else {
+                        let parsed = value_raw.parse::<f32>().map_err(|_| {
+                            ConfigError::Invalid(format!(
+                                "{}:{}: valor malformado '{}' para '[world] fixed_time'",
+                                path,
+                                line_index + 1,
+                                value_raw
+                            ))
+                        })?;
+                        if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+                            return Err(ConfigError::Invalid(format!(
+                                "{}:{}: '[world] fixed_time' = {} fora do intervalo valido 0.0..=1.0",
+                                path,
+                                line_index + 1,
+                                parsed
+                            )));
+                        }
+                        Some(if parsed == 1.0 { 0.0 } else { parsed })
+                    };
+                }
+                "cloud_height" => {
+                    configuration.cloud_height =
+                        parse_u32_value(value_raw, path, line_index, "[world] cloud_height")?;
+                }
+                "cloud_thickness" => {
+                    configuration.cloud_thickness =
+                        parse_u32_value(value_raw, path, line_index, "[world] cloud_thickness")?;
+                }
+                "cloud_coverage" => {
+                    configuration.cloud_coverage =
+                        parse_u32_value(value_raw, path, line_index, "[world] cloud_coverage")?;
+                }
+                "cloud_speed" => {
+                    configuration.cloud_speed =
+                        parse_u32_value(value_raw, path, line_index, "[world] cloud_speed")?;
+                }
+                _ => {
+                    warn!(
+                        "{}:{}: chave desconhecida '[world] {}'; ignorada",
+                        path,
+                        line_index + 1,
+                        key
+                    );
+                }
+            }
+            continue;
+        }
+
         if section == "occlusion" {
             match key {
                 "hiz" => {
@@ -1458,10 +1514,6 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
                 parse_bool_value(value_raw, path, line_index, &full_key)?;
             continue;
         }
-        if full_key == "world.fixed_time" {
-            configuration.fixed_time = parse_fixed_time(value_raw, path, line_index)?;
-            continue;
-        }
         if full_key == "streaming.auto_fit_memory" {
             configuration.auto_fit_memory =
                 parse_bool_value(value_raw, path, line_index, &full_key)?;
@@ -1502,11 +1554,6 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
             "compute.batches_in_flight" => &mut configuration.batches_in_flight,
             "sync.frames_in_flight" => &mut configuration.frames_in_flight,
             "save.autosave_minutes" => &mut configuration.autosave_minutes,
-            "world.day_length_minutes" => &mut configuration.day_length_minutes,
-            "world.cloud_height" => &mut configuration.cloud_height,
-            "world.cloud_thickness" => &mut configuration.cloud_thickness,
-            "world.cloud_coverage" => &mut configuration.cloud_coverage,
-            "world.cloud_speed" => &mut configuration.cloud_speed,
             _ => {
                 warn!(
                     "{}:{}: chave desconhecida '[{}] {}'; ignorada",
@@ -1555,12 +1602,6 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         )));
     }
     for (key, value, minimum, maximum) in [
-        (
-            "day_length_minutes",
-            configuration.day_length_minutes,
-            DAY_LENGTH_MINUTES_MIN,
-            DAY_LENGTH_MINUTES_MAX,
-        ),
         (
             "cloud_height",
             configuration.cloud_height,
@@ -1652,6 +1693,24 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         return Err(ConfigError::Invalid(format!(
             "save.autosave_minutes = {} fora do intervalo valido 0..{}",
             configuration.autosave_minutes, AUTOSAVE_MINUTES_MAX
+        )));
+    }
+    if !(WORLD_DAY_LENGTH_MINUTES_MIN..=WORLD_DAY_LENGTH_MINUTES_MAX)
+        .contains(&configuration.world_day_length_minutes)
+    {
+        return Err(ConfigError::Invalid(format!(
+            "world.day_length_minutes = {} fora do intervalo valido {}..{}",
+            configuration.world_day_length_minutes,
+            WORLD_DAY_LENGTH_MINUTES_MIN,
+            WORLD_DAY_LENGTH_MINUTES_MAX
+        )));
+    }
+    if let Some(fixed_time) = configuration.world_fixed_time
+        && (!fixed_time.is_finite() || !(0.0..=1.0).contains(&fixed_time))
+    {
+        return Err(ConfigError::Invalid(format!(
+            "world.fixed_time = {} fora do intervalo valido 0.0..=1.0",
+            fixed_time
         )));
     }
     if configuration.frames_in_flight < 2 || configuration.frames_in_flight > MAX_FRAMES_IN_FLIGHT {
@@ -2136,10 +2195,6 @@ pub(crate) fn particle_mode_name(mode: ParticleMode) -> &'static str {
     }
 }
 
-pub(crate) fn fixed_time_text(fixed_time: Option<f32>) -> String {
-    fixed_time.map_or_else(|| FIXED_TIME_CYCLE.to_owned(), |fraction| fraction.to_string())
-}
-
 fn adopt_matching_preset_graphics(features: &mut RenderFeatureSettings) {
     let matching = RENDER_QUALITY_PRESETS
         .into_iter()
@@ -2190,22 +2245,6 @@ fn parse_particle_mode(
         "full" => Ok(ParticleMode::Full),
         _ => Err(malformed_value(path, line_index, value_raw, "[graphics] particles")),
     }
-}
-
-fn parse_fixed_time(
-    value_raw: &str,
-    path: &str,
-    line_index: usize,
-) -> Result<Option<f32>, ConfigError> {
-    if value_raw.is_empty() || value_raw == FIXED_TIME_CYCLE {
-        return Ok(None);
-    }
-    value_raw
-        .parse::<f32>()
-        .ok()
-        .filter(|fraction| (0.0..=1.0).contains(fraction))
-        .map(Some)
-        .ok_or_else(|| malformed_value(path, line_index, value_raw, "[world] fixed_time"))
 }
 
 fn malformed_value(path: &str, line_index: usize, value_raw: &str, key_label: &str) -> ConfigError {
@@ -2658,8 +2697,8 @@ mod tests {
         assert_eq!(explicit.render_features.clouds, CloudMode::Simple);
         assert!(!explicit.render_features.ground_fog);
         assert_eq!(explicit.render_features.particles, ParticleMode::Low);
-        assert_eq!(explicit.day_length_minutes, 40);
-        assert_eq!(explicit.fixed_time, Some(0.5));
+        assert_eq!(explicit.world_day_length_minutes, 40);
+        assert_eq!(explicit.world_fixed_time, Some(0.5));
 
         let low = Config::parse_from_str(
             "[lighting]\nmode=lit\nshadows=off\nao=voxel_corner\ndirect_mode=grid_direct\ngi_mode=off\ngi_bounce_shadows=false\n",

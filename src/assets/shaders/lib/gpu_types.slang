@@ -593,12 +593,11 @@ struct LightGlobals {
     uint4  entity_grid_dims;
     uint4  viewport_and_frame;
     float4 distance_fog;
-    float4 sun_disc_direction;
-    float4 moon_direction_and_phase;
-    float4 sky_axis_and_day_fraction;
-    float4 sky_effects;
-    float4 visible_zenith;
-    float4 visible_horizon;
+    float4 celestial_sun_direction;
+    float4 celestial_moon_direction;
+    float4 sky_glow_color;
+    float4 ambient_ground;
+    float4 sky_tint;
     float4 fog_color_density;
     float4 fog_height_params;
     float4 water_tint;

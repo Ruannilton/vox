@@ -5,10 +5,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 ## Estado
 
 - **Responsável**: Claude
-- **Branch**: `claude/project-thread-lobe0s` (as cinco features na mesma branch, a pedido do Ruan)
+- **Branch**: `claude/project-thread-lobe0s` (as quatro features na mesma branch, a pedido do Ruan)
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: terminar o código e compilar
-- **Bloqueios e achados**: Consulta de bioma vem de `biome_lookup.rs` (`MBS-01`, branch `claude/project-thread-afeiep`). Build só depois de todo o código escrito; a conferência no jogo é manual, pelo Ruan.
+- **Próximo passo**: falta compilar e testar o código já juntado com a `main` 0.1.168 (com o Ruan), conferir no jogo e medir (Tracy, `0 VUIDs`, custo de GPU)
+- **Bloqueios e achados**: Código completo. Tons são multiplicadores de 0 a 2 (1 = neutro), no `.vpack` v15. Pipeline de geração próprio de um mod (sem paridade na CPU) fica sem tom por bioma.
 
 ## Regras de Execução
 

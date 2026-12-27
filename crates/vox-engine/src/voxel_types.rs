@@ -311,18 +311,17 @@ pub struct LightGlobals {
     pub entity_grid_dims: [u32; 4],
     pub viewport_and_frame: [u32; 4],
     pub distance_fog: [f32; 4],
+    pub celestial_sun_direction: [f32; 4],
+    pub celestial_moon_direction: [f32; 4],
+    pub sky_glow_color: [f32; 4],
+    pub ambient_ground: [f32; 4],
     pub atmosphere: AtmosphereGlobals,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct AtmosphereGlobals {
-    pub sun_disc_direction: [f32; 4],
-    pub moon_direction_and_phase: [f32; 4],
-    pub sky_axis_and_day_fraction: [f32; 4],
-    pub sky_effects: [f32; 4],
-    pub visible_zenith: [f32; 4],
-    pub visible_horizon: [f32; 4],
+    pub sky_tint: [f32; 4],
     pub fog_color_density: [f32; 4],
     pub fog_height_params: [f32; 4],
     pub water_tint: [f32; 4],
@@ -916,8 +915,11 @@ mod tests {
         assert_eq!(size_of::<TemplateMeshlet>(), 48);
         assert_eq!(size_of::<HeavyWorkItem>(), 12);
         assert_eq!(size_of::<LightJob>(), 16);
-        assert_eq!(size_of::<LightGlobals>(), 432);
-        assert_eq!(size_of::<AtmosphereGlobals>(), 240);
+        assert_eq!(size_of::<LightGlobals>(), 416);
+        assert_eq!(size_of::<AtmosphereGlobals>(), 160);
+        assert_eq!(offset_of!(LightGlobals, celestial_sun_direction), 192);
+        assert_eq!(offset_of!(LightGlobals, ambient_ground), 240);
+        assert_eq!(offset_of!(LightGlobals, atmosphere), 256);
         assert_eq!(size_of::<RtGlobals>(), 416);
         assert_eq!(offset_of!(RtGlobals, sky_exposure_address), 392);
         assert_eq!(offset_of!(RtGlobals, subvoxel_globals_address), 400);

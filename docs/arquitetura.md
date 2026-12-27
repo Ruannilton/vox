@@ -350,6 +350,13 @@ A vegetação é um detalhe aplicado depois do terreno. A GPU marca, em paralelo
 - **Mesmos blocos nos dois caminhos**: `MultiblockRegistry` compõe a vegetação com a mesma função no stamp e na aplicação tardia.
 - **Mapa no Mod Studio**: `vegetation_preview.rs` calcula terreno, água e clima na CPU, em segundo plano e com cache por área, e passa as candidatas ao mesmo `VegetationField`. `VegetationRules::unmet_condition` é usada tanto para aceitar uma coluna quanto para explicar a recusa.
 
+## Atmosfera por Bioma (`biome-tint`, `sky-clouds`, `ground-fog`, `ambient-particles`)
+
+- `WorldAtmosphere` (`atmosphere.rs`) reúne mapa de biomas, nuvens, partículas e emissores, e entrega um `AtmosphereFrame` ao Frame Graph. A hora vem de `EcsWorld::current_sky_state`.
+- A thread `vox-biome-map` calcula tiles do mapa com `BiomeLookup`; a thread principal copia no máximo 64 tiles por quadro. A janela é toroidal: ao andar, só os tiles novos são refeitos.
+- Ordem no composite: terreno, neblina baixa, neblina de distância, nuvens e translúcidos (água e partículas), tonemap. A nuvem fica antes ou depois dos translúcidos conforme a câmera está acima ou abaixo da camada.
+- `clouds.slang` roda só com as nuvens ligadas e `particles.slang` só com partículas ligadas; desligados, os buffers não são criados.
+
 ## Água em Todo o Mundo (`water-streaming`)
 
 - **Dono**: a thread `vox-hydrology` calcula rios, lagos e mar em blocos de 2048 × 2048 colunas, do mais próximo ao mais distante da câmera, e publica retratos imutáveis com uma revisão. Primeiro sai o relevo escavado, depois a água assentada.

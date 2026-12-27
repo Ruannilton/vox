@@ -2,314 +2,461 @@ use std::f32::consts::TAU;
 
 use bevy_ecs::prelude::Resource;
 
-use crate::config::{Config, DAY_LENGTH_MINUTES_DEFAULT};
-use crate::tick_schedule::TICKS_PER_SECOND;
-use crate::voxel_types::{
-    LIGHT_SKY_HORIZON, LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR, LIGHT_SUN_DIRECTION,
-};
+pub const WORLD_CLOCK_TICKS_PER_SECOND: u64 = 60;
+pub const DEFAULT_DAY_LENGTH_TICKS: u64 = 20 * 60 * WORLD_CLOCK_TICKS_PER_SECOND;
+pub const DEFAULT_START_DAY_FRACTION: f32 = 0.375;
+pub const REPLAY_FIXED_DAY_FRACTION: f32 = 0.42;
 
-pub const NEW_WORLD_DAY_FRACTION: f64 = 0.375;
-pub const MOON_PHASE_COUNT: u64 = 8;
-const SECONDS_PER_MINUTE: f64 = 60.0;
-const SUNRISE_FRACTION: f32 = 0.25;
-const SUN_FULL_ELEVATION: f32 = 0.12;
-const SUN_WHITE_ELEVATION: f32 = 0.45;
-const DAYLIGHT_START_ELEVATION: f32 = -0.18;
-const DAYLIGHT_FULL_ELEVATION: f32 = 0.25;
-const TWILIGHT_WIDTH: f32 = 0.22;
-const STARS_VISIBLE_ELEVATION: f32 = -0.22;
-const STARS_HIDDEN_ELEVATION: f32 = -0.02;
-const MOON_NEW_PHASE_LIGHT: f32 = 0.45;
-const TWILIGHT_AMBIENT_SHARE: f32 = 0.25;
-const SUN_LOW_COLOR: [f32; 3] = [1.0, 0.52, 0.22];
-const MOON_COLOR: [f32; 3] = [0.17, 0.22, 0.36];
-const NIGHT_AMBIENT_ZENITH: [f32; 3] = [0.08, 0.11, 0.21];
-const NIGHT_AMBIENT_HORIZON: [f32; 3] = [0.05, 0.06, 0.1];
-const DAY_VISIBLE_ZENITH: [f32; 3] = [0.03, 0.2, 0.82];
-const DAY_VISIBLE_HORIZON: [f32; 3] = [0.34, 0.58, 0.95];
-const NIGHT_VISIBLE_ZENITH: [f32; 3] = [0.006, 0.01, 0.034];
-const NIGHT_VISIBLE_HORIZON: [f32; 3] = [0.022, 0.034, 0.075];
-const TWILIGHT_VISIBLE_ZENITH: [f32; 3] = [0.09, 0.13, 0.4];
-const TWILIGHT_VISIBLE_HORIZON: [f32; 3] = [0.95, 0.42, 0.2];
+const SOLAR_TILT_RADIANS: f32 = 22.0 * (std::f32::consts::PI / 180.0);
+const MOON_CYCLE_DAYS: u64 = 8;
+
+const NIGHT_ZENITH_COLOR: [f32; 3] = [0.022, 0.036, 0.085];
+const TWILIGHT_ZENITH_COLOR: [f32; 3] = [0.11, 0.16, 0.34];
+const DAY_ZENITH_COLOR: [f32; 3] = [0.18, 0.42, 0.86];
+
+const NIGHT_HORIZON_COLOR: [f32; 3] = [0.055, 0.085, 0.155];
+const TWILIGHT_HORIZON_COLOR: [f32; 3] = [0.78, 0.38, 0.24];
+const DAY_HORIZON_COLOR: [f32; 3] = [0.46, 0.62, 0.82];
+
+const SUN_HORIZON_COLOR: [f32; 3] = [1.0, 0.52, 0.24];
+const SUN_HIGH_COLOR: [f32; 3] = [1.0, 0.98, 0.92];
+const MOON_LIGHT_COLOR: [f32; 3] = [0.16, 0.23, 0.38];
+
+const SKY_GLOW_COLOR: [f32; 3] = [1.0, 0.46, 0.18];
+const NIGHT_GROUND_COLOR: [f32; 3] = [0.025, 0.035, 0.065];
+const DAY_GROUND_COLOR: [f32; 3] = [0.18, 0.22, 0.24];
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DayPhase {
+    Night = 0,
+    Dawn = 1,
+    Day = 2,
+    Dusk = 3,
+}
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct WorldClock {
-    tick: u64,
-    day_length_ticks: f64,
-    offset_days: f64,
-    fixed_fraction: Option<f32>,
+    pub day_length_ticks: u64,
+    pub offset_ticks: i64,
+    pub fixed_fraction: Option<f32>,
+    pub last_phase: Option<DayPhase>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkyState {
-    pub day_fraction: f32,
-    pub main_light_direction: [f32; 3],
-    pub main_light_color: [f32; 3],
-    pub ambient_zenith: [f32; 3],
-    pub ambient_horizon: [f32; 3],
-    pub visible_zenith: [f32; 3],
-    pub visible_horizon: [f32; 3],
+    pub primary_light_direction: [f32; 3],
+    pub primary_light_color: [f32; 3],
     pub sun_direction: [f32; 3],
-    pub sun_elevation: f32,
+    pub moon_direction: [f32; 3],
+    pub sky_zenith: [f32; 3],
+    pub sky_horizon: [f32; 3],
+    pub sky_glow_color: [f32; 3],
+    pub sky_glow_strength: f32,
+    pub ambient_ground: [f32; 3],
+    pub exposure: f32,
     pub star_intensity: f32,
     pub moon_phase: f32,
-    pub twilight: f32,
+    pub moon_illumination: f32,
+    pub sun_elevation: f32,
+    pub day_fraction: f32,
+}
+
+impl DayPhase {
+    pub fn from_fraction(day_fraction: f32) -> Self {
+        let normalized = normalize_day_fraction(day_fraction);
+        if (0.20..0.30).contains(&normalized) {
+            Self::Dawn
+        } else if (0.30..0.70).contains(&normalized) {
+            Self::Day
+        } else if (0.70..0.80).contains(&normalized) {
+            Self::Dusk
+        } else {
+            Self::Night
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Night => "night",
+            Self::Dawn => "dawn",
+            Self::Day => "day",
+            Self::Dusk => "dusk",
+        }
+    }
 }
 
 impl Default for WorldClock {
     fn default() -> Self {
+        let day_length_ticks = DEFAULT_DAY_LENGTH_TICKS;
         Self {
-            tick: 0,
-            day_length_ticks: day_length_ticks(DAY_LENGTH_MINUTES_DEFAULT),
-            offset_days: NEW_WORLD_DAY_FRACTION,
+            day_length_ticks,
+            offset_ticks: ticks_for_fraction(DEFAULT_START_DAY_FRACTION, day_length_ticks) as i64,
             fixed_fraction: None,
+            last_phase: Some(DayPhase::from_fraction(DEFAULT_START_DAY_FRACTION)),
         }
     }
 }
 
 impl WorldClock {
-    pub fn configure(&mut self, config: &Config, time_of_day: Option<f32>, replaying: bool) {
-        let elapsed_days = self.elapsed_days();
-        self.day_length_ticks = day_length_ticks(config.day_length_minutes);
-        self.restore_elapsed_days(elapsed_days);
-        self.fixed_fraction = match time_of_day {
-            Some(_) => None,
-            None if replaying => Some(reference_day_fraction()),
-            None => config.fixed_time,
-        };
-        if let Some(fraction) = time_of_day {
-            self.set_day_fraction(fraction);
-        }
-    }
-
-    pub fn set_day_fraction(&mut self, day_fraction: f32) {
-        if self.is_fixed() {
-            self.fixed_fraction = Some(day_fraction);
+    pub fn from_settings(
+        day_length_minutes: u32,
+        fixed_time: Option<f32>,
+        cli_time_of_day: Option<f32>,
+        is_replay: bool,
+    ) -> Self {
+        let day_length_ticks =
+            (u64::from(day_length_minutes.max(1)) * 60 * WORLD_CLOCK_TICKS_PER_SECOND).max(60);
+        let (fixed_fraction, start_fraction) = if let Some(cli_fraction) = cli_time_of_day {
+            let normalized = normalize_day_fraction(cli_fraction);
+            let fixed = if is_replay || fixed_time.is_some() {
+                Some(normalized)
+            } else {
+                None
+            };
+            (fixed, normalized)
+        } else if is_replay {
+            (Some(REPLAY_FIXED_DAY_FRACTION), REPLAY_FIXED_DAY_FRACTION)
+        } else if let Some(config_fixed) = fixed_time {
+            let normalized = normalize_day_fraction(config_fixed);
+            (Some(normalized), normalized)
         } else {
-            let whole_days = self.elapsed_days().floor();
-            self.restore_elapsed_days(whole_days + f64::from(day_fraction));
+            (None, DEFAULT_START_DAY_FRACTION)
+        };
+        let mut clock = Self {
+            day_length_ticks,
+            offset_ticks: ticks_for_fraction(start_fraction, day_length_ticks) as i64,
+            fixed_fraction,
+            last_phase: None,
+        };
+        clock.last_phase = Some(clock.day_phase(0));
+        clock
+    }
+
+    pub fn total_ticks(&self, simulation_tick: u64) -> u64 {
+        (simulation_tick as i128 + self.offset_ticks as i128).max(0) as u64
+    }
+
+    pub fn day_fraction(&self, simulation_tick: u64) -> f32 {
+        if let Some(fixed) = self.fixed_fraction {
+            return normalize_day_fraction(fixed);
+        }
+        let ticks = self.total_ticks(simulation_tick) % self.day_length_ticks.max(1);
+        (ticks as f64 / self.day_length_ticks.max(1) as f64) as f32
+    }
+
+    pub fn day_index(&self, simulation_tick: u64) -> u64 {
+        let length = self.day_length_ticks.max(1);
+        if self.fixed_fraction.is_some() {
+            return self.offset_ticks.max(0) as u64 / length;
+        }
+        self.total_ticks(simulation_tick) / length
+    }
+
+    pub fn day_phase(&self, simulation_tick: u64) -> DayPhase {
+        DayPhase::from_fraction(self.day_fraction(simulation_tick))
+    }
+
+    pub fn saved_time_ticks(&self, simulation_tick: u64) -> u64 {
+        if let Some(fixed) = self.fixed_fraction {
+            let length = self.day_length_ticks.max(1);
+            let day = self.day_index(simulation_tick);
+            return day.saturating_mul(length)
+                + ticks_for_fraction(normalize_day_fraction(fixed), length);
+        }
+        self.total_ticks(simulation_tick)
+    }
+
+    pub fn set_time_ticks(&mut self, simulation_tick: u64, target_total_ticks: u64) {
+        self.offset_ticks = target_total_ticks as i64 - simulation_tick as i64;
+        self.last_phase = Some(self.day_phase(simulation_tick));
+    }
+
+    pub fn set_day_fraction(&mut self, simulation_tick: u64, day_fraction: f32) {
+        let length = self.day_length_ticks.max(1);
+        if let Some(fixed) = self.fixed_fraction.as_mut() {
+            *fixed = normalize_day_fraction(day_fraction);
+        }
+        let day = self.day_index(simulation_tick);
+        self.set_time_ticks(
+            simulation_tick,
+            day.saturating_mul(length) + ticks_for_fraction(day_fraction, length),
+        );
+    }
+
+    pub fn restore_saved_time(
+        &mut self,
+        simulation_tick: u64,
+        saved_ticks: Option<u64>,
+        saved_day_length_ticks: Option<u64>,
+    ) {
+        let current_length = self.day_length_ticks.max(1);
+        let target_total_ticks = match saved_ticks {
+            Some(ticks) => {
+                let source_length = saved_day_length_ticks.unwrap_or(current_length).max(1);
+                if source_length == current_length {
+                    ticks
+                } else {
+                    let day = ticks / source_length;
+                    let fraction = (ticks % source_length) as f64 / source_length as f64;
+                    day.saturating_mul(current_length)
+                        + ((fraction * current_length as f64).round() as u64)
+                            .min(current_length - 1)
+                }
+            }
+            None => ticks_for_fraction(DEFAULT_START_DAY_FRACTION, current_length),
+        };
+        if let Some(fixed) = self.fixed_fraction.as_mut() {
+            let fraction =
+                (target_total_ticks % current_length) as f64 / current_length as f64;
+            *fixed = normalize_day_fraction(fraction as f32);
+        }
+        self.set_time_ticks(simulation_tick, target_total_ticks);
+    }
+
+    pub fn poll_phase_change(&mut self, simulation_tick: u64) -> Option<(DayPhase, DayPhase)> {
+        let current = self.day_phase(simulation_tick);
+        let previous = self.last_phase;
+        self.last_phase = Some(current);
+        match previous {
+            Some(prev) if prev != current => Some((prev, current)),
+            _ => None,
         }
     }
 
-    pub fn synchronize(&mut self, tick: u64) {
-        self.tick = tick;
+    pub fn sky_state(&self, simulation_tick: u64) -> SkyState {
+        sky_state(
+            self.day_fraction(simulation_tick),
+            self.day_index(simulation_tick),
+        )
     }
+}
 
-    pub fn restore_elapsed_days(&mut self, elapsed_days: f64) {
-        self.offset_days = elapsed_days - self.tick as f64 / self.day_length_ticks;
+pub fn normalize_day_fraction(day_fraction: f32) -> f32 {
+    if !day_fraction.is_finite() {
+        return DEFAULT_START_DAY_FRACTION;
     }
-
-    pub fn elapsed_days(&self) -> f64 {
-        (self.tick as f64 / self.day_length_ticks + self.offset_days).max(0.0)
-    }
-
-    pub fn day_fraction(&self) -> f32 {
-        self.fixed_fraction
-            .map_or_else(|| self.elapsed_days().fract() as f32, f32::fract)
-    }
-
-    pub fn elapsed_seconds(&self) -> f64 {
-        self.elapsed_days() * self.day_length_ticks / f64::from(TICKS_PER_SECOND)
-    }
-
-    pub fn day_index(&self) -> u64 {
-        self.elapsed_days() as u64
-    }
-
-    pub fn is_fixed(&self) -> bool {
-        self.fixed_fraction.is_some()
-    }
+    let wrapped = day_fraction.rem_euclid(1.0);
+    if wrapped >= 1.0 { 0.0 } else { wrapped }
 }
 
 pub fn sky_state(day_fraction: f32, day_index: u64) -> SkyState {
-    let sun_direction = sun_direction_at(day_fraction);
-    let sun_elevation = sun_direction[1];
-    let daylight = smoothstep(
-        DAYLIGHT_START_ELEVATION,
-        DAYLIGHT_FULL_ELEVATION,
-        sun_elevation,
-    );
-    let twilight = twilight_amount(sun_elevation);
-    let moon_phase = (day_index % MOON_PHASE_COUNT) as f32 / MOON_PHASE_COUNT as f32;
-    let moon_fullness = 0.5 + 0.5 * (moon_phase * TAU).cos();
+    let fraction = normalize_day_fraction(day_fraction);
+    let sun_angle = (fraction - 0.25) * TAU;
+    let cos_tilt = SOLAR_TILT_RADIANS.cos();
+    let sin_tilt = SOLAR_TILT_RADIANS.sin();
+    let sun_sin = sun_angle.sin();
+    let sun_direction = normalize_vec3([sun_angle.cos(), sun_sin * cos_tilt, sun_sin * sin_tilt]);
+    let moon_direction = [-sun_direction[0], -sun_direction[1], -sun_direction[2]];
 
-    let (main_light_direction, main_light_color) = if sun_elevation >= 0.0 {
-        let intensity = smoothstep(0.0, SUN_FULL_ELEVATION, sun_elevation);
-        let warmth = smoothstep(0.0, SUN_WHITE_ELEVATION, sun_elevation);
-        let color = mix(SUN_LOW_COLOR, rgb(LIGHT_SUN_COLOR), warmth);
-        (sun_direction, scale(color, intensity))
+    let sun_elevation = sun_direction[1];
+    let moon_elevation = moon_direction[1];
+
+    let moon_phase = (day_index % MOON_CYCLE_DAYS) as f32 / (MOON_CYCLE_DAYS as f32);
+    let moon_illumination = 0.5 + 0.5 * (moon_phase * TAU).cos();
+    let moon_phase_brightness = lerp_f32(0.55, 1.0, moon_illumination);
+
+    let sun_intensity = smoothstep(0.02, 0.24, sun_elevation);
+    let moon_intensity = smoothstep(0.02, 0.24, moon_elevation);
+    let (primary_light_direction, primary_light_color) = if sun_elevation >= 0.0 {
+        let direction = clamp_light_direction_above_horizon(sun_direction, 0.04);
+        let high_factor = smoothstep(0.04, 0.45, sun_elevation);
+        let color = lerp_vec3(SUN_HORIZON_COLOR, SUN_HIGH_COLOR, high_factor);
+        (direction, scale_vec3(color, sun_intensity))
     } else {
-        let intensity = smoothstep(0.0, SUN_FULL_ELEVATION, -sun_elevation)
-            * (MOON_NEW_PHASE_LIGHT + (1.0 - MOON_NEW_PHASE_LIGHT) * moon_fullness);
-        (scale(sun_direction, -1.0), scale(MOON_COLOR, intensity))
+        let direction = clamp_light_direction_above_horizon(moon_direction, 0.04);
+        (
+            direction,
+            scale_vec3(MOON_LIGHT_COLOR, moon_intensity * moon_phase_brightness),
+        )
     };
 
-    let ambient_twilight = twilight * TWILIGHT_AMBIENT_SHARE;
+    let day_weight = smoothstep(-0.08, 0.30, sun_elevation);
+    let twilight_weight = (1.0 - smoothstep(0.0, 0.26, sun_elevation.abs()))
+        * smoothstep(-0.24, -0.02, sun_elevation);
+    let night_weight = smoothstep(0.04, -0.18, sun_elevation);
+
+    let base_zenith = lerp_vec3(NIGHT_ZENITH_COLOR, DAY_ZENITH_COLOR, day_weight);
+    let sky_zenith = lerp_vec3(base_zenith, TWILIGHT_ZENITH_COLOR, twilight_weight * 0.65);
+
+    let base_horizon = lerp_vec3(NIGHT_HORIZON_COLOR, DAY_HORIZON_COLOR, day_weight);
+    let sky_horizon = lerp_vec3(
+        base_horizon,
+        TWILIGHT_HORIZON_COLOR,
+        twilight_weight * 0.85,
+    );
+
+    let sky_glow_strength = twilight_weight * 0.75;
+    let ambient_ground = lerp_vec3(NIGHT_GROUND_COLOR, DAY_GROUND_COLOR, day_weight);
+    let star_intensity = smoothstep(-0.02, -0.18, sun_elevation);
+    let exposure = lerp_f32(1.0, 1.35, night_weight);
+
     SkyState {
-        day_fraction,
-        main_light_direction,
-        main_light_color,
-        ambient_zenith: mix(NIGHT_AMBIENT_ZENITH, rgb(LIGHT_SKY_ZENITH), daylight),
-        ambient_horizon: mix(
-            mix(NIGHT_AMBIENT_HORIZON, rgb(LIGHT_SKY_HORIZON), daylight),
-            TWILIGHT_VISIBLE_HORIZON,
-            ambient_twilight,
-        ),
-        visible_zenith: mix(
-            mix(NIGHT_VISIBLE_ZENITH, DAY_VISIBLE_ZENITH, daylight),
-            TWILIGHT_VISIBLE_ZENITH,
-            twilight * 0.6,
-        ),
-        visible_horizon: mix(
-            mix(NIGHT_VISIBLE_HORIZON, DAY_VISIBLE_HORIZON, daylight),
-            TWILIGHT_VISIBLE_HORIZON,
-            twilight * 0.8,
-        ),
+        primary_light_direction,
+        primary_light_color,
         sun_direction,
-        sun_elevation,
-        star_intensity: 1.0
-            - smoothstep(
-                STARS_VISIBLE_ELEVATION,
-                STARS_HIDDEN_ELEVATION,
-                sun_elevation,
-            ),
+        moon_direction,
+        sky_zenith,
+        sky_horizon,
+        sky_glow_color: SKY_GLOW_COLOR,
+        sky_glow_strength,
+        ambient_ground,
+        exposure,
+        star_intensity,
         moon_phase,
-        twilight,
+        moon_illumination,
+        sun_elevation,
+        day_fraction: fraction,
     }
 }
 
-pub fn reference_day_fraction() -> f32 {
-    let [x, y, z, _] = LIGHT_SUN_DIRECTION;
-    SUNRISE_FRACTION + (y * y + z * z).sqrt().atan2(x) / TAU
+fn ticks_for_fraction(day_fraction: f32, day_length_ticks: u64) -> u64 {
+    let length = day_length_ticks.max(1);
+    let fraction = normalize_day_fraction(day_fraction) as f64;
+    ((fraction * length as f64).round() as u64).min(length - 1)
 }
 
-pub fn is_inside_day_range(day_fraction: f32, from: f32, to: f32) -> bool {
-    if from <= to {
-        (from..=to).contains(&day_fraction)
-    } else {
-        day_fraction >= from || day_fraction <= to
+fn clamp_light_direction_above_horizon(direction: [f32; 3], min_y: f32) -> [f32; 3] {
+    normalize_vec3([direction[0], direction[1].max(min_y), direction[2]])
+}
+
+fn normalize_vec3(vector: [f32; 3]) -> [f32; 3] {
+    let length_squared =
+        vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2];
+    if length_squared <= 1e-12 {
+        return [0.0, 1.0, 0.0];
     }
-}
-
-fn day_length_ticks(minutes: u32) -> f64 {
-    f64::from(minutes.max(1)) * SECONDS_PER_MINUTE * f64::from(TICKS_PER_SECOND)
-}
-
-fn sun_direction_at(day_fraction: f32) -> [f32; 3] {
-    let angle = (day_fraction - SUNRISE_FRACTION) * TAU;
-    let [_, reference_y, reference_z, _] = LIGHT_SUN_DIRECTION;
-    let reference_height = (reference_y * reference_y + reference_z * reference_z).sqrt();
+    let inv_length = length_squared.sqrt().recip();
     [
-        angle.cos(),
-        angle.sin() * reference_y / reference_height,
-        angle.sin() * reference_z / reference_height,
+        vector[0] * inv_length,
+        vector[1] * inv_length,
+        vector[2] * inv_length,
     ]
 }
 
-fn twilight_amount(sun_elevation: f32) -> f32 {
-    let distance = (sun_elevation - 0.03) / TWILIGHT_WIDTH;
-    (1.0 - distance * distance).max(0.0).powi(2)
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
-fn smoothstep(start: f32, end: f32, value: f32) -> f32 {
-    let amount = ((value - start) / (end - start)).clamp(0.0, 1.0);
-    amount * amount * (3.0 - 2.0 * amount)
+fn lerp_vec3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        lerp_f32(a[0], b[0], t),
+        lerp_f32(a[1], b[1], t),
+        lerp_f32(a[2], b[2], t),
+    ]
 }
 
-fn mix(first: [f32; 3], second: [f32; 3], amount: f32) -> [f32; 3] {
-    std::array::from_fn(|channel| first[channel] + (second[channel] - first[channel]) * amount)
+fn scale_vec3(vector: [f32; 3], scale: f32) -> [f32; 3] {
+    [vector[0] * scale, vector[1] * scale, vector[2] * scale]
 }
 
-fn scale(color: [f32; 3], factor: f32) -> [f32; 3] {
-    color.map(|channel| channel * factor)
-}
-
-fn rgb(color: [f32; 4]) -> [f32; 3] {
-    [color[0], color[1], color[2]]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let denom = edge1 - edge0;
+    if denom.abs() <= 1e-6 {
+        return if x >= edge1 { 1.0 } else { 0.0 };
+    }
+    let t = ((x - edge0) / denom).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const DAY_TICKS: u64 = 20 * 60 * 60;
+    fn luminance(color: [f32; 3]) -> f32 {
+        0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]
+    }
 
-    #[test]
-    fn world_clock_advances_with_ticks_and_turns_the_day() {
-        let mut clock = WorldClock::default();
-        assert!((clock.day_fraction() - 0.375).abs() < 1e-6);
-        assert_eq!(clock.day_index(), 0);
-        clock.synchronize(DAY_TICKS / 8);
-        assert!((clock.day_fraction() - 0.5).abs() < 1e-6);
-        clock.synchronize(DAY_TICKS);
-        assert!((clock.day_fraction() - 0.375).abs() < 1e-6);
-        assert_eq!(clock.day_index(), 1);
+    fn dot_vec3(a: [f32; 3], b: [f32; 3]) -> f32 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     }
 
     #[test]
-    fn world_clock_keeps_the_hour_when_restored_with_another_day_length() {
-        let mut clock = WorldClock::default();
-        clock.synchronize(12_345);
-        clock.restore_elapsed_days(3.9);
-        assert!((clock.day_fraction() - 0.9).abs() < 1e-5);
-        assert_eq!(clock.day_index(), 3);
-        let mut config = Config::default();
-        config.day_length_minutes = 60;
-        clock.configure(&config, None, false);
-        assert!((clock.day_fraction() - 0.9).abs() < 1e-5);
+    fn world_clock_fraction_rollover_and_fixed_time() {
+        let mut clock = WorldClock::from_settings(20, None, Some(0.95), false);
+        assert!((clock.day_fraction(0) - 0.95).abs() < 1e-4);
+        assert_eq!(clock.day_index(0), 0);
+        let rollover_tick = (clock.day_length_ticks as f64 * 0.10).round() as u64;
+        assert_eq!(clock.day_index(rollover_tick), 1);
+        assert!((clock.day_fraction(rollover_tick) - 0.05).abs() < 1e-3);
+
+        let fixed = WorldClock::from_settings(20, Some(0.5), None, false);
+        assert!((fixed.day_fraction(0) - 0.5).abs() < 1e-5);
+        assert!((fixed.day_fraction(50_000) - 0.5).abs() < 1e-5);
+
+        let replay = WorldClock::from_settings(20, None, None, true);
+        assert_eq!(replay.fixed_fraction, Some(REPLAY_FIXED_DAY_FRACTION));
+        assert!((replay.day_fraction(99_999) - REPLAY_FIXED_DAY_FRACTION).abs() < 1e-5);
+
+        let cli_override = WorldClock::from_settings(20, Some(0.25), Some(0.75), false);
+        assert_eq!(cli_override.fixed_fraction, Some(0.75));
+        assert!((cli_override.day_fraction(12_345) - 0.75).abs() < 1e-5);
+
+        assert_eq!(
+            clock.poll_phase_change(0),
+            None
+        );
+        assert_eq!(
+            clock.poll_phase_change(rollover_tick),
+            None
+        );
+        let dawn_tick = (clock.day_length_ticks as f64 * 0.30).round() as u64;
+        assert_eq!(
+            clock.poll_phase_change(dawn_tick),
+            Some((DayPhase::Night, DayPhase::Dawn))
+        );
     }
 
     #[test]
-    fn world_clock_fixed_hour_ignores_ticks() {
-        let mut clock = WorldClock::default();
-        let mut config = Config::default();
-        config.fixed_time = Some(0.5);
-        clock.configure(&config, None, false);
-        clock.synchronize(DAY_TICKS / 3);
-        assert_eq!(clock.day_fraction(), 0.5);
-        clock.configure(&config, Some(0.75), true);
-        assert!((clock.day_fraction() - 0.75).abs() < 1e-5);
+    fn world_clock_hour_can_be_chosen_without_changing_the_day() {
+        let mut clock = WorldClock::from_settings(20, None, Some(0.9), false);
+        let tick = clock.day_length_ticks;
+        clock.set_day_fraction(tick, 0.25);
+        assert_eq!(clock.day_index(tick), 1);
+        assert!((clock.day_fraction(tick) - 0.25).abs() < 1e-4);
+
+        let mut fixed = WorldClock::from_settings(20, Some(0.5), None, false);
+        fixed.set_day_fraction(500, 0.75);
+        assert_eq!(fixed.fixed_fraction, Some(0.75));
     }
 
     #[test]
-    fn sky_state_at_the_reference_hour_matches_the_previous_light() {
-        let sky = sky_state(reference_day_fraction(), 0);
-        for axis in 0..3 {
-            assert!((sky.main_light_direction[axis] - LIGHT_SUN_DIRECTION[axis]).abs() < 0.01);
-            assert!((sky.main_light_color[axis] - LIGHT_SUN_COLOR[axis]).abs() < 1e-4);
-            assert!((sky.ambient_zenith[axis] - LIGHT_SKY_ZENITH[axis]).abs() < 1e-4);
-            assert!((sky.ambient_horizon[axis] - LIGHT_SKY_HORIZON[axis]).abs() < 1e-4);
-        }
-    }
-
-    #[test]
-    fn sky_state_changes_smoothly_and_never_goes_black() {
-        const STEPS: u32 = 4_000;
+    fn sky_state_transitions_smoothly_without_shadow_jumps() {
+        let steps = 1440usize;
         let mut previous = sky_state(0.0, 0);
-        for step in 1..=STEPS {
-            let current = sky_state((step as f32 / STEPS as f32).fract(), 0);
-            for channel in 0..3 {
-                let light_step =
-                    (current.main_light_color[channel] - previous.main_light_color[channel]).abs();
-                assert!(light_step < 0.02, "salto de luz no passo {step}");
+        let mut min_horizon_lum = f32::MAX;
+        let mut min_zenith_lum = f32::MAX;
+
+        for step in 1..=steps {
+            let fraction = (step % steps) as f32 / (steps as f32);
+            let current = sky_state(fraction, 0);
+            min_horizon_lum = min_horizon_lum.min(luminance(current.sky_horizon));
+            min_zenith_lum = min_zenith_lum.min(luminance(current.sky_zenith));
+
+            if dot_vec3(current.primary_light_direction, previous.primary_light_direction) < 0.99 {
+                assert_eq!(
+                    luminance(current.primary_light_color),
+                    0.0,
+                    "shadow jump at step {step}"
+                );
+                assert_eq!(
+                    luminance(previous.primary_light_color),
+                    0.0,
+                    "shadow jump at step {step}"
+                );
             }
-            let turn: f32 = (0..3)
-                .map(|axis| {
-                    current.main_light_direction[axis] * previous.main_light_direction[axis]
-                })
-                .sum();
-            let intensity: f32 = current.main_light_color.iter().sum();
-            assert!(turn > 0.99 || intensity < 0.01, "sombra saltou no passo {step}");
-            assert!(current.ambient_zenith.iter().sum::<f32>() > 0.3);
+            assert!(
+                (luminance(current.primary_light_color) - luminance(previous.primary_light_color))
+                    .abs()
+                    < 0.05
+            );
             previous = current;
         }
-    }
 
-    #[test]
-    fn day_ranges_can_cross_midnight() {
-        assert!(is_inside_day_range(0.9, 0.75, 0.25));
-        assert!(is_inside_day_range(0.1, 0.75, 0.25));
-        assert!(!is_inside_day_range(0.5, 0.75, 0.25));
-        assert!(is_inside_day_range(0.5, 0.25, 0.75));
+        assert!(min_horizon_lum >= 0.05);
+        assert!(min_zenith_lum >= 0.025);
+        let replay_sky = sky_state(REPLAY_FIXED_DAY_FRACTION, 0);
+        let legacy_sun = normalize_vec3([0.5016, 0.8025, 0.3010]);
+        assert!(dot_vec3(replay_sky.primary_light_direction, legacy_sun) > 0.99);
     }
 }

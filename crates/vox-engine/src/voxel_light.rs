@@ -1,6 +1,6 @@
 use ash::vk;
 
-use crate::atmosphere::{AtmosphereFrame, with_fourth};
+use crate::atmosphere::AtmosphereFrame;
 use crate::config::{Config, SurfaceCacheFilterMode};
 use crate::voxel_entity_light::VoxelEntityLight;
 use crate::voxel_gpu::VoxelGpu;
@@ -10,6 +10,7 @@ use crate::voxel_types::{
     ENTITY_LIGHT_GRID_DIM_Y, ENTITY_LIGHT_GRID_DIM_Z, GRID_SLOT_INVALID, LIGHT_GRID_DIM_X,
     LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LightGlobals, LightInstance,
 };
+use crate::world_clock::SkyState;
 
 const LIGHT_AO_STRENGTH: f32 = 1.0;
 const LIGHT_BLOCK_LIGHT_STRENGTH: f32 = 1.0;
@@ -46,6 +47,8 @@ pub fn update_light_globals(
     extent: vk::Extent2D,
     tick: u64,
     current_time_seconds: f32,
+    sky_state: SkyState,
+    sky_change_rate: f32,
     dynamic_voxel_lights: &[LightInstance],
     atmosphere: &AtmosphereFrame,
 ) {
@@ -150,10 +153,30 @@ pub fn update_light_globals(
     ];
 
     let globals = LightGlobals {
-        sun_direction: with_fourth(atmosphere.sky.main_light_direction, 0.0),
-        sun_color: with_fourth(atmosphere.sky.main_light_color, 0.0),
-        sky_zenith: with_fourth(atmosphere.sky.ambient_zenith, 0.0),
-        sky_horizon: with_fourth(atmosphere.sky.ambient_horizon, 0.0),
+        sun_direction: [
+            sky_state.primary_light_direction[0],
+            sky_state.primary_light_direction[1],
+            sky_state.primary_light_direction[2],
+            sky_state.exposure,
+        ],
+        sun_color: [
+            sky_state.primary_light_color[0],
+            sky_state.primary_light_color[1],
+            sky_state.primary_light_color[2],
+            sky_state.sun_elevation,
+        ],
+        sky_zenith: [
+            sky_state.sky_zenith[0],
+            sky_state.sky_zenith[1],
+            sky_state.sky_zenith[2],
+            sky_state.star_intensity,
+        ],
+        sky_horizon: [
+            sky_state.sky_horizon[0],
+            sky_state.sky_horizon[1],
+            sky_state.sky_horizon[2],
+            sky_state.moon_phase,
+        ],
         grid_min_chunk: [grid_min[0], grid_min[1], grid_min[2], 0],
         grid_dim_chunks: [LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, 0],
         params: [
@@ -182,6 +205,30 @@ pub fn update_light_globals(
             frame_slot,
         ],
         distance_fog: distance_fog_range(config.lod_radius_coarse),
+        celestial_sun_direction: [
+            sky_state.sun_direction[0],
+            sky_state.sun_direction[1],
+            sky_state.sun_direction[2],
+            sky_state.day_fraction,
+        ],
+        celestial_moon_direction: [
+            sky_state.moon_direction[0],
+            sky_state.moon_direction[1],
+            sky_state.moon_direction[2],
+            sky_state.moon_illumination,
+        ],
+        sky_glow_color: [
+            sky_state.sky_glow_color[0],
+            sky_state.sky_glow_color[1],
+            sky_state.sky_glow_color[2],
+            sky_state.sky_glow_strength,
+        ],
+        ambient_ground: [
+            sky_state.ambient_ground[0],
+            sky_state.ambient_ground[1],
+            sky_state.ambient_ground[2],
+            sky_change_rate.clamp(0.0, 1.0),
+        ],
         atmosphere: atmosphere.globals,
     };
 

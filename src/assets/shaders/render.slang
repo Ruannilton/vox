@@ -2,11 +2,11 @@ import common;
 import lighting;
 import rt;
 import lib.surface_cache_common;
+import lib.sky;
 import lib.distance_fog;
 import lib.atmospheric_fog;
 import lib.biome_tint;
 import lib.clouds_common;
-import lib.sky;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 [[vk::constant_id(1)]] const uint COMPOSITE_SPEC_VARIANT = 2u;
@@ -902,7 +902,7 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
         FluidDefinition sky_fluid;
         bool camera_in_fluid = camera_fluid_definition(sky_fluid);
         float3 view_direction = view_ray_direction(pixel);
-        float3 background = sky_color(view_direction);
+        float3 background = evaluate_sky_full(view_direction);
         if (light_globals.counts.y == 0u && !camera_in_fluid) {
             background = apply_atmospheric_fog(background, atmospheric_fog_on_sky(view_direction));
         }
@@ -912,7 +912,7 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
             background = absorb_through_fluid(sky_fluid, background, submerged_sky_distance(pixel));
         }
         if (light_globals.counts.y == 0u) {
-            background = aces_tonemap(background);
+            background = aces_tonemap(background * sky_exposure_multiplier());
         }
         return float4(background, 1.0);
     }
@@ -1039,7 +1039,7 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
             float distance_fog = distance_fog_amount(camera_distance);
             if (distance_fog > 0.0) {
                 float3 horizon_color = apply_atmospheric_fog(
-                    sky_gradient(view_direction),
+                    evaluate_sky_atmosphere(view_direction),
                     atmospheric_fog_on_sky(view_direction));
                 final_color = lerp(final_color, horizon_color, distance_fog);
             }
@@ -1048,7 +1048,8 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
                 final_color,
                 cloud_over_surface(pixel, depth, world_position));
         }
-        final_color = aces_tonemap(final_color);
+        float exposure = (COMPOSITE_SPEC_VARIANT == 0u) ? 1.0 : sky_exposure_multiplier();
+        final_color = aces_tonemap(final_color * exposure);
     }
 
     return float4(final_color, 1.0);

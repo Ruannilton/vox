@@ -411,7 +411,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 
 	built_structures := build_structures(resolved)
 
-	biomes, biome_layers, biome_structures, biome_generators, biome_custom_params := build_biomes(resolved, built_structures.index_by_name)
+	biomes, biome_layers, biome_structures, biome_generators, biome_custom_params, biome_names := build_biomes(resolved, built_structures.index_by_name)
 	biome_globals := resolved.worldgen
 	biome_globals.num_biomas = u32(len(biomes))
 	biome_globals.num_camadas_total = u32(len(biome_layers))
@@ -526,6 +526,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 	}
 
 	entity_prefabs := build_entity_prefabs(resolved, block_registry, &built_structures)
+	validate_and_normalize_mob_spawns(resolved)
 	collect_mob_and_structure_tags_and_tickers(resolved)
 
 	return vpack.VpackData {
@@ -569,6 +570,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 			default_biome_generator = strings.clone(resolved.worldgen_default_biome_generator),
 		},
 		biome_generators          = biome_generators,
+		biome_names               = biome_names,
 		biome_custom_params       = biome_custom_params,
 		worldgen_graphs           = worldgen_graphs_slice,
 		block_tags                = clone_string_pairs(resolved.block_tags[:]),
@@ -896,6 +898,219 @@ extract_block_rule_json :: proc(resolved: ^ResolvedPack, canonical_name: string,
 		key   = strings.clone(canonical_name),
 		value = strings.clone(string(encoded)),
 	})
+}
+
+@(private="file")
+validate_and_normalize_mob_spawns :: proc(resolved: ^ResolvedPack) {
+	for mob_index in 0 ..< len(resolved.mob_species) {
+		mob_entry := &resolved.mob_species[mob_index]
+		parsed, err := json.parse_string(mob_entry.value, allocator = context.temp_allocator)
+		if err != .None {
+			fatal("mob '{}': JSON inválido ({})", mob_entry.key, err)
+		}
+		root_obj, is_obj := parsed.(json.Object)
+		if !is_obj {
+			fatal("mob '{}': definição deve ser um objeto JSON", mob_entry.key)
+		}
+		spawn_val, has_spawn := root_obj["spawn"]
+		if !has_spawn || spawn_val == nil {
+			continue
+		}
+		spawn_arr, is_arr := spawn_val.(json.Array)
+		if !is_arr {
+			fatal("mob '{}': campo 'spawn' deve ser um array", mob_entry.key)
+		}
+		mod_ns := "core"
+		if colon := strings.index_byte(mob_entry.key, ':'); colon > 0 {
+			mod_ns = mob_entry.key[:colon]
+		}
+		for item, rule_idx in spawn_arr {
+			rule_obj, is_rule_obj := item.(json.Object)
+			if !is_rule_obj {
+				fatal("mob '{}': spawn[{}] deve ser um objeto JSON", mob_entry.key, rule_idx)
+			}
+			for key in rule_obj {
+				switch key {
+				case "biomes", "soil", "altitude", "water_distance", "time_of_day", "group", "weight", "max_per_area", "area_radius":
+				case:
+					fatal("mob '{}': spawn[{}] possui campo desconhecido '{}'", mob_entry.key, rule_idx, key)
+				}
+			}
+			if biomes_val, has_biomes := rule_obj["biomes"]; has_biomes && biomes_val != nil {
+				biomes_arr, ok := biomes_val.(json.Array)
+				if !ok {
+					fatal("mob '{}': spawn[{}].biomes deve ser um array", mob_entry.key, rule_idx)
+				}
+				normalized := make(json.Array, len(biomes_arr), context.temp_allocator)
+				for b_item, b_idx in biomes_arr {
+					b_name, is_str := b_item.(string)
+					if !is_str || b_name == "" {
+						fatal("mob '{}': spawn[{}].biomes[{}] deve ser string não vazia", mob_entry.key, rule_idx, b_idx)
+					}
+					canonical := b_name
+					if !strings.contains_rune(canonical, ':') {
+						canonical = fmt.tprintf("{}:{}", mod_ns, b_name)
+					}
+					if !(canonical in resolved.biome_index) {
+						fatal("mob '{}': spawn[{}].biomes[{}]: bioma '{}' não encontrado", mob_entry.key, rule_idx, b_idx, canonical)
+					}
+					normalized[b_idx] = canonical
+				}
+				rule_obj["biomes"] = normalized
+			}
+			if soil_val, has_soil := rule_obj["soil"]; has_soil && soil_val != nil {
+				soil_arr, ok := soil_val.(json.Array)
+				if !ok {
+					fatal("mob '{}': spawn[{}].soil deve ser um array", mob_entry.key, rule_idx)
+				}
+				normalized := make(json.Array, len(soil_arr), context.temp_allocator)
+				for s_item, s_idx in soil_arr {
+					s_name, is_str := s_item.(string)
+					if !is_str || s_name == "" {
+						fatal("mob '{}': spawn[{}].soil[{}] deve ser string não vazia", mob_entry.key, rule_idx, s_idx)
+					}
+					if strings.has_prefix(s_name, "#") {
+						if len(s_name) == 1 {
+							fatal("mob '{}': spawn[{}].soil[{}]: tag vazia", mob_entry.key, rule_idx, s_idx)
+						}
+						normalized[s_idx] = s_name
+					} else {
+						canonical := s_name
+						if !strings.contains_rune(canonical, ':') {
+							canonical = fmt.tprintf("{}:{}", mod_ns, s_name)
+						}
+						if !(canonical in resolved.block_index) {
+							fatal("mob '{}': spawn[{}].soil[{}]: bloco '{}' não encontrado", mob_entry.key, rule_idx, s_idx, canonical)
+						}
+						normalized[s_idx] = canonical
+					}
+				}
+				rule_obj["soil"] = normalized
+			}
+			if alt_val, has_alt := rule_obj["altitude"]; has_alt && alt_val != nil {
+				alt_obj, ok := alt_val.(json.Object)
+				if !ok {
+					fatal("mob '{}': spawn[{}].altitude deve ser objeto", mob_entry.key, rule_idx)
+				}
+				has_min, has_max := false, false
+				min_v, max_v: i64
+				for k, v in alt_obj {
+					switch k {
+					case "min":
+						n, is_int := json_integer(v)
+						if !is_int do fatal("mob '{}': spawn[{}].altitude.min deve ser inteiro", mob_entry.key, rule_idx)
+						has_min, min_v = true, n
+					case "max":
+						n, is_int := json_integer(v)
+						if !is_int do fatal("mob '{}': spawn[{}].altitude.max deve ser inteiro", mob_entry.key, rule_idx)
+						has_max, max_v = true, n
+					case:
+						fatal("mob '{}': spawn[{}].altitude possui chave desconhecida '{}'", mob_entry.key, rule_idx, k)
+					}
+				}
+				if has_min && has_max && min_v > max_v {
+					fatal("mob '{}': spawn[{}].altitude.min > max", mob_entry.key, rule_idx)
+				}
+			}
+			if wd_val, has_wd := rule_obj["water_distance"]; has_wd && wd_val != nil {
+				wd_obj, ok := wd_val.(json.Object)
+				if !ok {
+					fatal("mob '{}': spawn[{}].water_distance deve ser objeto", mob_entry.key, rule_idx)
+				}
+				has_min, has_max := false, false
+				min_v, max_v: f64
+				for k, v in wd_obj {
+					switch k {
+					case "min":
+						n, is_num := json_number(v)
+						if !is_num || n < 0 do fatal("mob '{}': spawn[{}].water_distance.min deve ser número >= 0", mob_entry.key, rule_idx)
+						has_min, min_v = true, n
+					case "max":
+						n, is_num := json_number(v)
+						if !is_num || n < 0 do fatal("mob '{}': spawn[{}].water_distance.max deve ser número >= 0", mob_entry.key, rule_idx)
+						has_max, max_v = true, n
+					case:
+						fatal("mob '{}': spawn[{}].water_distance possui chave desconhecida '{}'", mob_entry.key, rule_idx, k)
+					}
+				}
+				if has_min && has_max && min_v > max_v {
+					fatal("mob '{}': spawn[{}].water_distance.min > max", mob_entry.key, rule_idx)
+				}
+			}
+			if tod_val, has_tod := rule_obj["time_of_day"]; has_tod && tod_val != nil {
+				tod_obj, ok := tod_val.(json.Object)
+				if !ok {
+					fatal("mob '{}': spawn[{}].time_of_day deve ser objeto", mob_entry.key, rule_idx)
+				}
+				has_from, has_to := false, false
+				for k, v in tod_obj {
+					switch k {
+					case "from":
+						n, is_num := json_number(v)
+						if !is_num || n < 0 || n > 1 do fatal("mob '{}': spawn[{}].time_of_day.from deve estar em [0, 1]", mob_entry.key, rule_idx)
+						has_from = true
+					case "to":
+						n, is_num := json_number(v)
+						if !is_num || n < 0 || n > 1 do fatal("mob '{}': spawn[{}].time_of_day.to deve estar em [0, 1]", mob_entry.key, rule_idx)
+						has_to = true
+					case:
+						fatal("mob '{}': spawn[{}].time_of_day possui chave desconhecida '{}'", mob_entry.key, rule_idx, k)
+					}
+				}
+				if !has_from || !has_to {
+					fatal("mob '{}': spawn[{}].time_of_day exige 'from' e 'to'", mob_entry.key, rule_idx)
+				}
+			}
+			if grp_val, has_grp := rule_obj["group"]; has_grp && grp_val != nil {
+				grp_obj, ok := grp_val.(json.Object)
+				if !ok {
+					fatal("mob '{}': spawn[{}].group deve ser objeto", mob_entry.key, rule_idx)
+				}
+				min_v, max_v: i64 = 1, 1
+				for k, v in grp_obj {
+					switch k {
+					case "min":
+						n, is_int := json_integer(v)
+						if !is_int || n < 1 || n > 32 do fatal("mob '{}': spawn[{}].group.min deve ser inteiro em [1, 32]", mob_entry.key, rule_idx)
+						min_v = n
+					case "max":
+						n, is_int := json_integer(v)
+						if !is_int || n < 1 || n > 32 do fatal("mob '{}': spawn[{}].group.max deve ser inteiro em [1, 32]", mob_entry.key, rule_idx)
+						max_v = n
+					case:
+						fatal("mob '{}': spawn[{}].group possui chave desconhecida '{}'", mob_entry.key, rule_idx, k)
+					}
+				}
+				if min_v > max_v {
+					fatal("mob '{}': spawn[{}].group.min > max", mob_entry.key, rule_idx)
+				}
+			}
+			if weight_val, has_weight := rule_obj["weight"]; has_weight && weight_val != nil {
+				n, is_num := json_number(weight_val)
+				if !is_num || n <= 0 {
+					fatal("mob '{}': spawn[{}].weight deve ser número > 0", mob_entry.key, rule_idx)
+				}
+			}
+			if mpa_val, has_mpa := rule_obj["max_per_area"]; has_mpa && mpa_val != nil {
+				n, is_int := json_integer(mpa_val)
+				if !is_int || n < 1 || n > 256 {
+					fatal("mob '{}': spawn[{}].max_per_area deve ser inteiro em [1, 256]", mob_entry.key, rule_idx)
+				}
+			}
+			if ar_val, has_ar := rule_obj["area_radius"]; has_ar && ar_val != nil {
+				n, is_num := json_number(ar_val)
+				if !is_num || n <= 0 {
+					fatal("mob '{}': spawn[{}].area_radius deve ser número > 0", mob_entry.key, rule_idx)
+				}
+			}
+		}
+		encoded, marshal_err := json.marshal(vpack.json_integral_numbers(root_obj), allocator = context.temp_allocator)
+		if marshal_err != nil {
+			fatal("mob '{}': falha ao gravar JSON normalizado ({})", mob_entry.key, marshal_err)
+		}
+		if mob_entry.value != "" do delete(mob_entry.value)
+		mob_entry.value = strings.clone(string(encoded))
+	}
 }
 
 @(private="file")
@@ -1944,7 +2159,7 @@ validate_built_structures_and_biomes :: proc(
 build_biomes :: proc(
 	resolved: ^ResolvedPack,
 	structure_index_by_name: map[string]u32,
-) -> ([]vpack.BiomeDefinition, []vpack.BiomeNoiseLayer, []vpack.BiomeStructureEntry, []string, []u8) {
+) -> ([]vpack.BiomeDefinition, []vpack.BiomeNoiseLayer, []vpack.BiomeStructureEntry, []string, []u8, []string) {
 	if len(resolved.biomes) == 0 {
 		fatal("nenhum bioma definido nos mods carregados")
 	}
@@ -1953,6 +2168,7 @@ build_biomes :: proc(
 	layers := make([dynamic]vpack.BiomeNoiseLayer, 0, len(resolved.biomes) * 2)
 	biome_structures := make([dynamic]vpack.BiomeStructureEntry)
 	biome_generators := make([]string, len(resolved.biomes))
+	biome_names := make([]string, len(resolved.biomes))
 	biome_custom_params := make([dynamic]u8)
 
 	for biome_entry, biome_index in resolved.biomes {
@@ -2090,6 +2306,7 @@ build_biomes :: proc(
 			generator_name = strings.trim_space(parsed_gen)
 		}
 		biome_generators[biome_index] = strings.clone(generator_name)
+		biome_names[biome_index] = strings.clone(biome_entry.canonical_name)
 
 		custom_params_offset := u64(0)
 		custom_params_size := u32(0)
@@ -2173,7 +2390,7 @@ build_biomes :: proc(
 		delete(biome_custom_params)
 	}
 
-	return biomes, layers[:], biome_structures_slice, biome_generators, biome_custom_params_slice
+	return biomes, layers[:], biome_structures_slice, biome_generators, biome_custom_params_slice, biome_names
 }
 
 @(private="file")

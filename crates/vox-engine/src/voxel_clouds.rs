@@ -6,7 +6,7 @@ use ash::vk;
 use crate::config::{CloudMode, Config};
 use crate::voxel_gpu_pipelines::{create_compute_pipeline, load_shader_module};
 use crate::vulkan::{GpuBuffer, GpuContext, upload_bytes_to_device_buffer};
-use crate::world_clock::WorldClock;
+use crate::world_clock::{WORLD_CLOCK_TICKS_PER_SECOND, WorldClock};
 
 pub(crate) const CLOUD_MAP_SIZE: usize = 256;
 const CLOUD_CELL_WIDTH: f64 = 12.0;
@@ -105,7 +105,11 @@ impl VoxelClouds {
     }
 }
 
-pub(crate) fn cloud_layer_state(config: &Config, clock: &WorldClock) -> CloudLayerState {
+pub(crate) fn cloud_layer_state(
+    config: &Config,
+    clock: &WorldClock,
+    simulation_tick: u64,
+) -> CloudLayerState {
     let features = config.render_features;
     let mode = match features.clouds {
         _ if !features.clouds_active() => 0.0,
@@ -113,11 +117,13 @@ pub(crate) fn cloud_layer_state(config: &Config, clock: &WorldClock) -> CloudLay
         CloudMode::Simple => 1.0,
         CloudMode::Full => 2.0,
     };
-    let travelled =
-        clock.elapsed_seconds() * f64::from(config.cloud_speed) / SECONDS_PER_MINUTE;
+    let world_ticks = clock.total_ticks(simulation_tick) as f64;
+    let elapsed_seconds = world_ticks / WORLD_CLOCK_TICKS_PER_SECOND as f64;
+    let elapsed_days = world_ticks / clock.day_length_ticks.max(1) as f64;
+    let travelled = elapsed_seconds * f64::from(config.cloud_speed) / SECONDS_PER_MINUTE;
     let offset =
         WIND_DIRECTION.map(|axis| -(travelled * axis).rem_euclid(CLOUD_MAP_BLOCKS) as f32);
-    let coverage = coverage_at(config.cloud_coverage, clock.elapsed_days());
+    let coverage = coverage_at(config.cloud_coverage, elapsed_days);
     CloudLayerState {
         layer: [
             config.cloud_height as f32,
@@ -241,11 +247,10 @@ mod tests {
     #[test]
     fn voxel_clouds_drift_follows_the_world_clock() {
         let config = Config::default();
-        let mut clock = WorldClock::default();
-        let first = cloud_layer_state(&config, &clock);
-        assert_eq!(first, cloud_layer_state(&config, &clock));
-        clock.synchronize(600);
-        let second = cloud_layer_state(&config, &clock);
+        let clock = WorldClock::default();
+        let first = cloud_layer_state(&config, &clock, 0);
+        assert_eq!(first, cloud_layer_state(&config, &clock, 0));
+        let second = cloud_layer_state(&config, &clock, 600);
         assert!((first.motion[0] - second.motion[0] - 9.6).abs() < 0.01);
         assert_eq!(coverage_at(0, 3.2), 0.0);
         assert!(coverage_at(90, 0.2) <= COVERAGE_MAXIMUM as f32);

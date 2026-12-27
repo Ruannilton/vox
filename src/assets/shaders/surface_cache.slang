@@ -223,6 +223,8 @@ void sc_build_schedule(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     if (entry.key_hi != 0u && (entry.key_hi & SC_HASH_KEY_LOCKED) == 0u) {
         uint current_frame = sc.params_0.x;
         bool global_reset = (sc.params_0.w & SC_FLAG_GLOBAL_RESET) != 0u;
+        uint current_epoch = (sc.params_0.w >> 8u) & 0xFFu;
+        uint max_history_m = max(4u, min(uint(round(sc.params_1.w)), 64u));
         SurfaceCacheTileHeader hdr = sc_tile_headers(sc)[slot];
         bool is_1x1 = (hdr.meta & SC_TILE_FLAG_LOD_1X1) != 0u;
         uint pool_slot = hdr.pool_slot_and_priority & 0xFFFFFu;
@@ -234,6 +236,31 @@ void sc_build_schedule(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                 uint base_idx = pool_slot * SURFACE_CACHE_LUXELS_PER_4X4;
                 for (uint i = 0u; i < SURFACE_CACHE_LUXELS_PER_4X4; i++) {
                     sc_luxels_4x4(sc)[base_idx + i].stats_meta &= 0xFF00FFFFu;
+                }
+            }
+        } else {
+            if (is_1x1) {
+                uint meta = sc_luxels_1x1(sc)[pool_slot].stats_meta;
+                uint prev_epoch = (meta >> 24u) & 0xFFu;
+                uint epoch_diff = (current_epoch - prev_epoch) & 0xFFu;
+                uint cur_m = (meta >> 16u) & 0xFFu;
+                if (epoch_diff >= 2u) {
+                    sc_luxels_1x1(sc)[pool_slot].stats_meta = (meta & 0x0000FFFFu) | (current_epoch << 24u);
+                } else if (cur_m > max_history_m) {
+                    sc_luxels_1x1(sc)[pool_slot].stats_meta = (meta & 0xFF00FFFFu) | (max_history_m << 16u);
+                }
+            } else {
+                uint base_idx = pool_slot * SURFACE_CACHE_LUXELS_PER_4X4;
+                for (uint i = 0u; i < SURFACE_CACHE_LUXELS_PER_4X4; i++) {
+                    uint meta = sc_luxels_4x4(sc)[base_idx + i].stats_meta;
+                    uint prev_epoch = (meta >> 24u) & 0xFFu;
+                    uint epoch_diff = (current_epoch - prev_epoch) & 0xFFu;
+                    uint cur_m = (meta >> 16u) & 0xFFu;
+                    if (epoch_diff >= 2u) {
+                        sc_luxels_4x4(sc)[base_idx + i].stats_meta = (meta & 0x0000FFFFu) | (current_epoch << 24u);
+                    } else if (cur_m > max_history_m) {
+                        sc_luxels_4x4(sc)[base_idx + i].stats_meta = (meta & 0xFF00FFFFu) | (max_history_m << 16u);
+                    }
                 }
             }
         }
@@ -699,9 +726,16 @@ void sc_luxel_integrate(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         ? sc_luxels_1x1(sc)[pool_slot]
         : sc_luxels_4x4(sc)[pool_slot * SURFACE_CACHE_LUXELS_PER_4X4 + luxel_idx];
 
+    uint current_epoch = (sc.params_0.w >> 8u) & 0xFFu;
+    uint max_history_m = max(4u, min(uint(round(sc.params_1.w)), 64u));
     float3 sample_rad = min(unpack_rgb9e5(sc_ray_radiance(sc)[ray_idx]), float3(sc.params_1.y));
     float3 prev_rad = unpack_rgb9e5(prev_luxel.radiance_rgb9e5);
     uint prev_m = (prev_luxel.stats_meta >> 16u) & 0xFFu;
+    uint prev_epoch = (prev_luxel.stats_meta >> 24u) & 0xFFu;
+    uint epoch_diff = (current_epoch - prev_epoch) & 0xFFu;
+    if (epoch_diff >= 1u) {
+        prev_m = min(prev_m, epoch_diff >= 2u ? 0u : 2u);
+    }
     float prev_lum = sc_luminance(prev_rad);
     float sample_lum = sc_luminance(sample_rad);
 
@@ -712,8 +746,8 @@ void sc_luxel_integrate(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             sample_lum = max_allowed_lum;
         }
     }
-    uint new_m = min(prev_m + 1u, 64u);
-    float alpha = max(1.0 / float(new_m), 0.025);
+    uint new_m = min(prev_m + 1u, max_history_m);
+    float alpha = max(1.0 / float(new_m), max(0.025, 1.0 / float(max_history_m)));
     float3 integrated = lerp(prev_rad, sample_rad, alpha);
     float prev_var = float(prev_luxel.stats_meta & 0xFFFFu) * (16.0 / 65535.0);
     float delta = abs(sample_lum - sc_luminance(integrated));
@@ -722,8 +756,8 @@ void sc_luxel_integrate(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 
     SurfaceCacheLuxel out_luxel;
     out_luxel.radiance_rgb9e5 = pack_rgb9e5(integrated);
-    // bits 0..16 = luma_variance_u16 | bits 16..24 = sample_count_m | bits 24..32 = age_and_flags
-    out_luxel.stats_meta = var_u16 | (new_m << 16u);
+    // bits 0..16 = luma_variance_u16 | bits 16..24 = sample_count_m | bits 24..32 = lighting_epoch
+    out_luxel.stats_meta = var_u16 | (new_m << 16u) | (current_epoch << 24u);
 
     if (is_1x1) {
         sc_luxels_1x1(sc)[pool_slot] = out_luxel;

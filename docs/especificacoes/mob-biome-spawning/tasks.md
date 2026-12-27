@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: Claude
-- **Branch**: `claude/project-thread-afeiep`
+- **Responsável**: Antigravity
+- **Branch**: `antigravity/mob-biome-spawning`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: implementar a partir de `MBS-01`; build só quando todo o código das 4 features estiver escrito
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`day-night-cycle`](../day-night-cycle/plan.md) (só o filtro de hora, em `MBS-04`).
+- **Próximo passo**: `MBS-01`
+- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`. Depende de: [`day-night-cycle`](../day-night-cycle/plan.md) (só o filtro de hora, em `MBS-04`).
 
 ## Regras de Execução
 

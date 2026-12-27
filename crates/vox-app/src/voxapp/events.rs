@@ -47,11 +47,6 @@ impl ApplicationHandler for VoxApp {
                 &engine_state.voxel_assets.block_names,
             );
         }
-        self.ecs.configure_world_clock(
-            &self.config,
-            self.cli.time_of_day,
-            self.cli.replay_path.is_some(),
-        );
 
         if self.cli.replay_path.is_none() {
             self.cursor_capture_desired = !self.ui_hud.ui_blocking_input();

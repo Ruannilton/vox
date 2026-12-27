@@ -42,6 +42,7 @@ use crate::stateful_voxel::{
     scan_chunk_block_prefabs, spawn_block_prefab_entity, spawn_or_hydrate_structure_entity,
 };
 use crate::tick_schedule::{FixedTickSet, SimulationClock, configure_fixed_tick_sets};
+use crate::world_clock::{SkyState, WorldClock};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::{
     StructureInstanceRef, VoxelEngine, WorldLifecycleEvent, chunk_coordinate_from_world,
@@ -53,7 +54,6 @@ use crate::wasm_ecs_runtime::{
     MirrorHandle, MobTagLookup, StructureNameLookup, StructureTagLookup, WasmEcsManager,
     WasmFrameContext, route_wasm_events_system,
 };
-use crate::world_clock::WorldClock;
 
 pub const ECS_FIXED_DELTA_TIME: f32 = 1.0 / 60.0;
 pub const ECS_MAX_FRAME_DELTA_TIME: f32 = 0.25;
@@ -377,6 +377,7 @@ impl EcsWorld {
         world.insert_resource(ScannedPrefabChunks::default());
         world.insert_resource(EntityPrefabsCatalog::default());
         world.insert_resource(MobSpeciesCatalog::default());
+        world.insert_resource(crate::biome_lookup::BiomeLookup::default());
         world.insert_resource(MobPathfinderQueue::default());
         world.insert_resource(VoxelReservationTable::default());
         world.insert_resource(DormantEntityStore::default());
@@ -384,7 +385,6 @@ impl EcsWorld {
         world.insert_resource(crate::mob_render::MobRenderFrameData::default());
         world.insert_resource(crate::spatial_index::SpatialEntityGrid::default());
         world.insert_resource(crate::world_conditions::WorldConditionCatalog::default());
-        world.insert_resource(crate::biome_lookup::BiomeLookup::default());
         world.insert_resource(crate::chunk_ticker::ChunkTickerRegistry::default());
         world.insert_resource(crate::voxel_explosion::ExplosionWavefrontQueue::default());
         world.insert_resource(crate::voxel_multiblock::BudgetedBfsQueue::default());
@@ -744,6 +744,12 @@ impl EcsWorld {
             .insert_resource(MirrorHandle(Arc::clone(voxel_engine.mirror())));
         self.world
             .insert_resource(FluidHandle(voxel_engine.fluid_bridge()));
+        self.world.insert_resource(
+            crate::biome_lookup::BiomeLookup::from_assets(
+                assets,
+                Some(voxel_engine.biome_probe_bridge()),
+            ),
+        );
         let mut block_map = HashMap::with_capacity(assets.block_names.len());
         for (index, name) in assets.block_names.iter().enumerate() {
             block_map.insert(name.clone(), index as u32);
@@ -823,8 +829,6 @@ impl EcsWorld {
         }
         self.world.insert_resource(conditions);
         self.world.insert_resource(native_tickers);
-        self.world
-            .insert_resource(crate::biome_lookup::BiomeLookup::from_assets(assets));
         self.world.resource_mut::<WasmFrameContext>().world_seed =
             assets.biomes.globals.semente as u64;
 
@@ -877,27 +881,6 @@ impl EcsWorld {
         let _ = self.world.remove_resource::<MobTagLookup>();
         let _ = self.world.remove_resource::<StructureTagLookup>();
         let _ = self.world.remove_resource::<StructureNameLookup>();
-    }
-
-    pub fn world_clock(&self) -> WorldClock {
-        *self.world.resource::<WorldClock>()
-    }
-
-    pub fn configure_world_clock(
-        &mut self,
-        config: &Config,
-        time_of_day: Option<f32>,
-        replaying: bool,
-    ) {
-        self.world
-            .resource_mut::<WorldClock>()
-            .configure(config, time_of_day, replaying);
-    }
-
-    pub fn set_time_of_day(&mut self, day_fraction: f32) {
-        self.world
-            .resource_mut::<WorldClock>()
-            .set_day_fraction(day_fraction);
     }
 
     pub fn step_and_update(
@@ -1244,9 +1227,35 @@ impl EcsWorld {
                     clock.advance_tick();
                     clock.tick
                 };
-                self.world
-                    .resource_mut::<WorldClock>()
-                    .synchronize(current_tick);
+                let (day_fraction, day_index, phase_change) = {
+                    let mut world_clock = self.world.resource_mut::<WorldClock>();
+                    (
+                        world_clock.day_fraction(current_tick),
+                        world_clock.day_index(current_tick),
+                        world_clock.poll_phase_change(current_tick),
+                    )
+                };
+                if let Some(mut conditions) = self
+                    .world
+                    .get_resource_mut::<crate::world_conditions::WorldConditionCatalog>()
+                {
+                    conditions.set_day_fraction(day_fraction);
+                }
+                if let Some((previous_phase, current_phase)) = phase_change {
+                    let payload = vox_mod_abi::DayPhaseChangedMessage {
+                        day_index,
+                        day_fraction,
+                        previous_phase: previous_phase as u8,
+                        current_phase: current_phase as u8,
+                        reserved: 0,
+                    };
+                    let mut bus = self.world.resource_mut::<DynamicMessageBus>();
+                    if let Some(handle) =
+                        bus.handle_by_name(vox_mod_abi::MESSAGE_DAY_PHASE_CHANGED)
+                    {
+                        bus.push_current(handle, bytemuck::bytes_of(&payload));
+                    }
+                }
                 #[cfg(debug_assertions)]
                 crate::debug::journal::set_current_tick(current_tick);
                 {
@@ -1494,6 +1503,13 @@ impl EcsWorld {
                 .set_selected_mob_species(MOB_SPECIES_HERBIVORE_ID);
         }
         self.world.insert_resource(catalog);
+        if !self
+            .world
+            .contains_resource::<crate::biome_lookup::BiomeLookup>()
+        {
+            self.world
+                .insert_resource(crate::biome_lookup::BiomeLookup::from_assets(assets, None));
+        }
         self.world
             .insert_resource(EntityPrefabsCatalog::from_assets(assets));
         let mut conditions = crate::world_conditions::WorldConditionCatalog::from_assets(assets);
@@ -1542,6 +1558,48 @@ impl EcsWorld {
 
     pub fn render_pose(&self) -> InterpolatedRenderPose {
         *self.world.resource::<InterpolatedRenderPose>()
+    }
+
+    pub fn configure_world_clock(
+        &mut self,
+        config: &Config,
+        cli: &crate::cli::CliOptions,
+    ) {
+        let clock = WorldClock::from_settings(
+            config.world_day_length_minutes,
+            config.world_fixed_time,
+            cli.time_of_day,
+            cli.replay_path.is_some(),
+        );
+        let tick = self.world.resource::<SimulationClock>().tick;
+        let day_fraction = clock.day_fraction(tick);
+        self.world.insert_resource(clock);
+        if let Some(mut conditions) = self
+            .world
+            .get_resource_mut::<crate::world_conditions::WorldConditionCatalog>()
+        {
+            conditions.set_day_fraction(day_fraction);
+        }
+    }
+
+    pub(crate) fn simulation_tick(&self) -> u64 {
+        self.world.resource::<SimulationClock>().tick
+    }
+
+    pub fn world_clock(&self) -> WorldClock {
+        *self.world.resource::<WorldClock>()
+    }
+
+    pub fn set_time_of_day(&mut self, day_fraction: f32) {
+        let tick = self.simulation_tick();
+        self.world
+            .resource_mut::<WorldClock>()
+            .set_day_fraction(tick, day_fraction);
+    }
+
+    pub fn current_sky_state(&self) -> SkyState {
+        let tick = self.world.resource::<SimulationClock>().tick;
+        self.world.resource::<WorldClock>().sky_state(tick)
     }
 
     pub fn selected_block(&self) -> u32 {

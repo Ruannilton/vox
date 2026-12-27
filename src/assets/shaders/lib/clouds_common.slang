@@ -47,3 +47,12 @@ float cloud_shadow(float3 world_position) {
     float sun_fade = smoothstep(CLOUD_SHADOW_MINIMUM_SUN_HEIGHT, CLOUD_SHADOW_FULL_SUN_HEIGHT, light_direction.y);
     return lerp(1.0, light_globals.cloud_layer.w, density * sun_fade);
 }
+
+float3 view_ray_direction(int2 pixel) {
+    float3 ray_point = reconstruct_world_position(
+        pixel,
+        SUBMERGED_RAY_DEPTH,
+        rt_globals.viewport_and_flags.xy,
+        rt_globals.inv_view_projection_matrix);
+    return normalize(ray_point - push_constants.camera_position);
+}
