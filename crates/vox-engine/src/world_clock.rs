@@ -172,6 +172,18 @@ impl WorldClock {
         self.last_phase = Some(self.day_phase(simulation_tick));
     }
 
+    pub fn set_day_fraction(&mut self, simulation_tick: u64, day_fraction: f32) {
+        let length = self.day_length_ticks.max(1);
+        if let Some(fixed) = self.fixed_fraction.as_mut() {
+            *fixed = normalize_day_fraction(day_fraction);
+        }
+        let day = self.day_index(simulation_tick);
+        self.set_time_ticks(
+            simulation_tick,
+            day.saturating_mul(length) + ticks_for_fraction(day_fraction, length),
+        );
+    }
+
     pub fn restore_saved_time(
         &mut self,
         simulation_tick: u64,
@@ -393,6 +405,19 @@ mod tests {
             clock.poll_phase_change(dawn_tick),
             Some((DayPhase::Night, DayPhase::Dawn))
         );
+    }
+
+    #[test]
+    fn world_clock_hour_can_be_chosen_without_changing_the_day() {
+        let mut clock = WorldClock::from_settings(20, None, Some(0.9), false);
+        let tick = clock.day_length_ticks;
+        clock.set_day_fraction(tick, 0.25);
+        assert_eq!(clock.day_index(tick), 1);
+        assert!((clock.day_fraction(tick) - 0.25).abs() < 1e-4);
+
+        let mut fixed = WorldClock::from_settings(20, Some(0.5), None, false);
+        fixed.set_day_fraction(500, 0.75);
+        assert_eq!(fixed.fixed_fraction, Some(0.75));
     }
 
     #[test]

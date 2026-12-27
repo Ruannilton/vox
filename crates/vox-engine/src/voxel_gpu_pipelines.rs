@@ -294,21 +294,21 @@ pub(crate) fn init_pipelines_and_descriptors(
                 create_compute(c"build_coarse_fluid_work_queue")?;
             voxel_gpu.fluid_coarse_finalize_wq_pipeline =
                 create_compute(c"finalize_coarse_fluid_work_queue")?;
-            voxel_gpu.fluid_meso_mesh_pipeline = create_fluid_wboit_mesh_pipeline(
+            voxel_gpu.fluid_meso_mesh_pipeline = create_wboit_mesh_pipeline(
                 gpu,
                 voxel_gpu.fluid_render_shader_module,
                 c"build_fluid_mesh",
                 voxel_gpu.fluid_render_shader_module,
                 c"shade_fluid",
             )?;
-            voxel_gpu.fluid_macro_mesh_pipeline = create_fluid_wboit_mesh_pipeline(
+            voxel_gpu.fluid_macro_mesh_pipeline = create_wboit_mesh_pipeline(
                 gpu,
                 voxel_gpu.fluid_render_shader_module,
                 c"build_macro_fluid_mesh",
                 voxel_gpu.fluid_render_shader_module,
                 c"shade_fluid",
             )?;
-            voxel_gpu.fluid_coarse_mesh_pipeline = create_fluid_wboit_mesh_pipeline(
+            voxel_gpu.fluid_coarse_mesh_pipeline = create_wboit_mesh_pipeline(
                 gpu,
                 voxel_gpu.fluid_render_shader_module,
                 c"build_coarse_fluid_mesh",
@@ -332,7 +332,7 @@ pub(crate) fn init_pipelines_and_descriptors(
                     .create_compute_pipelines(gpu.pipeline_cache.handle, &[step_info], None)
                     .map_err(|(_, err)| err)?[0]
             };
-            voxel_gpu.fluid_micro_mesh_pipeline = create_fluid_wboit_mesh_pipeline(
+            voxel_gpu.fluid_micro_mesh_pipeline = create_wboit_mesh_pipeline(
                 gpu,
                 voxel_gpu.fluid_particles_shader_module,
                 c"fluid_micro_mesh",
@@ -1152,7 +1152,7 @@ pub(crate) fn update_descriptor_set(gpu: &GpuContext, config: &Config, voxel_gpu
     }
 }
 
-fn create_fluid_wboit_mesh_pipeline(
+pub(crate) fn create_wboit_mesh_pipeline(
     gpu: &GpuContext,
     mesh_module: vk::ShaderModule,
     mesh_entry: &std::ffi::CStr,

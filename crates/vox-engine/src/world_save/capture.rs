@@ -2,49 +2,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
-use vox_save::region_of_chunk;
 
 use crate::voxel_edit::{EditManager, UnconfirmedEdit, voxel_chunk_and_index};
-use crate::voxel_fluid_worker::FluidCapture;
 use crate::voxel_multiblock::{MultiblockRegistry, SpawnedStructure};
 use crate::voxel_types::ChunkCoordinate;
 use crate::world_edits::{ChunkEdits, WorldEditStore};
-use crate::world_regions::{RegionCoordinate, RegionGate};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct VoxelCapture {
     pub(crate) chunks: HashMap<ChunkCoordinate, Arc<ChunkEdits>>,
     pub(crate) spawned_structures: Vec<SpawnedStructure>,
-}
-
-pub struct ReloadCapture {
-    pub(crate) voxels: VoxelCapture,
-    pub(crate) fluids: FluidCapture,
-    pub(crate) region_gate: RegionGate,
-}
-
-impl ReloadCapture {
-    pub(crate) fn into_regions(self) -> HashMap<RegionCoordinate, (VoxelCapture, FluidCapture)> {
-        let mut regions: HashMap<RegionCoordinate, (VoxelCapture, FluidCapture)> = self
-            .region_gate
-            .open_regions()
-            .map(|region| (region, Default::default()))
-            .collect();
-        for (chunk, edits) in self.voxels.chunks {
-            let (voxels, _) = regions.entry(region_of_chunk(chunk)).or_default();
-            voxels.chunks.insert(chunk, edits);
-        }
-        for structure in self.voxels.spawned_structures {
-            let anchor_chunk = voxel_chunk_and_index(structure.anchor).0;
-            let (voxels, _) = regions.entry(region_of_chunk(anchor_chunk)).or_default();
-            voxels.spawned_structures.push(structure);
-        }
-        for (chunk, runs) in self.fluids {
-            let (_, fluids) = regions.entry(region_of_chunk(chunk)).or_default();
-            fluids.insert(chunk, runs);
-        }
-        regions
-    }
 }
 
 pub(crate) fn collect_voxel_capture(
@@ -87,31 +54,5 @@ pub(super) fn overlay_edits(
             continue;
         }
         Arc::make_mut(chunk).set(edit.voxel_index, edit.block_id);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reload_capture_reopens_regions_and_keeps_every_edit() {
-        let mut region_gate = RegionGate::for_saved_world(true);
-        region_gate.open([0, 0, 0]);
-        region_gate.open([5, 0, 0]);
-        let edited_chunk = [-1, 0, 0];
-        let capture = ReloadCapture {
-            voxels: VoxelCapture {
-                chunks: HashMap::from([(edited_chunk, Arc::new(ChunkEdits::default()))]),
-                spawned_structures: Vec::new(),
-            },
-            fluids: FluidCapture::from([([1, 0, 0], Vec::new())]),
-            region_gate,
-        };
-        let regions = capture.into_regions();
-        assert_eq!(regions.len(), 3);
-        assert!(regions.contains_key(&[5, 0, 0]));
-        assert!(regions[&[-1, 0, 0]].0.chunks.contains_key(&edited_chunk));
-        assert!(regions[&[0, 0, 0]].1.contains_key(&[1, 0, 0]));
     }
 }

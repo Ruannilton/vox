@@ -157,6 +157,19 @@ extern uint64_t vox_voxel_get_entity(int32_t x, int32_t y, int32_t z);
 __attribute__((import_module("engine"), import_name("voxel_queue_set_block")))
 extern uint32_t vox_voxel_queue_set_block(int32_t x, int32_t y, int32_t z, uint32_t block_id);
 
+__attribute__((import_module("engine"), import_name("particles_emit")))
+extern uint32_t vox_particles_emit(
+    const char *effect_name_ptr,
+    uint32_t effect_name_len,
+    float x,
+    float y,
+    float z,
+    float velocity_x,
+    float velocity_y,
+    float velocity_z,
+    uint32_t count
+);
+
 __attribute__((import_module("engine"), import_name("log_message")))
 extern void vox_log_message(uint32_t level, const char *msg_ptr, uint32_t msg_len);
 

@@ -10,7 +10,8 @@ use winit::window::Window;
 
 use crate::config::GraphicsDeviceKind;
 use crate::voxel_types::{
-    DESCRIPTOR_SET_BINDING_COUNT, FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS, FRAME_PUSH_BINDING_DEPTH,
+    DESCRIPTOR_SET_BINDING_COUNT, FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS,
+    FRAME_PUSH_BINDING_CLOUD_IMAGE, FRAME_PUSH_BINDING_CLOUD_OUTPUT, FRAME_PUSH_BINDING_DEPTH,
     FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_HIZ_GLOBALS,
     FRAME_PUSH_BINDING_HIZ_PYRAMID, FRAME_PUSH_BINDING_OIT_ACCUM, FRAME_PUSH_BINDING_OIT_REVEAL,
     FRAME_PUSH_BINDING_PREV_DEPTH,
@@ -736,6 +737,18 @@ fn create_voxel_layouts(
             .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
             .descriptor_count(1)
             .stage_flags(vk::ShaderStageFlags::FRAGMENT);
+    frame_push_bindings[FRAME_PUSH_BINDING_CLOUD_IMAGE as usize] =
+        vk::DescriptorSetLayoutBinding::default()
+            .binding(FRAME_PUSH_BINDING_CLOUD_IMAGE)
+            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+            .descriptor_count(1)
+            .stage_flags(vk::ShaderStageFlags::FRAGMENT);
+    frame_push_bindings[FRAME_PUSH_BINDING_CLOUD_OUTPUT as usize] =
+        vk::DescriptorSetLayoutBinding::default()
+            .binding(FRAME_PUSH_BINDING_CLOUD_OUTPUT)
+            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+            .descriptor_count(1)
+            .stage_flags(vk::ShaderStageFlags::COMPUTE);
 
     let frame_push_layout_info = vk::DescriptorSetLayoutCreateInfo::default()
         .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)

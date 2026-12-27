@@ -1,0 +1,12 @@
+{
+  "texture": "particle_smoke",
+  "lifetime": [3, 5.5],
+  "velocity": [0, 0.75, 0],
+  "spread": 0.1,
+  "wind": 0.45,
+  "sway": 0.12,
+  "size": [0.28, 0.42],
+  "color": [0.42, 0.41, 0.4],
+  "opacity": 0.4,
+  "growth": 1.8
+}

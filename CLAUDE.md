@@ -40,7 +40,8 @@ Atualizar quando a estrutura mudar.
 | `crates/vox-engine/src` | Engine. Mundo e streaming: `voxel_engine.rs`, `voxel_worker.rs`, `voxel_lod.rs`, `voxel_mirror.rs`, `voxel_edit.rs` |
 | `crates/vox-engine/src` (cont.) | Vegetação e estruturas: `voxel_vegetation*.rs`, `voxel_cave_life.rs`, `voxel_multiblock.rs`, `structure_wfc.rs` |
 | `crates/vox-engine/src` (cont.) | Água: `voxel_fluid*.rs`, `voxel_hydrology*.rs`, `voxel_river_terraces.rs`, `voxel_water_settlement.rs`. Luz e RT: `voxel_light.rs`, `voxel_entity_light.rs`, `voxel_rt.rs`, `voxel_surface_cache.rs` |
-| `crates/vox-engine/src` (cont.) | GPU: `voxel_gpu*.rs`, `voxel_hiz.rs`, `vulkan/`. Mobs: `mob*.rs`, `mob_ai/` (decisão e ações), `biome_lookup.rs`. Física e jogador: `physics*.rs`, `player.rs`, `camera.rs`, `gameplay.rs` |
+| `crates/vox-engine/src` (cont.) | Céu e atmosfera: `world_clock.rs`, `atmosphere.rs`, `voxel_biome_map.rs`, `biome_lookup.rs`, `voxel_clouds.rs`, `voxel_particles.rs`, `particle_emitters.rs` |
+| `crates/vox-engine/src` (cont.) | GPU: `voxel_gpu*.rs`, `voxel_hiz.rs`, `vulkan/`. Mobs: `mob*.rs`, `mob_ai/` (decisão e ações). Física e jogador: `physics*.rs`, `player.rs`, `camera.rs`, `gameplay.rs` |
 | `crates/vox-engine/src` (cont.) | Mods WASM: `wasm_*.rs`. Saves: `world_save/`, `world_regions.rs`. API de debug e journal: `debug/`. Eventos: `events.rs` |
 | `crates/vox-framegraph` | Frame graph e barreiras |
 | `crates/vox-ui` | UI do jogo (`egui` + backend Vulkan), desacoplada da engine |

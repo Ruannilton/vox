@@ -3,5 +3,13 @@
   "mesh": "builtin:cube",
   "texture": "red_poplar_leaves",
   "transparent": true,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "particles": [
+    {
+      "effect": "folhas",
+      "rate": 0.03,
+      "offset": [0, -0.7, 0],
+      "area": [0.9, 0.1, 0.9]
+    }
+  ]
 }

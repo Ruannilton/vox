@@ -14,6 +14,10 @@ use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
 use crate::arguments::{StudioArguments, export_file_name, new_mod_project};
+use crate::atmosphere_model::{
+    ATMOSPHERE_COLOR_FIELDS, ATMOSPHERE_NUMBER_FIELDS, AtmosphereColorField, AtmosphereNumberField,
+    format_color, parse_color,
+};
 use crate::disk_index::{DiskCategory, save_single_item};
 use crate::docs_launcher::{SdkDocSection, open_sdk_docs_in_browser};
 use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
@@ -259,6 +263,12 @@ pub struct BiomeLayerInputs {
     pub octaves: Entity<InputState>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtmosphereInputField {
+    Color(AtmosphereColorField),
+    Number(AtmosphereNumberField),
+}
+
 pub struct BiomeSpawnInputs {
     pub chance: Entity<InputState>,
     pub min_y: Entity<InputState>,
@@ -484,6 +494,7 @@ pub struct VoxModStudioApp {
     pub biome_height_weight_input: Entity<InputState>,
     pub biome_generator_input: Entity<InputState>,
     pub biome_custom_param_inputs: Vec<Entity<InputState>>,
+    pub biome_atmosphere_inputs: Vec<(AtmosphereInputField, Entity<InputState>)>,
     pub noise_seed_input: Entity<InputState>,
     pub noise_cam_x_input: Entity<InputState>,
     pub noise_cam_z_input: Entity<InputState>,
@@ -522,6 +533,7 @@ pub struct VoxModStudioApp {
     pub biome_subsurface_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
     pub biome_deep_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
     pub biome_plant_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub block_tint_mask_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
     pub fuel_depleted_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
     pub structures_dock_tab: usize,
     pub resize_drag_start_pos: f32,
@@ -1993,6 +2005,24 @@ impl VoxModStudioApp {
         let biome_deep_select = create_searchable_select(Vec::new(), None, window, cx);
         let biome_plant_select = create_searchable_select(Vec::new(), None, window, cx);
         let fuel_depleted_select = create_searchable_select(Vec::new(), None, window, cx);
+        let block_tint_mask_select = create_searchable_select(Vec::new(), None, window, cx);
+
+        subscriptions.push(cx.subscribe(
+            &block_tint_mask_select,
+            |this, _, event: &SelectEvent<SearchableVec<SearchableOption>>, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event
+                    && let Some(tint) = this
+                        .project
+                        .blocks
+                        .get_mut(this.selected_block_index)
+                        .and_then(|block| block.biome_tint.as_mut())
+                {
+                    tint.mask = (!value.is_empty()).then(|| value.clone());
+                    this.mark_project_dirty();
+                    cx.notify();
+                }
+            },
+        ));
 
         subscriptions.push(cx.subscribe_in(
             &biome_color_map_select,
@@ -2570,6 +2600,7 @@ impl VoxModStudioApp {
             biome_height_weight_input,
             biome_generator_input,
             biome_custom_param_inputs: Vec::new(),
+            biome_atmosphere_inputs: Vec::new(),
             noise_seed_input,
             noise_cam_x_input,
             noise_cam_z_input,
@@ -2605,6 +2636,7 @@ impl VoxModStudioApp {
             biome_subsurface_select,
             biome_deep_select,
             biome_plant_select,
+            block_tint_mask_select,
             fuel_depleted_select,
             structures_dock_tab: 0,
             resize_drag_start_pos: 0.0,
@@ -4676,6 +4708,28 @@ impl VoxModStudioApp {
             window,
             cx,
         );
+        let texture_names: Vec<&str> = self
+            .project
+            .textures
+            .values()
+            .map(|texture| texture.logical_name.as_str())
+            .collect();
+        let tint_mask = self
+            .project
+            .blocks
+            .get(self.selected_block_index)
+            .and_then(|block| block.biome_tint.as_ref())
+            .and_then(|tint| tint.mask.as_deref())
+            .unwrap_or_default();
+        let mut mask_options = vec![SearchableOption::new("", "(nenhuma)")];
+        mask_options.extend(options_with_current(&texture_names, tint_mask));
+        sync_searchable_select(
+            &self.block_tint_mask_select,
+            Some(mask_options),
+            Some(tint_mask),
+            window,
+            cx,
+        );
         let Some(biome) = self.project.biomes.get(self.selected_biome_index) else {
             return;
         };
@@ -4716,11 +4770,73 @@ impl VoxModStudioApp {
         );
     }
 
+    fn sync_biome_atmosphere_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(atmosphere) = self
+            .project
+            .biomes
+            .get(self.selected_biome_index)
+            .and_then(|biome| biome.atmosphere.clone())
+        else {
+            return;
+        };
+        let fields = ATMOSPHERE_COLOR_FIELDS
+            .into_iter()
+            .map(|field| (AtmosphereInputField::Color(field), format_color(atmosphere.color(field))))
+            .chain(ATMOSPHERE_NUMBER_FIELDS.into_iter().map(|field| {
+                (
+                    AtmosphereInputField::Number(field),
+                    atmosphere.number(field).to_string(),
+                )
+            }));
+        for (field, text) in fields {
+            let input = cx.new(|cx| InputState::new(window, cx));
+            input.update(cx, |state, cx| state.set_value(text, window, cx));
+            self.biome_dynamic_subscriptions.push(cx.subscribe(
+                &input,
+                move |this, state, event: &InputEvent, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
+                    }
+                    let text = state.read(cx).value().to_string();
+                    let Some(atmosphere) = this
+                        .project
+                        .biomes
+                        .get_mut(this.selected_biome_index)
+                        .and_then(|biome| biome.atmosphere.as_mut())
+                    else {
+                        return;
+                    };
+                    let previous = atmosphere.clone();
+                    match field {
+                        AtmosphereInputField::Color(color_field) => {
+                            if let Some(color) = parse_color(&text) {
+                                atmosphere.set_color(color_field, color);
+                            }
+                        }
+                        AtmosphereInputField::Number(number_field) => {
+                            if let Ok(number) = text.trim().parse::<f32>()
+                                && number.is_finite()
+                            {
+                                atmosphere.set_number(number_field, number);
+                            }
+                        }
+                    }
+                    if *atmosphere != previous {
+                        this.mark_project_dirty();
+                        cx.notify();
+                    }
+                },
+            ));
+            self.biome_atmosphere_inputs.push((field, input));
+        }
+    }
+
     pub fn sync_biome_dynamic_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_block_choice_selects(window, cx);
         self.biome_layer_inputs.clear();
         self.biome_spawn_inputs.clear();
         self.biome_custom_param_inputs.clear();
+        self.biome_atmosphere_inputs.clear();
         self.biome_dynamic_subscriptions.clear();
 
         let Some(biome) = self.project.biomes.get(self.selected_biome_index).cloned() else {
@@ -4751,6 +4867,7 @@ impl VoxModStudioApp {
             ));
             self.biome_custom_param_inputs.push(input);
         }
+        self.sync_biome_atmosphere_inputs(window, cx);
 
         for (lidx, layer) in biome.layers.iter().enumerate() {
             let name = cx.new(|cx| InputState::new(window, cx));

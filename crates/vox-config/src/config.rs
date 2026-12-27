@@ -15,6 +15,18 @@ pub const BRICKS_PER_CHUNK: u64 = 1024;
 pub const WORK_QUEUE_STATE_WORDS: u32 = 8;
 pub const COARSE_REGIONS_PER_CHUNK: u64 = 64;
 pub const COARSE_WORK_QUEUE_STATE_WORDS: u32 = 8;
+pub const CLOUD_HEIGHT_DEFAULT: u32 = 288;
+pub const CLOUD_HEIGHT_MIN: u32 = 64;
+pub const CLOUD_HEIGHT_MAX: u32 = 1024;
+pub const CLOUD_THICKNESS_DEFAULT: u32 = 16;
+pub const CLOUD_THICKNESS_MIN: u32 = 4;
+pub const CLOUD_THICKNESS_MAX: u32 = 32;
+pub const CLOUD_COVERAGE_DEFAULT: u32 = 42;
+pub const CLOUD_COVERAGE_MIN: u32 = 0;
+pub const CLOUD_COVERAGE_MAX: u32 = 90;
+pub const CLOUD_SPEED_DEFAULT: u32 = 72;
+pub const CLOUD_SPEED_MIN: u32 = 0;
+pub const CLOUD_SPEED_MAX: u32 = 600;
 pub const SURFACE_CACHE_RAY_BUDGET_DEFAULT: u32 = 200_000;
 pub const SURFACE_CACHE_RAY_BUDGET_MIN: u32 = 32_768;
 pub const SURFACE_CACHE_RAY_BUDGET_MAX: u32 = 524_288;
@@ -124,6 +136,20 @@ pub enum SurfaceCacheFilterMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudMode {
+    Off,
+    Simple,
+    Full,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParticleMode {
+    Off,
+    Low,
+    Full,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderQualityPreset {
     Unlit,
     Low,
@@ -216,6 +242,9 @@ pub struct RenderFeatureSettings {
     pub gi_bounce_shadows: bool,
     pub surface_cache_filter: SurfaceCacheFilterMode,
     pub gi_quality: GiQuality,
+    pub clouds: CloudMode,
+    pub ground_fog: bool,
+    pub particles: ParticleMode,
 }
 
 impl Default for RenderFeatureSettings {
@@ -229,6 +258,9 @@ impl Default for RenderFeatureSettings {
             gi_bounce_shadows: true,
             surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
             gi_quality: GiQuality::Full,
+            clouds: CloudMode::Full,
+            ground_fog: true,
+            particles: ParticleMode::Full,
         }
     }
 }
@@ -273,6 +305,18 @@ impl RenderFeatureSettings {
         self.voxel_ao_active()
     }
 
+    pub fn clouds_active(&self) -> bool {
+        self.clouds != CloudMode::Off
+    }
+
+    pub fn cloud_shadows_active(&self) -> bool {
+        self.is_lit() && self.clouds == CloudMode::Full
+    }
+
+    pub fn particles_active(&self) -> bool {
+        self.particles != ParticleMode::Off
+    }
+
     pub fn direct_grid_active(&self) -> bool {
         self.is_lit() && self.direct_light_mode == DirectLightMode::GridDirect
     }
@@ -314,7 +358,7 @@ impl RenderFeatureSettings {
     }
 
     pub fn topology_signature(&self) -> u32 {
-        // bits 0 = needs_light_grid | 1 = direct_grid | 2 = direct_restir | 3 = gi_wavefront_restir | 4 = gi_bounce_shadows | 5 = gi_surface_cache | 6 = sky_exposure
+        // bits 0 = needs_light_grid | 1 = direct_grid | 2 = direct_restir | 3 = gi_wavefront_restir | 4 = gi_bounce_shadows | 5 = gi_surface_cache | 6 = sky_exposure | 7 = clouds | 8 = particles | 9 = particles_full
         let mut signature = 0u32;
         if self.needs_light_grid() {
             signature |= 1 << 0;
@@ -336,6 +380,15 @@ impl RenderFeatureSettings {
         }
         if self.sky_exposure_active() {
             signature |= 1 << 6;
+        }
+        if self.clouds_active() {
+            signature |= 1 << 7;
+        }
+        if self.particles_active() {
+            signature |= 1 << 8;
+        }
+        if self.particles == ParticleMode::Full {
+            signature |= 1 << 9;
         }
         signature
     }
@@ -363,6 +416,9 @@ impl RenderFeatureSettings {
                 gi_bounce_shadows: false,
                 surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
                 gi_quality: GiQuality::Full,
+                clouds: CloudMode::Off,
+                ground_fog: false,
+                particles: ParticleMode::Off,
             },
             RenderQualityPreset::Low => Self {
                 lighting_mode: LightingMode::Lit,
@@ -373,6 +429,9 @@ impl RenderFeatureSettings {
                 gi_bounce_shadows: false,
                 surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
                 gi_quality: GiQuality::Full,
+                clouds: CloudMode::Simple,
+                ground_fog: true,
+                particles: ParticleMode::Low,
             },
             RenderQualityPreset::Medium => Self {
                 lighting_mode: LightingMode::Lit,
@@ -383,6 +442,9 @@ impl RenderFeatureSettings {
                 gi_bounce_shadows: false,
                 surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
                 gi_quality: GiQuality::Full,
+                clouds: CloudMode::Full,
+                ground_fog: true,
+                particles: ParticleMode::Full,
             },
             RenderQualityPreset::High => Self {
                 lighting_mode: LightingMode::Lit,
@@ -393,6 +455,9 @@ impl RenderFeatureSettings {
                 gi_bounce_shadows: false,
                 surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
                 gi_quality: GiQuality::Full,
+                clouds: CloudMode::Full,
+                ground_fog: true,
+                particles: ParticleMode::Full,
             },
             RenderQualityPreset::HighGi => Self {
                 gi_mode: GiMode::SurfaceCacheGi,
@@ -408,6 +473,9 @@ impl RenderFeatureSettings {
                 gi_bounce_shadows: true,
                 surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
                 gi_quality: GiQuality::Full,
+                clouds: CloudMode::Full,
+                ground_fog: true,
+                particles: ParticleMode::Full,
             },
         }
     }
@@ -481,6 +549,10 @@ pub struct Config {
     pub autosave_minutes: u32,
     pub world_day_length_minutes: u32,
     pub world_fixed_time: Option<f32>,
+    pub cloud_height: u32,
+    pub cloud_thickness: u32,
+    pub cloud_coverage: u32,
+    pub cloud_speed: u32,
 }
 
 #[derive(Debug, Error)]
@@ -567,6 +639,10 @@ impl Default for Config {
             autosave_minutes: AUTOSAVE_MINUTES_DEFAULT,
             world_day_length_minutes: WORLD_DAY_LENGTH_MINUTES_DEFAULT,
             world_fixed_time: None,
+            cloud_height: CLOUD_HEIGHT_DEFAULT,
+            cloud_thickness: CLOUD_THICKNESS_DEFAULT,
+            cloud_coverage: CLOUD_COVERAGE_DEFAULT,
+            cloud_speed: CLOUD_SPEED_DEFAULT,
         };
         configuration.requested_distances = configuration.current_distances();
         configuration
@@ -929,8 +1005,24 @@ impl Config {
 
         let lighting_updated =
             update_ini_section_keys(&existing, "lighting", &desired_pairs, line_ending);
-        let updated = update_ini_section_keys(
+        let graphics_updated = update_ini_section_keys(
             &lighting_updated,
+            "graphics",
+            &[
+                ("clouds", cloud_mode_name(self.render_features.clouds)),
+                (
+                    "ground_fog",
+                    ground_fog_name(self.render_features.ground_fog),
+                ),
+                (
+                    "particles",
+                    particle_mode_name(self.render_features.particles),
+                ),
+            ],
+            line_ending,
+        );
+        let updated = update_ini_section_keys(
+            &graphics_updated,
             "streaming",
             &[
                 ("shadow_distance", shadow_distance_text.as_str()),
@@ -1096,6 +1188,7 @@ fn is_quality_key(section: &str, key: &str) -> bool {
                 | "render_scale"
                 | "gi_quality"
         ),
+        "graphics" => matches!(key, "clouds" | "ground_fog" | "particles"),
         "streaming" => matches!(key, "vision_limit" | "shadow_distance"),
         _ => false,
     }
@@ -1106,6 +1199,7 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
     let mut explicit_direct_mode = false;
     let mut explicit_gi_mode = false;
     let mut legacy_direct_restir: Option<bool> = None;
+    let mut explicit_graphics = false;
     for (line_index, line_raw) in text.lines().enumerate() {
         let mut line = line_raw.trim();
         if let Some(comment_index) = line.find(';') {
@@ -1182,6 +1276,22 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
                         }
                         Some(if parsed == 1.0 { 0.0 } else { parsed })
                     };
+                }
+                "cloud_height" => {
+                    configuration.cloud_height =
+                        parse_u32_value(value_raw, path, line_index, "[world] cloud_height")?;
+                }
+                "cloud_thickness" => {
+                    configuration.cloud_thickness =
+                        parse_u32_value(value_raw, path, line_index, "[world] cloud_thickness")?;
+                }
+                "cloud_coverage" => {
+                    configuration.cloud_coverage =
+                        parse_u32_value(value_raw, path, line_index, "[world] cloud_coverage")?;
+                }
+                "cloud_speed" => {
+                    configuration.cloud_speed =
+                        parse_u32_value(value_raw, path, line_index, "[world] cloud_speed")?;
                 }
                 _ => {
                     warn!(
@@ -1287,6 +1397,35 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
                 _ => {
                     warn!(
                         "{}:{}: chave desconhecida '[textures] {}'; ignorada",
+                        path,
+                        line_index + 1,
+                        key
+                    );
+                }
+            }
+            continue;
+        }
+
+        if section == "graphics" {
+            match key {
+                "clouds" => {
+                    configuration.render_features.clouds =
+                        parse_cloud_mode(value_raw, path, line_index)?;
+                    explicit_graphics = true;
+                }
+                "ground_fog" => {
+                    configuration.render_features.ground_fog =
+                        parse_ground_fog(value_raw, path, line_index)?;
+                    explicit_graphics = true;
+                }
+                "particles" => {
+                    configuration.render_features.particles =
+                        parse_particle_mode(value_raw, path, line_index)?;
+                    explicit_graphics = true;
+                }
+                _ => {
+                    warn!(
+                        "{}:{}: chave desconhecida '[graphics] {}'; ignorada",
                         path,
                         line_index + 1,
                         key
@@ -1442,6 +1581,9 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
         configuration.render_features.gi_mode = GiMode::Off;
         configuration.quality_selected_by_player = true;
     }
+    if !explicit_graphics {
+        adopt_matching_preset_graphics(&mut configuration.render_features);
+    }
     configuration.lighting_direct_restir = configuration.render_features.direct_restir_active();
     Ok(())
 }
@@ -1458,6 +1600,38 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
             "streaming.simulation = {} deve ser >= 1",
             configuration.radius_simulation
         )));
+    }
+    for (key, value, minimum, maximum) in [
+        (
+            "cloud_height",
+            configuration.cloud_height,
+            CLOUD_HEIGHT_MIN,
+            CLOUD_HEIGHT_MAX,
+        ),
+        (
+            "cloud_thickness",
+            configuration.cloud_thickness,
+            CLOUD_THICKNESS_MIN,
+            CLOUD_THICKNESS_MAX,
+        ),
+        (
+            "cloud_coverage",
+            configuration.cloud_coverage,
+            CLOUD_COVERAGE_MIN,
+            CLOUD_COVERAGE_MAX,
+        ),
+        (
+            "cloud_speed",
+            configuration.cloud_speed,
+            CLOUD_SPEED_MIN,
+            CLOUD_SPEED_MAX,
+        ),
+    ] {
+        if !(minimum..=maximum).contains(&value) {
+            return Err(ConfigError::Invalid(format!(
+                "world.{key} = {value} fora do intervalo valido {minimum}..{maximum}"
+            )));
+        }
     }
     if configuration.shadow_distance < 1 {
         return Err(ConfigError::Invalid(format!(
@@ -1828,6 +2002,16 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
     } else {
         0
     };
+    let cloud_bytes = if configuration.render_features.clouds_active() {
+        crate::CLOUD_MAP_BYTES
+    } else {
+        0
+    };
+    let particle_bytes = if configuration.render_features.particles_active() {
+        crate::PARTICLE_POOL_BYTES
+    } else {
+        0
+    };
     let fluid_bytes = if configuration.fluids_enabled {
         let meso_pool_bytes = (configuration.fluid_gpu_slots as u64) * (1024 * 4 + 32768 * 4);
         let meso_wq_bytes = (configuration.frames_in_flight as u64)
@@ -1863,6 +2047,9 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         + entity_light_bytes
         + surface_cache_bytes
         + sky_exposure_bytes
+        + crate::BIOME_TINT_MAP_BYTES
+        + cloud_bytes
+        + particle_bytes
         + fluid_bytes
         + subvoxel_bytes;
 
@@ -1883,6 +2070,7 @@ fn is_valid_ini_section(section: &str) -> bool {
             | "fluids"
             | "subvoxels"
             | "save"
+            | "graphics"
             | "world"
     )
 }
@@ -1985,6 +2173,88 @@ pub(crate) fn surface_cache_filter_name(mode: SurfaceCacheFilterMode) -> &'stati
         SurfaceCacheFilterMode::Bilinear => "bilinear",
         SurfaceCacheFilterMode::Nearest => "nearest",
     }
+}
+
+pub(crate) fn cloud_mode_name(mode: CloudMode) -> &'static str {
+    match mode {
+        CloudMode::Off => "off",
+        CloudMode::Simple => "simple",
+        CloudMode::Full => "full",
+    }
+}
+
+pub(crate) fn ground_fog_name(enabled: bool) -> &'static str {
+    if enabled { "on" } else { "off" }
+}
+
+pub(crate) fn particle_mode_name(mode: ParticleMode) -> &'static str {
+    match mode {
+        ParticleMode::Off => "off",
+        ParticleMode::Low => "low",
+        ParticleMode::Full => "full",
+    }
+}
+
+fn adopt_matching_preset_graphics(features: &mut RenderFeatureSettings) {
+    let matching = RENDER_QUALITY_PRESETS
+        .into_iter()
+        .map(RenderFeatureSettings::from_preset)
+        .find(|candidate| {
+            *candidate
+                == RenderFeatureSettings {
+                    clouds: candidate.clouds,
+                    ground_fog: candidate.ground_fog,
+                    particles: candidate.particles,
+                    ..*features
+                }
+        });
+    if let Some(preset_features) = matching {
+        *features = preset_features;
+    }
+}
+
+fn parse_cloud_mode(
+    value_raw: &str,
+    path: &str,
+    line_index: usize,
+) -> Result<CloudMode, ConfigError> {
+    match value_raw {
+        "off" => Ok(CloudMode::Off),
+        "simple" => Ok(CloudMode::Simple),
+        "full" => Ok(CloudMode::Full),
+        _ => Err(malformed_value(path, line_index, value_raw, "[graphics] clouds")),
+    }
+}
+
+fn parse_ground_fog(value_raw: &str, path: &str, line_index: usize) -> Result<bool, ConfigError> {
+    match value_raw {
+        "off" => Ok(false),
+        "on" => Ok(true),
+        _ => Err(malformed_value(path, line_index, value_raw, "[graphics] ground_fog")),
+    }
+}
+
+fn parse_particle_mode(
+    value_raw: &str,
+    path: &str,
+    line_index: usize,
+) -> Result<ParticleMode, ConfigError> {
+    match value_raw {
+        "off" => Ok(ParticleMode::Off),
+        "low" => Ok(ParticleMode::Low),
+        "full" => Ok(ParticleMode::Full),
+        _ => Err(malformed_value(path, line_index, value_raw, "[graphics] particles")),
+    }
+}
+
+fn malformed_value(path: &str, line_index: usize, value_raw: &str, key_label: &str) -> ConfigError {
+    ConfigError::Invalid(format!(
+        "{}:{}: valor malformado '{}' para '{}'",
+        path,
+        line_index + 1,
+        value_raw,
+        key_label
+    ))
 }
 
 fn parse_lighting_mode(
@@ -2415,6 +2685,36 @@ mod tests {
             assert_eq!(reloaded.detect_quality_preset(), Some(preset));
         }
         fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn graphics_settings_parse_and_follow_the_lighting_preset() {
+        let explicit = Config::parse_from_str(
+            "[graphics]\nclouds=simple\nground_fog=off\nparticles=low\n[world]\nday_length_minutes=40\nfixed_time=0.5\n",
+            "graficos",
+        )
+        .expect("valores validos");
+        assert_eq!(explicit.render_features.clouds, CloudMode::Simple);
+        assert!(!explicit.render_features.ground_fog);
+        assert_eq!(explicit.render_features.particles, ParticleMode::Low);
+        assert_eq!(explicit.world_day_length_minutes, 40);
+        assert_eq!(explicit.world_fixed_time, Some(0.5));
+
+        let low = Config::parse_from_str(
+            "[lighting]\nmode=lit\nshadows=off\nao=voxel_corner\ndirect_mode=grid_direct\ngi_mode=off\ngi_bounce_shadows=false\n",
+            "arquivo antigo",
+        )
+        .expect("arquivo antigo valido");
+        assert_eq!(low.render_features.clouds, CloudMode::Simple);
+        assert_eq!(low.render_features.particles, ParticleMode::Low);
+
+        for invalid in [
+            "[graphics]\nclouds=muitas\n",
+            "[world]\nfixed_time=1.5\n",
+            "[world]\nday_length_minutes=2\n",
+        ] {
+            assert!(Config::parse_from_str(invalid, "invalido").is_err());
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::atmosphere_model::{BiomeTintKind, BlockBiomeTintSpec};
 use crate::gl_renderer::OrbitCamera;
 use crate::io::{import_magicavoxel_vox, import_texture_png};
 use crate::model::{
@@ -459,6 +460,99 @@ pub fn render_blocks_tab(
     root
 }
 
+fn render_biome_tint_fields(
+    app: &VoxModStudioApp,
+    block: &BlockAsset,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement + use<> {
+    let kind_index = match block.biome_tint.as_ref().map(|tint| tint.kind) {
+        None => 0,
+        Some(BiomeTintKind::Grass) => 1,
+        Some(BiomeTintKind::Foliage) => 2,
+    };
+    let face_checkboxes: Vec<Checkbox> = block
+        .biome_tint
+        .iter()
+        .flat_map(|tint| {
+            [("top", "Topo"), ("sides", "Lados"), ("bottom", "Base")]
+                .map(|(face, label)| (face, label, tint.has_face(face)))
+        })
+        .map(|(face, label, checked)| {
+            Checkbox::new(SharedString::from(format!("blk-tint-face-{face}")))
+                .label(label)
+                .checked(checked)
+                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                    if let Some(tint) = this
+                        .project
+                        .blocks
+                        .get_mut(this.selected_block_index)
+                        .and_then(|block| block.biome_tint.as_mut())
+                    {
+                        tint.set_face(face, *checked);
+                        this.mark_project_dirty();
+                        cx.notify();
+                    }
+                }))
+        })
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_2))
+        .child(render_segmented(
+            "blk-tint-kind",
+            &[
+                ("none", "Nenhuma"),
+                ("grass", "Grama"),
+                ("foliage", "Folhagem"),
+            ],
+            kind_index,
+            |this, index, window, cx| {
+                if let Some(block) = this.project.blocks.get_mut(this.selected_block_index) {
+                    let kind = match index {
+                        1 => Some(BiomeTintKind::Grass),
+                        2 => Some(BiomeTintKind::Foliage),
+                        _ => None,
+                    };
+                    block.biome_tint = kind.map(|kind| match block.biome_tint.take() {
+                        Some(tint) => BlockBiomeTintSpec { kind, ..tint },
+                        None => BlockBiomeTintSpec::new(kind),
+                    });
+                    this.mark_project_dirty();
+                    this.sync_block_controls(window, cx);
+                    cx.notify();
+                }
+            },
+            cx,
+        ))
+        .when(block.biome_tint.is_some(), |element| {
+            element
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(SPACE_3))
+                        .children(face_checkboxes),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(SPACE_1))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(studio_muted())
+                                .child("Máscara dos lados"),
+                        )
+                        .child(render_searchable_select(
+                            &app.block_tint_mask_select,
+                            "(nenhuma)",
+                        )),
+                )
+        })
+}
+
 fn render_block_inspector(
     app: &mut VoxModStudioApp,
     block: &BlockAsset,
@@ -485,6 +579,7 @@ fn render_block_inspector(
     let props_collapsed = app.is_section_collapsed("block-props");
     let physics_collapsed = app.is_section_collapsed("block-physics");
     let light_collapsed = app.is_section_collapsed("block-light");
+    let tint_collapsed = app.is_section_collapsed("block-tint");
     let fuel_collapsed = app.is_section_collapsed("block-fuel");
     let rules_collapsed = app.is_section_collapsed("block-rules");
     let tickers_collapsed = app.is_section_collapsed("block-tickers");
@@ -714,6 +809,14 @@ fn render_block_inspector(
                         )
                         .child(Input::new(&app.block_tags_input)),
                 ),
+            cx,
+        ))
+        .child(render_inspector_section(
+            "block-tint",
+            "Cor do Bioma",
+            tint_collapsed,
+            |this, _, cx| this.toggle_section("block-tint", cx),
+            render_biome_tint_fields(app, block, cx),
             cx,
         ))
         .child(render_inspector_section(

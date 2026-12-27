@@ -3,5 +3,13 @@
   "mesh": "builtin:cube",
   "texture": "cherry_leaves",
   "transparent": true,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "particles": [
+    {
+      "effect": "petalas",
+      "rate": 0.06,
+      "offset": [0, -0.7, 0],
+      "area": [0.9, 0.1, 0.9]
+    }
+  ]
 }

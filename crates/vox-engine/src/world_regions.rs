@@ -33,9 +33,6 @@ pub(crate) enum RegionCommand {
     Capture {
         reply: Sender<VoxelCapture>,
     },
-    CaptureGate {
-        reply: Sender<RegionGate>,
-    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -69,14 +66,6 @@ impl RegionGate {
         if let Some(open_regions) = &mut self.open_regions {
             open_regions.remove(&region);
         }
-    }
-
-    pub(crate) fn open_regions(&self) -> impl Iterator<Item = RegionCoordinate> + '_ {
-        self.open_regions.iter().flatten().copied()
-    }
-
-    pub(crate) fn closing_regions(&self) -> &[RegionCoordinate] {
-        &self.closing_regions
     }
 
     pub(crate) fn has_closing(&self) -> bool {

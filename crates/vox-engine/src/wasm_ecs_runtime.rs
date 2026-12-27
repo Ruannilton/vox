@@ -43,6 +43,8 @@ use wasmtime::{
 };
 
 use crate::ecs::{PendingWorldCommands, PlayerTag, Transform, Velocity};
+use crate::particle_emitters::{ParticleEffectLookup, ParticleSpawnRequest};
+use vox_vpack::particles::PARTICLE_SPEED_LIMIT;
 use crate::stateful_voxel::{
     DynamicVoxelLight, LastSimulatedTick, StructureEntityIndex, StructureInstance, VoxelBlockId,
     VoxelEntityIndex, VoxelPosition,
@@ -1208,6 +1210,7 @@ struct WasmEcsHostState {
     queued_nav_requests: Vec<crate::ecs::PendingNavRequest>,
     queued_nav_reservations: Vec<crate::ecs::PendingNavReservation>,
     queued_nav_releases: Vec<u64>,
+    queued_particle_spawns: Vec<ParticleSpawnRequest>,
     mirror: Option<Arc<RwLock<MirrorManager>>>,
     fluid: Option<Arc<crate::voxel_fluid_worker::FluidBridge>>,
     block_names: Arc<HashMap<String, u32>>,
@@ -1215,6 +1218,7 @@ struct WasmEcsHostState {
     mob_tags: Arc<HashMap<u64, Vec<u32>>>,
     structure_tags: Arc<HashMap<u64, Vec<u32>>>,
     structure_names: Arc<HashMap<String, u32>>,
+    particle_effects: ParticleEffectLookup,
     voxel_entity_snapshot: Option<*const VoxelEntityIndex>,
     structure_entity_snapshot: Option<*const StructureEntityIndex>,
     spatial_grid_snapshot: Option<*const crate::spatial_index::SpatialEntityGrid>,
@@ -1435,6 +1439,7 @@ impl WasmEcsManager {
             queued_nav_requests: Vec::new(),
             queued_nav_reservations: Vec::new(),
             queued_nav_releases: Vec::new(),
+            queued_particle_spawns: Vec::new(),
             mirror,
             fluid: None,
             block_names,
@@ -1442,6 +1447,10 @@ impl WasmEcsManager {
             mob_tags,
             structure_tags,
             structure_names,
+            particle_effects: world
+                .get_resource::<ParticleEffectLookup>()
+                .cloned()
+                .unwrap_or_default(),
             voxel_entity_snapshot: None,
             structure_entity_snapshot: None,
             spatial_grid_snapshot: None,
@@ -2336,6 +2345,9 @@ fn drain_guest_commands(
     if !detonations.is_empty() {
         pending_world.detonations.extend(detonations);
     }
+    pending_world
+        .particle_spawns
+        .append(&mut instance.store.data_mut().queued_particle_spawns);
     let structure_spawns = std::mem::take(&mut instance.store.data_mut().queued_structure_spawns);
     if !structure_spawns.is_empty() {
         pending_world.structure_spawns.extend(structure_spawns);
@@ -3649,6 +3661,49 @@ fn register_ecs_host_functions(
                 cause: vox_mod_abi::MOB_DEATH_CAUSE_SCRIPT,
             });
             1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "particles_emit",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         name_ptr: u32,
+         name_len: u32,
+         position_x: f32,
+         position_y: f32,
+         position_z: f32,
+         velocity_x: f32,
+         velocity_y: f32,
+         velocity_z: f32,
+         count: u32|
+         -> u32 {
+            let position = [position_x, position_y, position_z];
+            let velocity = [velocity_x, velocity_y, velocity_z];
+            if position.iter().chain(&velocity).any(|axis| !axis.is_finite()) {
+                return 0;
+            }
+            let Some(name) = read_guest_utf8(&mut caller, name_ptr, name_len, MAX_WASM_KEY_BYTES)
+            else {
+                return 0;
+            };
+            let state = caller.data_mut();
+            let Some(effect) = state.particle_effects.0.index_of(&name) else {
+                return 0;
+            };
+            let accepted =
+                ParticleSpawnRequest::accepted_count(&state.queued_particle_spawns, count);
+            if accepted > 0 {
+                state.queued_particle_spawns.push(ParticleSpawnRequest {
+                    effect,
+                    position,
+                    velocity: velocity.map(|axis| {
+                        axis.clamp(-PARTICLE_SPEED_LIMIT, PARTICLE_SPEED_LIMIT)
+                    }),
+                    count: accepted,
+                });
+            }
+            accepted
         },
     )?;
 

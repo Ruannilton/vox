@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-lobe0s` (as quatro features na mesma branch, a pedido do Ruan)
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `APT-01`
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`biome-tint`](../biome-tint/plan.md), [`day-night-cycle`](../day-night-cycle/plan.md).
+- **Próximo passo**: falta compilar e testar o código já juntado com a `main` 0.1.168 (com o Ruan), conferir no jogo e medir (Tracy, `0 VUIDs`, custo de GPU)
+- **Bloqueios e achados**: Código completo. Condição de hora pronta; a de estação fica para `seasons` (BLK-100). Efeitos no `.vpack` v15, seção `50`.
 
 ## Regras de Execução
 
@@ -27,7 +27,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — GPU
 
-- [ ] **APT-02 — Simular o pool e os emissores**
+- [x] **APT-02 — Simular o pool e os emissores**
   - **Depende de**: `APT-01`
   - **Escopo**: `tools/sim/particles_sim.py`: anel, reaproveitamento pela borda e limites.
   - **Validação**: `python tools/sim/particles_sim.py`.

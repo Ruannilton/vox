@@ -57,8 +57,10 @@ struct BlockDefinition {
     float  base_roughness;
     float  base_metallic;
     float  volume_absorption;
-    uint   padding_5;
-    uint   padding_6;
+    // bits 0..1 = tipo de tom (0 nenhum, 1 grama, 2 folhagem) | bits 8..13 = faces +X, -X, +Y, -Y, +Z, -Z
+    uint   biome_tint;
+    // 0 = sem máscara; n = camada n - 1 da textura
+    uint   biome_tint_mask;
 };
 
 struct LightEmitterDefinition {
@@ -595,4 +597,16 @@ struct LightGlobals {
     float4 celestial_moon_direction;
     float4 sky_glow_color;
     float4 ambient_ground;
+    float4 sky_tint;
+    float4 fog_color_density;
+    float4 fog_height_params;
+    float4 water_tint;
+    float4 cloud_layer;
+    float4 cloud_motion;
+    float4 wind_and_time;
+    int4   biome_map_window;
+    uint64_t biome_tint_address;
+    uint64_t cloud_map_address;
+    uint64_t particle_globals_address;
+    uint64_t atmosphere_reserved_address;
 };

@@ -75,6 +75,8 @@ import lib.gpu_types;
 [[vk::binding(13, 1)]] Texture2D<uint>            prev_guide_normal_block_image;
 [[vk::binding(14, 1)]] Texture2D<float4>          oit_accum_image;
 [[vk::binding(15, 1)]] Texture2D<float>           oit_reveal_image;
+[[vk::binding(16, 1)]] Texture2D<float4>          cloud_image;
+[[vk::binding(17, 1)]] RWTexture2D<float4>        cloud_output_image;
 
 uint* hiz_rejected_full_chunks_ptr()    { return (uint*)hiz_globals.rejected_full_chunks_address; }
 uint* hiz_rejected_full_bricks_ptr()    { return (uint*)hiz_globals.rejected_full_bricks_address; }

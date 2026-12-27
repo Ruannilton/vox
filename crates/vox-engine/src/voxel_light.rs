@@ -1,5 +1,6 @@
 use ash::vk;
 
+use crate::atmosphere::AtmosphereFrame;
 use crate::config::{Config, SurfaceCacheFilterMode};
 use crate::voxel_entity_light::VoxelEntityLight;
 use crate::voxel_gpu::VoxelGpu;
@@ -49,6 +50,7 @@ pub fn update_light_globals(
     sky_state: SkyState,
     sky_change_rate: f32,
     dynamic_voxel_lights: &[LightInstance],
+    atmosphere: &AtmosphereFrame,
 ) {
     let _zone = vox_tracy::zone_span("light.globals_update");
     let grid_min = if has_published {
@@ -227,6 +229,7 @@ pub fn update_light_globals(
             sky_state.ambient_ground[2],
             sky_change_rate.clamp(0.0, 1.0),
         ],
+        atmosphere: atmosphere.globals,
     };
 
     unsafe {

@@ -4,6 +4,7 @@ __exported import lib.entity_light_eval;
 __exported import lib.pbr;
 import lib.surface_cache_common;
 __exported import lib.sky_exposure_common;
+import lib.clouds_common;
 
 static const float AO_CURVE_OPEN     = 1.0;
 static const float AO_CURVE_ONE_SIDE = 0.82;
@@ -271,7 +272,7 @@ float3 shade_surface(
         }
     }
     if (light_globals.counts.y == 1u) return float3(sun_visibility);
-    float3 sun_radiance = light_globals.sun_color.rgb * (sun_visibility * 1.4);
+    float3 sun_radiance = light_globals.sun_color.rgb * (sun_visibility * cloud_shadow(world_position) * 1.4);
     float3 sun = pbr_direct_brdf(
         normal,
         view_dir,
@@ -384,7 +385,7 @@ void shade_translucent_surface(
         normal,
         view_dir,
         sun_direction,
-        light_globals.sun_color.rgb * (sun_visibility * 1.4),
+        light_globals.sun_color.rgb * (sun_visibility * cloud_shadow(world_position) * 1.4),
         body_albedo,
         safe_roughness,
         safe_metallic,

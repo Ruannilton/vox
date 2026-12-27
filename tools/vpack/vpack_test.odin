@@ -151,9 +151,9 @@ test_vmod_structure_json_roundtrip :: proc(test_context: ^testing.T) {
 
 @(test)
 test_vpack_struct_layout_contracts :: proc(test_context: ^testing.T) {
-	testing.expect_value(test_context, int(VPCK_VERSION), 14)
-	testing.expect_value(test_context, VPACK_SECTION_COUNT, 49)
-	testing.expect_value(test_context, size_of(VpackHeader), 1188)
+	testing.expect_value(test_context, int(VPCK_VERSION), 15)
+	testing.expect_value(test_context, VPACK_SECTION_COUNT, 51)
+	testing.expect_value(test_context, size_of(VpackHeader), 1224)
 	testing.expect_value(test_context, size_of(BiomeDefinition), 80)
 	testing.expect_value(test_context, int(offset_of(BiomeDefinition, packed_structures)), 44)
 	testing.expect_value(test_context, size_of(StructureDefinition), 64)
@@ -465,7 +465,7 @@ test_vpack_v10_tags_rules_and_tickers_roundtrip :: proc(test_context: ^testing.T
 }
 
 @(test)
-test_vpack_v13_vegetation_rules_roundtrip :: proc(test_context: ^testing.T) {
+test_vpack_text_rules_roundtrip :: proc(test_context: ^testing.T) {
 	mip0 := make([]u8, 4 * 4 * 4)
 	defer delete(mip0)
 	mip_chain := texture_mip_chain_generate(mip0, 4, 4, 1, 0, true)
@@ -483,6 +483,9 @@ test_vpack_v13_vegetation_rules_roundtrip :: proc(test_context: ^testing.T) {
 			{key = "core:oak", value = `{"name":"core:oak","structure":"core:oak_tree"}`},
 			{key = "core:rose", value = `{"block":"core:rose","name":"core:rose"}`},
 		},
+		biome_definitions   = []BiomeDefinition{{}},
+		biome_properties    = []VpackStringPair{{key = "core:prado", value = `{"atmosphere":{}}`}},
+		particle_effects    = []VpackStringPair{{key = "core:petalas", value = `{"size":0.1}`}},
 	}
 
 	encoded, encode_error := vpack_encode(&source)
@@ -496,6 +499,8 @@ test_vpack_v13_vegetation_rules_roundtrip :: proc(test_context: ^testing.T) {
 	testing.expect_value(test_context, len(decoded.vegetation_rules), 2)
 	testing.expect_value(test_context, decoded.vegetation_rules[0].key, "core:oak")
 	testing.expect_value(test_context, decoded.vegetation_rules[1].value, `{"block":"core:rose","name":"core:rose"}`)
+	testing.expect_value(test_context, decoded.biome_properties[0].key, "core:prado")
+	testing.expect_value(test_context, decoded.particle_effects[0].value, `{"size":0.1}`)
 }
 
 @(test)

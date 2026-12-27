@@ -95,5 +95,17 @@
       "max_per_area": 10,
       "area_radius": 96
     }
+  ],
+  "particles": [
+    {
+      "effect": "polen",
+      "rate": 0.8,
+      "offset": [0, 0.6, 0],
+      "area": [0.8, 0.6, 0.8],
+      "time_of_day": {
+        "from": 0.3,
+        "to": 0.74
+      }
+    }
   ]
 }

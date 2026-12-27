@@ -1,0 +1,12 @@
+{
+  "texture": "particle_leaf",
+  "lifetime": [4, 8],
+  "velocity": [0, -0.6, 0],
+  "spread": 0.15,
+  "gravity": 0.08,
+  "wind": 0.6,
+  "sway": 0.65,
+  "size": [0.12, 0.2],
+  "color": [0.72, 0.8, 0.42],
+  "opacity": 1
+}

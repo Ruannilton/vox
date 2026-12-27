@@ -60,6 +60,18 @@ impl RegionResidency {
             .collect()
     }
 
+    pub(super) fn keep_loaded_regions(&mut self) -> Vec<RegionCoordinate> {
+        self.planned_around = None;
+        self.states
+            .iter_mut()
+            .filter(|(_, state)| matches!(state, RegionState::Resident | RegionState::Closing))
+            .map(|(&region, state)| {
+                *state = RegionState::Resident;
+                region
+            })
+            .collect()
+    }
+
     pub(super) fn has_unreadable(&self) -> bool {
         self.states
             .values()

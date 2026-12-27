@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -36,14 +36,14 @@ use crate::voxel_worker::worker_thread_process;
 use crate::vulkan::GpuContext;
 use crate::world_edits::WorldEditStore;
 use crate::world_regions::{RegionCommand, RegionCoordinate, RegionGate, STRUCTURE_REACH_CHUNKS};
-use crate::world_save::{ReloadCapture, VoxelCapture};
+use crate::world_save::VoxelCapture;
 
+const RELOAD_CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const STREAMING_SLICE_BUDGET_MS: f64 = 6.0;
 pub const STREAMING_TICK_INTERVAL: usize = 64;
 pub const PUBLISH_SNAPSHOT_SLOT_COUNT: usize = 3;
 pub const TASK_DISTANCE_BUCKET_COUNT: usize = 64;
 pub const TASK_DISTANCE_BUCKET_SHIFT: u32 = 4;
-const RELOAD_CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const OPPOSITE_NEIGHBOR_INDEX: [usize; 6] = [1, 0, 3, 2, 5, 4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +65,12 @@ pub struct ChunkRecord {
 pub struct VisibleSetEntry {
     pub coordinate: ChunkCoordinate,
     pub storage_slot_index: u32,
+}
+
+#[derive(Default)]
+pub struct ReloadWorldCapture {
+    voxels: VoxelCapture,
+    fluids: FluidCapture,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -176,6 +182,29 @@ pub struct RetiringSlot {
     pub storage_slot_index: u32,
     pub release_frame_value: u64,
     pub release_coarse_value: Option<u64>,
+}
+
+impl ReloadWorldCapture {
+    fn into_regions(self, loaded_regions: Vec<RegionCoordinate>) -> BTreeMap<RegionCoordinate, Self> {
+        let mut regions: BTreeMap<RegionCoordinate, Self> = loaded_regions
+            .into_iter()
+            .map(|region| (region, Self::default()))
+            .collect();
+        for (chunk, edits) in self.voxels.chunks {
+            let content = regions.entry(region_of_chunk(chunk)).or_default();
+            content.voxels.chunks.insert(chunk, edits);
+        }
+        for structure in self.voxels.spawned_structures {
+            let anchor_chunk = voxel_chunk_and_index(structure.anchor).0;
+            let content = regions.entry(region_of_chunk(anchor_chunk)).or_default();
+            content.voxels.spawned_structures.push(structure);
+        }
+        for (chunk, runs) in self.fluids {
+            let content = regions.entry(region_of_chunk(chunk)).or_default();
+            content.fluids.insert(chunk, runs);
+        }
+        regions
+    }
 }
 
 impl WorldLifecycleEvent {
@@ -370,7 +399,6 @@ pub struct VoxelEngine {
     gpu_ring_publish_id: [u64; MAX_FRAMES_IN_FLIGHT as usize],
     frames_in_flight: u32,
     region_load_radius: i32,
-    has_saved_world: bool,
 }
 
 impl VoxelEngine {
@@ -635,50 +663,34 @@ impl VoxelEngine {
             region_load_radius: (config.lod_radius_coarse_unload as i32)
                 .max(config.full_radius_unload as i32 + STRUCTURE_REACH_CHUNKS)
                 + 1,
-            has_saved_world,
         }
     }
 
-    pub fn has_saved_world(&self) -> bool {
-        self.has_saved_world
-    }
-
-    pub fn capture_for_reload(&self) -> Option<ReloadCapture> {
+    pub fn capture_for_reload(&self) -> ReloadWorldCapture {
         let _zone = vox_tracy::zone_span("streaming_capture_reload");
-        let (gate_reply, gate_receiver) = mpsc::channel();
-        self.enqueue_region_command(RegionCommand::CaptureGate { reply: gate_reply });
         let voxel_receiver = self.request_world_capture();
         let fluid_receiver = self.request_fluid_capture();
-        let mut region_gate = gate_receiver.recv_timeout(RELOAD_CAPTURE_TIMEOUT).ok()?;
-        let voxels = voxel_receiver.recv_timeout(RELOAD_CAPTURE_TIMEOUT).ok()?;
-        let fluids = match fluid_receiver {
-            Some(receiver) => receiver.recv_timeout(RELOAD_CAPTURE_TIMEOUT).ok()?,
-            None => FluidCapture::default(),
-        };
-        for region in self.shared.quiet_regions.lock().drain(..) {
-            region_gate.begin_closing(region);
-        }
+        let voxels = voxel_receiver.recv_timeout(RELOAD_CAPTURE_TIMEOUT).unwrap_or_default();
+        let fluids = fluid_receiver
+            .and_then(|receiver| receiver.recv_timeout(RELOAD_CAPTURE_TIMEOUT).ok())
+            .unwrap_or_default();
         info!(
             "Streaming reload capturado: chunks_editados={} estruturas={} fluidos={}",
             voxels.chunks.len(),
             voxels.spawned_structures.len(),
             fluids.len()
         );
-        Some(ReloadCapture {
-            voxels,
-            fluids,
-            region_gate,
-        })
+        ReloadWorldCapture { voxels, fluids }
     }
 
-    pub fn restore_after_reload(&self, capture: ReloadCapture) {
+    pub fn restore_from_reload(
+        &self,
+        captured: ReloadWorldCapture,
+        loaded_regions: Vec<RegionCoordinate>,
+    ) {
         let _zone = vox_tracy::zone_span("streaming_restore_reload");
-        let closing_regions = capture.region_gate.closing_regions().to_vec();
-        for (region, (voxels, fluids)) in capture.into_regions() {
-            self.restore_region(region, voxels, fluids);
-        }
-        for region in closing_regions {
-            self.close_region(region);
+        for (region, content) in captured.into_regions(loaded_regions) {
+            self.restore_region(region, content.voxels, content.fluids);
         }
     }
 
@@ -1334,6 +1346,7 @@ pub(crate) fn build_streaming_cursor(radius: i32) -> StreamingCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::voxel_multiblock::SpawnedStructure;
 
     #[test]
     fn test_chunk_coordinate_pack_and_floor_div() {
@@ -1353,5 +1366,32 @@ mod tests {
             task_bucket_index([1000, 0, 0], [0, 0, 0]),
             TASK_DISTANCE_BUCKET_COUNT - 1
         );
+    }
+
+    #[test]
+    fn reload_capture_is_split_by_region_and_keeps_empty_loaded_regions() {
+        let structure = SpawnedStructure {
+            definition_index: 2,
+            anchor: [-1, 0, 0],
+            rotation_yaw: 0,
+            instance_seed: 9,
+        };
+        let far_chunk = [40, 0, 0];
+        let capture = ReloadWorldCapture {
+            voxels: VoxelCapture {
+                chunks: HashMap::from([(far_chunk, Arc::default()), ([0, 0, 0], Arc::default())]),
+                spawned_structures: vec![structure],
+            },
+            fluids: FluidCapture::from([(far_chunk, Vec::new())]),
+        };
+        let loaded_region = [7, 7, 7];
+        let regions = capture.into_regions(vec![loaded_region]);
+        assert_eq!(regions.len(), 4);
+        let far_content = &regions[&region_of_chunk(far_chunk)];
+        assert!(far_content.voxels.chunks.contains_key(&far_chunk));
+        assert!(far_content.fluids.contains_key(&far_chunk));
+        assert_eq!(regions[&[0, 0, 0]].voxels.chunks.len(), 1);
+        assert_eq!(regions[&[-1, 0, 0]].voxels.spawned_structures.len(), 1);
+        assert!(regions[&loaded_region].voxels.chunks.is_empty());
     }
 }

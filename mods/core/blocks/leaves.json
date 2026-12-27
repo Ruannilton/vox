@@ -3,5 +3,8 @@
   "mesh": "builtin:cube",
   "texture": "acacia_leaves",
   "transparent": true,
-  "solid": false
+  "solid": false,
+  "biome_tint": {
+    "kind": "foliage"
+  }
 }
