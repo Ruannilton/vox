@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use ash::vk::{self};
 use tracing::{error, info};
+use vox_engine::camera_chunk_tracker::CameraChunkTracker;
 use vox_engine::cli::CliOptions;
 use vox_engine::config::Config;
 #[cfg(debug_assertions)]
@@ -66,6 +67,7 @@ pub struct VoxApp {
     ui_hud: UiHudState,
     engine_state: Option<EngineState>,
     ecs: EcsWorld,
+    camera_chunk_tracker: CameraChunkTracker,
     last_snapshot: WorldSnapshotMeta,
     peak_loaded_chunks: u32,
     peak_visible_chunks: u32,
@@ -110,6 +112,7 @@ impl VoxApp {
             ui_hud: UiHudState::new(),
             engine_state: None,
             ecs: EcsWorld::new(),
+            camera_chunk_tracker: CameraChunkTracker::default(),
             last_snapshot: WorldSnapshotMeta::default(),
             peak_loaded_chunks: 0,
             peak_visible_chunks: 0,
@@ -331,7 +334,7 @@ impl VoxApp {
 
         let pose = self.ecs.render_pose();
         let camera_position = pose.position.to_array();
-        let camera_chunk = chunk_coordinate_from_world(camera_position);
+        let camera_chunk = self.camera_chunk_tracker.follow(camera_position);
         voxel_engine.request_frame(self.total_frames, camera_chunk);
 
         let frame = &gpu.frames[self.frame_index];
