@@ -7,9 +7,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-vhtstz`
 - **Atualizado em**: 2026-12-27 03:15
-- **Próximo passo**: fase 2
+- **Próximo passo**: medir as fases 1 a 3 no PC (`ULO-09`); preparar a fase 4
 - **Bloqueios e achados**:
   - `lighting_shader_check.py` precisa de `slangpy`, `numpy` e um driver Vulkan (funciona no lavapipe, sem GPU). Ele retira os bindings explícitos numa cópia temporária dos shaders.
+  - Fases 1 a 3 comparadas com a `main` no lavapipe: raios idênticos e diferença máxima de 1,2e-5 na luz global e 4,3e-6 na direta. No cenário só com a tocha, todos os raios de sombra do passe espacial são reaproveitados.
+  - `ULO-04`: os blocos inativos são ignorados dentro do shader, sem listas nem dispatch indireto; o `Composite` não muda.
+  - Falta executar com GPU: `ULO-03`, `ULO-04` e `ULO-06` dependem da medição e dos VUIDs.
   - A tocha do jogador vem ligada e alcança 14 blocos; em chão plano ilumina de 33% a 54% da tela.
 
 ## Regras de Execução

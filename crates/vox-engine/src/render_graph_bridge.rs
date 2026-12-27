@@ -8,7 +8,7 @@ use vox_framegraph::{
     TransientResourcePool, get_buffer_address, push_descriptors,
 };
 
-use crate::config::Config;
+use crate::config::{Config, GiQuality};
 use crate::voxel_engine::WorldSnapshotMeta;
 use crate::voxel_entity_light::VoxelEntityLight;
 use crate::voxel_gpu::VoxelGpu;
@@ -101,6 +101,7 @@ pub const TELEMETRY_TAG_SUBVOXEL_CULL: u32 = 50;
 pub const TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE: u32 = 51;
 pub const TELEMETRY_TAG_SUBVOXEL_DRAW_TRANSLUCENT: u32 = 52;
 pub const TELEMETRY_TAG_SUBVOXEL_HASH_BUILD: u32 = 53;
+pub const TELEMETRY_TAG_GI_SPATIAL_VISIBILITY: u32 = 54;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -427,6 +428,7 @@ where
     let gi_wavefront_active = features.gi_wavefront_restir_active();
     let gi_surface_cache_active = features.gi_surface_cache_active();
     let gi_bounce_shadows_active = features.gi_bounce_shadows_active();
+    let gi_spatial_reuse_active = gi_wavefront_active && features.gi_quality == GiQuality::Full;
     let composite_variant = features.composite_variant();
 
     if has_world {
@@ -3815,6 +3817,89 @@ where
             let _ = graph.read(gi_spatial, chunk_headers, ResourceUsage::ComputeRead);
             curr_gi_reservoirs =
                 graph.write(gi_spatial, curr_gi_reservoirs, ResourceUsage::ComputeWrite);
+            wf_shadow_queue =
+                graph.write(gi_spatial, wf_shadow_queue, ResourceUsage::ComputeWrite);
+            wf_counters =
+                graph.read_write(gi_spatial, wf_counters, ResourceUsage::ComputeReadWrite);
+
+            if gi_spatial_reuse_active {
+                let wf_finalize_spatial = graph.add_pass(
+                    "wf_finalize_spatial",
+                    QueueType::Graphics,
+                    Some(Box::new(move |device, cmd, _fg| {
+                        let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                        let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                        dispatch_rt_single(
+                            device,
+                            cmd,
+                            gpu,
+                            voxel_gpu,
+                            dynamic_offsets,
+                            rt_globals_offset,
+                            &push_constants,
+                            rt.wf_finalize_spatial_pipeline,
+                        );
+                    })),
+                    false,
+                    TELEMETRY_TAG_NONE,
+                );
+                wf_counters = graph.read_write(
+                    wf_finalize_spatial,
+                    wf_counters,
+                    ResourceUsage::ComputeReadWrite,
+                );
+
+                let rt_rad_gv = rt_radiance;
+                let rt_scr_gv = rt_denoise_scratch;
+                let rt_flt_gv = rt_filtered_output;
+                let wf_cnt_gv = wf_counters;
+                let gi_visibility = graph.add_pass(
+                    "gi_spatial_visibility",
+                    QueueType::Graphics,
+                    Some(Box::new(move |device, cmd, fg| {
+                        let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                        let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                        let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
+                        dispatch_rt_indirect(
+                            device,
+                            cmd,
+                            gpu,
+                            voxel_gpu,
+                            targets,
+                            fg.get_vk_image_view(rt_rad_gv),
+                            fg.get_vk_image_view(rt_scr_gv),
+                            fg.get_vk_image_view(rt_flt_gv),
+                            gbuffer_current,
+                            gbuffer_previous,
+                            dynamic_offsets,
+                            rt_globals_offset,
+                            &push_constants,
+                            rt.gi_spatial_visibility_pipeline,
+                            fg.get_vk_buffer(wf_cnt_gv),
+                            WF_SHADOW_DISPATCH_OFFSET,
+                        );
+                    })),
+                    true,
+                    TELEMETRY_TAG_GI_SPATIAL_VISIBILITY,
+                );
+                let _ = graph.read(gi_visibility, wf_counters, ResourceUsage::IndirectRead);
+                let _ = graph.read(gi_visibility, wf_counters, ResourceUsage::ComputeRead);
+                let _ = graph.read(gi_visibility, wf_shadow_queue, ResourceUsage::ComputeRead);
+                let _ = graph.read(
+                    gi_visibility,
+                    gi_reservoirs_temp,
+                    ResourceUsage::ComputeRead,
+                );
+                let _ = graph.read(gi_visibility, occupancy_pool, ResourceUsage::ComputeRead);
+                let _ = graph.read(gi_visibility, chunk_headers, ResourceUsage::ComputeRead);
+                curr_gi_reservoirs = graph.read_write(
+                    gi_visibility,
+                    curr_gi_reservoirs,
+                    ResourceUsage::ComputeReadWrite,
+                );
+            }
 
             let rt_rad_d0 = rt_radiance;
             let rt_scr_d0 = rt_denoise_scratch;
@@ -4944,11 +5029,8 @@ where
         if has_world && gi_wavefront_active {
             let ray_addr = get_buffer_address(&input.gpu.device, &graph, wf_ray_handle_bda);
             let hit_addr = get_buffer_address(&input.gpu.device, &graph, wf_hit_handle_bda);
-            let shadow_addr = if gi_bounce_shadows_active {
-                get_buffer_address(&input.gpu.device, &graph, wf_shadow_handle_bda)
-            } else {
-                0u64
-            };
+            let shadow_addr =
+                get_buffer_address(&input.gpu.device, &graph, wf_shadow_handle_bda);
             let counters_addr =
                 get_buffer_address(&input.gpu.device, &graph, wf_counters_handle_bda);
             let temp_addr = get_buffer_address(&input.gpu.device, &graph, gi_temp_handle_bda);
