@@ -1,6 +1,7 @@
 import common;
 import lighting;
 import lib.subvoxel_dda;
+import lib.biome_tint;
 
 struct RayHit {
     int3   voxel;
@@ -373,6 +374,17 @@ float3 rt_sample_triplanar_albedo(float3 world_position, float3 world_normal, ui
     float4 y_projection = block_albedo_textures.SampleLevel(float3(world_position.xz, float(texture_layer)), mip_level);
     float4 z_projection = block_albedo_textures.SampleLevel(float3(world_position.xy, float(texture_layer)), mip_level);
     return (x_projection * blend_weights.x + y_projection * blend_weights.y + z_projection * blend_weights.z).rgb;
+}
+
+float3 rt_sample_block_albedo(float3 world_position, float3 world_normal, BlockDefinition definition, uint face_index) {
+    float mip_level = float(rt_globals.albedo_mip_level);
+    float3 albedo = rt_sample_triplanar_albedo(world_position, world_normal, definition.albedo_faces[face_index], mip_level);
+    uint tint_kind = biome_tint_kind(definition, face_index);
+    if (tint_kind == 0u) return albedo;
+    float mask = definition.biome_tint_mask != 0u
+        ? rt_sample_triplanar_albedo(world_position, world_normal, definition.biome_tint_mask - 1u, mip_level).r
+        : 1.0;
+    return biome_tinted_albedo(albedo, world_position.xz, tint_kind, mask);
 }
 
 [shader("compute")]

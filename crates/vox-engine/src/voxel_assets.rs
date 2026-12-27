@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use thiserror::Error;
 use tracing::info;
+use vox_vpack::atmosphere::{BiomeAtmosphere, compile_biome_atmospheres};
+use vox_vpack::particles::{ParticleCatalog, ParticleEmitter, ParticleError};
 use vox_vpack::vegetation::{VegetationCatalog, VegetationRules};
 use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
@@ -97,6 +99,10 @@ pub struct VoxelAssets {
     pub(crate) wfc_areas: Vec<Option<Arc<WfcArea>>>,
     pub biome_structures: Vec<BiomeStructureEntry>,
     pub vegetation_rules: Arc<VegetationRules>,
+    pub biome_atmospheres: Arc<[BiomeAtmosphere]>,
+    pub particle_catalog: Arc<ParticleCatalog>,
+    pub block_particle_emitters: Arc<std::collections::HashMap<u16, Vec<ParticleEmitter>>>,
+    pub mob_particle_emitters: Arc<std::collections::HashMap<String, Vec<ParticleEmitter>>>,
     pub wasm_modules: Vec<VpackWasmModule>,
     pub ecs_wasm_modules: Vec<VpackEcsWasmModule>,
     pub worldgen_modules: Vec<VpackWorldgenModule>,
@@ -108,6 +114,13 @@ pub struct VoxelAssets {
     pub biomes: VoxelBiomes,
     pub stats_load_ms: f64,
     pub stats_file_bytes: u64,
+}
+
+struct CompiledAtmosphere {
+    biomes: Arc<[BiomeAtmosphere]>,
+    particles: Arc<ParticleCatalog>,
+    block_emitters: Arc<std::collections::HashMap<u16, Vec<ParticleEmitter>>>,
+    mob_emitters: Arc<std::collections::HashMap<String, Vec<ParticleEmitter>>>,
 }
 
 impl VoxelAssets {
@@ -167,6 +180,11 @@ impl VoxelAssets {
         )
         .map(Arc::new)
         .map_err(|error| AssetsError::Validation {
+            path: target_path.clone(),
+            message: error.to_string(),
+        })?;
+
+        let atmosphere = compile_atmosphere(&decoded).map_err(|error| AssetsError::Validation {
             path: target_path.clone(),
             message: error.to_string(),
         })?;
@@ -297,6 +315,10 @@ impl VoxelAssets {
             wfc_areas,
             biome_structures: decoded.biome_structures,
             vegetation_rules,
+            biome_atmospheres: atmosphere.biomes,
+            particle_catalog: atmosphere.particles,
+            block_particle_emitters: atmosphere.block_emitters,
+            mob_particle_emitters: atmosphere.mob_emitters,
             wasm_modules: decoded.wasm_modules,
             ecs_wasm_modules: decoded.ecs_wasm_modules,
             worldgen_modules: decoded.worldgen_modules,
@@ -534,6 +556,42 @@ fn supports_cpu_worldgen_parity(
         trimmed.is_empty() || matches!(trimmed, "CoreLayeredBiomeGen" | "core:CoreLayeredBiomeGen")
     });
     pipeline_ok && default_ok && biomes_ok
+}
+
+fn compile_atmosphere(decoded: &VpackData) -> Result<CompiledAtmosphere, ParticleError> {
+    let particles = ParticleCatalog::compile(&decoded.particle_effects)?;
+    let base_heights: Vec<f32> = decoded
+        .biome_definitions
+        .iter()
+        .map(|biome| biome.altura_base)
+        .collect();
+    let biomes = compile_biome_atmospheres(&decoded.biome_properties, &base_heights, &particles)?;
+    let mut block_emitters = std::collections::HashMap::new();
+    for rule in &decoded.block_rules {
+        let emitters = particles.resolve_owner_json(&rule.block_name, &rule.json_source)?;
+        let block_id = decoded
+            .block_names
+            .iter()
+            .position(|name| name == &rule.block_name);
+        if let Some(block_id) = block_id
+            && !emitters.is_empty()
+        {
+            block_emitters.insert(block_id as u16, emitters);
+        }
+    }
+    let mut mob_emitters = std::collections::HashMap::new();
+    for species in &decoded.mob_species {
+        let emitters = particles.resolve_owner_json(&species.species_name, &species.json_source)?;
+        if !emitters.is_empty() {
+            mob_emitters.insert(species.species_name.clone(), emitters);
+        }
+    }
+    Ok(CompiledAtmosphere {
+        biomes: biomes.into(),
+        particles: Arc::new(particles),
+        block_emitters: Arc::new(block_emitters),
+        mob_emitters: Arc::new(mob_emitters),
+    })
 }
 
 fn validate_vpack_structure_bounds(

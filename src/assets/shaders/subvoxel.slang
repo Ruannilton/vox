@@ -1,6 +1,7 @@
 import common;
 import lighting;
 import lib.subvoxel_dda;
+import lib.atmospheric_fog;
 
 [[vk::constant_id(0)]] const uint SUBVOXEL_MESH_MODE = 0u;
 
@@ -379,6 +380,12 @@ SubvoxelWboitOutput shade_subvoxel_translucent(SubvoxelVertex input) {
         shaded_color,
         effective_alpha
     );
+
+    if (light_globals.counts.y == 0u) {
+        shaded_color = apply_atmospheric_fog(
+            shaded_color,
+            atmospheric_fog(hit_world, sky_exposure_at_surface(hit_world, first_hit_normal)));
+    }
 
     float weight = wboit_weight(first_hit_t, effective_alpha);
     SubvoxelWboitOutput output;

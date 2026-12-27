@@ -1,5 +1,7 @@
 use crate::config::{
-    Config, ConfigError, DAY_LENGTH_MINUTES_MAX, DAY_LENGTH_MINUTES_MIN, FIXED_TIME_CYCLE,
+    CLOUD_COVERAGE_MAX, CLOUD_COVERAGE_MIN, CLOUD_HEIGHT_MAX, CLOUD_HEIGHT_MIN, CLOUD_SPEED_MAX,
+    CLOUD_SPEED_MIN, CLOUD_THICKNESS_MAX, CLOUD_THICKNESS_MIN, Config, ConfigError,
+    DAY_LENGTH_MINUTES_MAX, DAY_LENGTH_MINUTES_MIN, FIXED_TIME_CYCLE,
     RENDER_QUALITY_PRESETS, RenderQualityPreset, ao_mode_name, cloud_mode_name,
     derive_and_validate, direct_light_mode_name, fixed_time_text, gi_mode_name, gi_quality_name,
     ground_fog_name, lighting_mode_name, parse_ini, particle_mode_name, shadow_mode_name,
@@ -489,6 +491,34 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         SettingGroup::World,
         SettingKind::Choice(FIXED_TIME_CHOICES),
     ),
+    basic(
+        "world",
+        "cloud_height",
+        "Altura das nuvens",
+        SettingGroup::World,
+        integer(CLOUD_HEIGHT_MIN, CLOUD_HEIGHT_MAX, 16),
+    ),
+    basic(
+        "world",
+        "cloud_thickness",
+        "Espessura das nuvens",
+        SettingGroup::World,
+        integer(CLOUD_THICKNESS_MIN, CLOUD_THICKNESS_MAX, 4),
+    ),
+    basic(
+        "world",
+        "cloud_coverage",
+        "Cobertura de nuvens (%)",
+        SettingGroup::World,
+        integer(CLOUD_COVERAGE_MIN, CLOUD_COVERAGE_MAX, 5),
+    ),
+    basic(
+        "world",
+        "cloud_speed",
+        "Velocidade das nuvens (blocos por minuto)",
+        SettingGroup::World,
+        integer(CLOUD_SPEED_MIN, CLOUD_SPEED_MAX, 12),
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -677,6 +707,10 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("graphics", "ground_fog") => choice_value(ground_fog_name(features.ground_fog)),
         ("graphics", "particles") => choice_value(particle_mode_name(features.particles)),
         ("world", "day_length_minutes") => SettingValue::Integer(configuration.day_length_minutes),
+        ("world", "cloud_height") => SettingValue::Integer(configuration.cloud_height),
+        ("world", "cloud_thickness") => SettingValue::Integer(configuration.cloud_thickness),
+        ("world", "cloud_coverage") => SettingValue::Integer(configuration.cloud_coverage),
+        ("world", "cloud_speed") => SettingValue::Integer(configuration.cloud_speed),
         ("world", "fixed_time") => SettingValue::Choice(fixed_time_text(configuration.fixed_time)),
         _ => SettingValue::Choice(String::new()),
     }

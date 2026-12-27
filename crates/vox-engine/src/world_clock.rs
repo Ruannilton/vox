@@ -100,6 +100,10 @@ impl WorldClock {
             .map_or_else(|| self.elapsed_days().fract() as f32, f32::fract)
     }
 
+    pub fn elapsed_seconds(&self) -> f64 {
+        self.elapsed_days() * self.day_length_ticks / f64::from(TICKS_PER_SECOND)
+    }
+
     pub fn day_index(&self) -> u64 {
         self.elapsed_days() as u64
     }

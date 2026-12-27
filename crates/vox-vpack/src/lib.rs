@@ -1,7 +1,9 @@
+pub mod atmosphere;
 pub mod bbmodel;
 pub mod format;
 pub mod hydrology;
 pub mod noise_graph;
+pub mod particles;
 pub mod types;
 pub mod vegetation;
 pub mod vmesh;

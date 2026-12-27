@@ -3,6 +3,10 @@ import lighting;
 import rt;
 import lib.surface_cache_common;
 import lib.distance_fog;
+import lib.atmospheric_fog;
+import lib.biome_tint;
+import lib.clouds_common;
+import lib.sky;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 [[vk::constant_id(1)]] const uint COMPOSITE_SPEC_VARIANT = 2u;
@@ -58,6 +62,8 @@ static const uint LOD_BAYER4X4[16] = {
     15u, 7u, 13u, 5u,
 };
 
+static const float CLOUD_UPSAMPLE_DEPTH_SHARPNESS = 24.0;
+
 struct AlbedoGradients {
     float2 uv_ddx;
     float2 uv_ddy;
@@ -105,22 +111,19 @@ float3 face_normal_from_derivatives(float3 world_pos_ddx, float3 world_pos_ddy, 
     return dot(normal, view_dir) < 0.0 ? -normal : normal;
 }
 
-float4 fetch_albedo(MeshVertex input, BlockDefinition block_definition, float3 normal, AlbedoGradients gradients) {
-    float3 abs_normal = abs(normal);
-    uint face_index;
-    if (abs_normal.y >= abs_normal.x && abs_normal.y >= abs_normal.z) {
-        face_index = normal.y > 0.0 ? 2u : 3u;
-    } else if (abs_normal.x >= abs_normal.z) {
-        face_index = normal.x > 0.0 ? 0u : 1u;
-    } else {
-        face_index = normal.z > 0.0 ? 4u : 5u;
-    }
+uint mesh_face_index(MeshVertex input, float3 normal) {
     uint encoded_face = (input.transition >> TRANSITION_FACE_SHIFT) & 7u;
-    if (encoded_face != 0u) face_index = encoded_face - 1u;
-    uint albedo_layer = block_definition.albedo_faces[face_index];
+    if (encoded_face != 0u) return encoded_face - 1u;
+    float3 abs_normal = abs(normal);
+    if (abs_normal.y >= abs_normal.x && abs_normal.y >= abs_normal.z) return normal.y > 0.0 ? 2u : 3u;
+    if (abs_normal.x >= abs_normal.z) return normal.x > 0.0 ? 0u : 1u;
+    return normal.z > 0.0 ? 4u : 5u;
+}
+
+float4 fetch_texture_layer(MeshVertex input, uint texture_layer, float3 normal, AlbedoGradients gradients) {
     return input.uv.x >= 0.0
-        ? block_albedo_textures.SampleGrad(float3(input.uv, float(albedo_layer)), gradients.uv_ddx, gradients.uv_ddy)
-        : sample_triplanar_albedo(input.world_position, normal, albedo_layer, gradients);
+        ? block_albedo_textures.SampleGrad(float3(input.uv, float(texture_layer)), gradients.uv_ddx, gradients.uv_ddy)
+        : sample_triplanar_albedo(input.world_position, normal, texture_layer, gradients);
 }
 
 float4 unpack_rgba8(uint packed_color) {
@@ -166,7 +169,16 @@ float resolve_roughness(MeshVertex input, BlockDefinition block_definition, floa
 }
 
 float4 resolve_albedo(MeshVertex input, BlockDefinition block_definition, float3 normal, AlbedoGradients gradients) {
-    return (input.color != 0u) ? unpack_rgba8(input.color) : fetch_albedo(input, block_definition, normal, gradients);
+    uint face_index = mesh_face_index(input, normal);
+    float4 albedo = (input.color != 0u)
+        ? unpack_rgba8(input.color)
+        : fetch_texture_layer(input, block_definition.albedo_faces[face_index], normal, gradients);
+    uint tint_kind = biome_tint_kind(block_definition, face_index);
+    if (tint_kind == 0u) return albedo;
+    float mask = block_definition.biome_tint_mask != 0u && input.color == 0u
+        ? fetch_texture_layer(input, block_definition.biome_tint_mask - 1u, normal, gradients).r
+        : 1.0;
+    return float4(biome_tinted_albedo(albedo.rgb, input.world_position.xz, tint_kind, mask), albedo.a);
 }
 
 void emit_surviving_bricks_to_work_queue(uint thread, uint visible_index, uint occupancy_base, uint queue_base, uint max_bricks) {
@@ -767,6 +779,11 @@ WboitOutput shade_translucent(MeshVertex input) {
         shaded_color,
         effective_alpha);
     effective_alpha *= 1.0 - distance_fog_amount(view_distance);
+    if (light_globals.counts.y == 0u) {
+        shaded_color = apply_atmospheric_fog(
+            shaded_color,
+            atmospheric_fog(input.world_position, sky_exposure_at_surface(input.world_position, normal)));
+    }
 
     float weight = wboit_weight(view_distance, effective_alpha);
     WboitOutput output;
@@ -804,7 +821,8 @@ bool camera_fluid_definition(out FluidDefinition definition) {
 
 float3 absorb_through_fluid(FluidDefinition definition, float3 color, float fluid_distance) {
     float3 transmittance = exp(-definition.absorption_rgb * (fluid_distance * 0.25));
-    return lerp(definition.scattering_tint_and_alpha.rgb, color, transmittance);
+    float3 scattering = definition.scattering_tint_and_alpha.rgb * light_globals.water_tint.rgb * light_globals.water_tint.w;
+    return lerp(scattering, color, transmittance);
 }
 
 float submerged_sky_distance(int2 pixel) {
@@ -824,6 +842,53 @@ float3 resolve_translucent_layers(int2 pixel, float3 background_color) {
     return lerp(average_color, background_color, saturate(revealage));
 }
 
+float cloud_sample_weight(int2 half_pixel, float depth) {
+    int2 source_pixel = min(half_pixel * 2, int2(rt_globals.viewport_and_flags.xy) - 1);
+    float source_depth = depth_image.Load(int3(source_pixel, 0));
+    if (depth <= 0.0 || source_depth <= 0.0) return depth <= 0.0 && source_depth <= 0.0 ? 1.0 : 0.0;
+    return exp(-abs(source_depth - depth) / max(source_depth, depth) * CLOUD_UPSAMPLE_DEPTH_SHARPNESS);
+}
+
+float4 upsampled_cloud(int2 pixel, float depth) {
+    int2 base_pixel = pixel >> 1;
+    int2 odd_offset = pixel & 1;
+    int2 last_half_pixel = (int2(rt_globals.viewport_and_flags.xy) + 1) / 2 - 1;
+    float4 accumulated = float4(0.0);
+    float weight_sum = 0.0;
+    [unroll]
+    for (uint corner = 0u; corner < 4u; corner++) {
+        int2 corner_offset = int2(int(corner & 1u), int(corner >> 1u));
+        if (any(corner_offset > odd_offset)) continue;
+        int2 half_pixel = min(base_pixel + corner_offset, last_half_pixel);
+        float weight = cloud_sample_weight(half_pixel, depth);
+        accumulated += cloud_image.Load(int3(half_pixel, 0)) * weight;
+        weight_sum += weight;
+    }
+    return weight_sum > 1e-3 ? accumulated / weight_sum : cloud_image.Load(int3(min(base_pixel, last_half_pixel), 0));
+}
+
+float3 cover_with_cloud(float3 color, float4 cloud) {
+    return color * (1.0 - cloud.a) + cloud.rgb;
+}
+
+float4 cloud_over_surface(int2 pixel, float depth, float3 world_position) {
+    if (!clouds_are_drawn()) return float4(0.0);
+    float base_height = light_globals.cloud_layer.x;
+    float top_height = base_height + light_globals.cloud_layer.y;
+    float camera_height = push_constants.camera_position.y;
+    if (max(camera_height, world_position.y) < base_height || min(camera_height, world_position.y) > top_height) {
+        return float4(0.0);
+    }
+    return upsampled_cloud(pixel, depth);
+}
+
+float3 layer_translucents_and_cloud(int2 pixel, float3 background, float4 cloud) {
+    if (push_constants.camera_position.y < light_globals.cloud_layer.x) {
+        return resolve_translucent_layers(pixel, cover_with_cloud(background, cloud));
+    }
+    return cover_with_cloud(resolve_translucent_layers(pixel, background), cloud);
+}
+
 [shader("fragment")]
 float4 composite_image(CompositeVertexOutput input) : SV_Target {
     int2 pixel = int2(input.clip_position.xy);
@@ -835,14 +900,20 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     if (block_id == 0u) {
         FluidDefinition sky_fluid;
         bool camera_in_fluid = camera_fluid_definition(sky_fluid);
-        float3 sky_color = resolve_translucent_layers(pixel, SKY_BACKGROUND_LINEAR_COLOR);
+        float3 view_direction = view_ray_direction(pixel);
+        float3 background = sky_color(view_direction);
+        if (light_globals.counts.y == 0u && !camera_in_fluid) {
+            background = apply_atmospheric_fog(background, atmospheric_fog_on_sky(view_direction));
+        }
+        float4 cloud = clouds_are_drawn() ? upsampled_cloud(pixel, 0.0) : float4(0.0);
+        background = layer_translucents_and_cloud(pixel, background, cloud);
         if (camera_in_fluid) {
-            sky_color = absorb_through_fluid(sky_fluid, sky_color, submerged_sky_distance(pixel));
+            background = absorb_through_fluid(sky_fluid, background, submerged_sky_distance(pixel));
         }
         if (light_globals.counts.y == 0u) {
-            sky_color = aces_tonemap(sky_color);
+            background = aces_tonemap(background);
         }
-        return float4(sky_color, 1.0);
+        return float4(background, 1.0);
     }
 
     float depth = depth_image.Load(int3(pixel, 0));
@@ -960,9 +1031,21 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
                 resolve_translucent_layers(pixel, final_color),
                 camera_distance);
         } else {
-            final_color = resolve_translucent_layers(
+            float3 view_direction = (world_position - push_constants.camera_position) / max(camera_distance, 1e-4);
+            final_color = apply_atmospheric_fog(
+                final_color,
+                atmospheric_fog(world_position, sky_exposure_at_surface(world_position, normal)));
+            float distance_fog = distance_fog_amount(camera_distance);
+            if (distance_fog > 0.0) {
+                float3 horizon_color = apply_atmospheric_fog(
+                    sky_gradient(view_direction),
+                    atmospheric_fog_on_sky(view_direction));
+                final_color = lerp(final_color, horizon_color, distance_fog);
+            }
+            final_color = layer_translucents_and_cloud(
                 pixel,
-                lerp(final_color, SKY_BACKGROUND_LINEAR_COLOR, distance_fog_amount(camera_distance)));
+                final_color,
+                cloud_over_surface(pixel, depth, world_position));
         }
         final_color = aces_tonemap(final_color);
     }

@@ -18,6 +18,18 @@ pub const COARSE_WORK_QUEUE_STATE_WORDS: u32 = 8;
 pub const DAY_LENGTH_MINUTES_DEFAULT: u32 = 20;
 pub const DAY_LENGTH_MINUTES_MIN: u32 = 5;
 pub const DAY_LENGTH_MINUTES_MAX: u32 = 120;
+pub const CLOUD_HEIGHT_DEFAULT: u32 = 288;
+pub const CLOUD_HEIGHT_MIN: u32 = 64;
+pub const CLOUD_HEIGHT_MAX: u32 = 1024;
+pub const CLOUD_THICKNESS_DEFAULT: u32 = 16;
+pub const CLOUD_THICKNESS_MIN: u32 = 4;
+pub const CLOUD_THICKNESS_MAX: u32 = 32;
+pub const CLOUD_COVERAGE_DEFAULT: u32 = 42;
+pub const CLOUD_COVERAGE_MIN: u32 = 0;
+pub const CLOUD_COVERAGE_MAX: u32 = 90;
+pub const CLOUD_SPEED_DEFAULT: u32 = 72;
+pub const CLOUD_SPEED_MIN: u32 = 0;
+pub const CLOUD_SPEED_MAX: u32 = 600;
 pub(crate) const FIXED_TIME_CYCLE: &str = "cycle";
 pub const SURFACE_CACHE_RAY_BUDGET_DEFAULT: u32 = 200_000;
 pub const SURFACE_CACHE_RAY_BUDGET_MIN: u32 = 32_768;
@@ -534,6 +546,10 @@ pub struct Config {
     pub subvoxel_exact_collider_rebuild_budget: u32,
     pub autosave_minutes: u32,
     pub day_length_minutes: u32,
+    pub cloud_height: u32,
+    pub cloud_thickness: u32,
+    pub cloud_coverage: u32,
+    pub cloud_speed: u32,
     pub fixed_time: Option<f32>,
 }
 
@@ -620,6 +636,10 @@ impl Default for Config {
             subvoxel_exact_collider_rebuild_budget: SUBVOXEL_EXACT_COLLIDER_REBUILD_BUDGET_DEFAULT,
             autosave_minutes: AUTOSAVE_MINUTES_DEFAULT,
             day_length_minutes: DAY_LENGTH_MINUTES_DEFAULT,
+            cloud_height: CLOUD_HEIGHT_DEFAULT,
+            cloud_thickness: CLOUD_THICKNESS_DEFAULT,
+            cloud_coverage: CLOUD_COVERAGE_DEFAULT,
+            cloud_speed: CLOUD_SPEED_DEFAULT,
             fixed_time: None,
         };
         configuration.requested_distances = configuration.current_distances();
@@ -1480,6 +1500,10 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
             "sync.frames_in_flight" => &mut configuration.frames_in_flight,
             "save.autosave_minutes" => &mut configuration.autosave_minutes,
             "world.day_length_minutes" => &mut configuration.day_length_minutes,
+            "world.cloud_height" => &mut configuration.cloud_height,
+            "world.cloud_thickness" => &mut configuration.cloud_thickness,
+            "world.cloud_coverage" => &mut configuration.cloud_coverage,
+            "world.cloud_speed" => &mut configuration.cloud_speed,
             _ => {
                 warn!(
                     "{}:{}: chave desconhecida '[{}] {}'; ignorada",
@@ -1527,13 +1551,43 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
             configuration.radius_simulation
         )));
     }
-    if configuration.day_length_minutes < DAY_LENGTH_MINUTES_MIN
-        || configuration.day_length_minutes > DAY_LENGTH_MINUTES_MAX
-    {
-        return Err(ConfigError::Invalid(format!(
-            "world.day_length_minutes = {} fora do intervalo valido {}..{}",
-            configuration.day_length_minutes, DAY_LENGTH_MINUTES_MIN, DAY_LENGTH_MINUTES_MAX
-        )));
+    for (key, value, minimum, maximum) in [
+        (
+            "day_length_minutes",
+            configuration.day_length_minutes,
+            DAY_LENGTH_MINUTES_MIN,
+            DAY_LENGTH_MINUTES_MAX,
+        ),
+        (
+            "cloud_height",
+            configuration.cloud_height,
+            CLOUD_HEIGHT_MIN,
+            CLOUD_HEIGHT_MAX,
+        ),
+        (
+            "cloud_thickness",
+            configuration.cloud_thickness,
+            CLOUD_THICKNESS_MIN,
+            CLOUD_THICKNESS_MAX,
+        ),
+        (
+            "cloud_coverage",
+            configuration.cloud_coverage,
+            CLOUD_COVERAGE_MIN,
+            CLOUD_COVERAGE_MAX,
+        ),
+        (
+            "cloud_speed",
+            configuration.cloud_speed,
+            CLOUD_SPEED_MIN,
+            CLOUD_SPEED_MAX,
+        ),
+    ] {
+        if !(minimum..=maximum).contains(&value) {
+            return Err(ConfigError::Invalid(format!(
+                "world.{key} = {value} fora do intervalo valido {minimum}..{maximum}"
+            )));
+        }
     }
     if configuration.shadow_distance < 1 {
         return Err(ConfigError::Invalid(format!(

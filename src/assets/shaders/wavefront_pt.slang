@@ -374,11 +374,7 @@ void wf_hit_shade(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             hit_albedo = radiance_image[half_pixel].rgb;
         } else {
             uint face_index = rt_face_index_from_normal(hit_normal);
-            hit_albedo = rt_sample_triplanar_albedo(
-                hit_point,
-                hit_normal,
-                hit_definition.albedo_faces[face_index],
-                float(rt_globals.albedo_mip_level));
+            hit_albedo = rt_sample_block_albedo(hit_point, hit_normal, hit_definition, face_index);
         }
 
         float3 immediate_radiance = rt_hit_emission(hit_definition);

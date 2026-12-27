@@ -153,7 +153,21 @@ static const uint SURFACE_CACHE_MAX_DIRTY_SPHERES = 32u;
 static const uint SURFACE_CACHE_TILE_INVALID      = 0xFFFFFFFFu;
 static const uint SURFACE_CACHE_COUNTERS_WORDS    = 32u;
 
-static const float3 SKY_BACKGROUND_LINEAR_COLOR = float3(0.0, 0.14, 1.0);
+static const int   BIOME_MAP_SIZE             = 512;
+static const int   BIOME_MAP_TILE_SHIFT       = 4;
+static const int   BIOME_MAP_TILES_PER_AXIS   = 32;
+static const float BIOME_MAP_BLOCKS_PER_TEXEL = 4.0;
+static const float BIOME_TONE_SCALE           = 2.0;
+static const uint  BIOME_TINT_KIND_GRASS      = 1u;
+static const uint  BIOME_TINT_KIND_FOLIAGE    = 2u;
+static const uint  BIOME_TINT_FACE_SHIFT      = 8u;
+
+static const int   CLOUD_MAP_SIZE       = 256;
+static const float CLOUD_CELL_WIDTH     = 12.0;
+static const float CLOUD_CELL_HEIGHT    = 4.0;
+static const uint  CLOUD_MAX_STEPS      = 48u;
+static const float CLOUD_MODE_DRAWN     = 0.5;
+static const float CLOUD_MODE_SHADOWS   = 1.5;
 static const float SUBMERGED_MINIMUM_SURFACE_HEIGHT = 4.0;
 static const float SUBMERGED_RAY_DEPTH = 0.01;
 

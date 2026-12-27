@@ -80,7 +80,7 @@ pub use vox_vpack::{
 pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 52;
 pub const PUSH_CONSTANTS_SIZE: u32 = 96;
 
-pub const FRAME_PUSH_DESCRIPTOR_BINDING_COUNT: usize = 16;
+pub const FRAME_PUSH_DESCRIPTOR_BINDING_COUNT: usize = 18;
 pub const FRAME_PUSH_BINDING_DEPTH: u32 = 0;
 pub const FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK: u32 = 1;
 pub const FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS: u32 = 2;
@@ -97,6 +97,8 @@ pub const FRAME_PUSH_BINDING_PREV_DEPTH: u32 = 12;
 pub const FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK: u32 = 13;
 pub const FRAME_PUSH_BINDING_OIT_ACCUM: u32 = 14;
 pub const FRAME_PUSH_BINDING_OIT_REVEAL: u32 = 15;
+pub const FRAME_PUSH_BINDING_CLOUD_IMAGE: u32 = 16;
+pub const FRAME_PUSH_BINDING_CLOUD_OUTPUT: u32 = 17;
 
 pub const CHUNK_EMITTER_MASK_WORDS_PER_SLOT: usize = 33;
 pub const ENTITY_LIGHT_GRID_DIM_X: u32 = 64;
@@ -309,6 +311,29 @@ pub struct LightGlobals {
     pub entity_grid_dims: [u32; 4],
     pub viewport_and_frame: [u32; 4],
     pub distance_fog: [f32; 4],
+    pub atmosphere: AtmosphereGlobals,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AtmosphereGlobals {
+    pub sun_disc_direction: [f32; 4],
+    pub moon_direction_and_phase: [f32; 4],
+    pub sky_axis_and_day_fraction: [f32; 4],
+    pub sky_effects: [f32; 4],
+    pub visible_zenith: [f32; 4],
+    pub visible_horizon: [f32; 4],
+    pub fog_color_density: [f32; 4],
+    pub fog_height_params: [f32; 4],
+    pub water_tint: [f32; 4],
+    pub cloud_layer: [f32; 4],
+    pub cloud_motion: [f32; 4],
+    pub wind_and_time: [f32; 4],
+    pub biome_map_window: [i32; 4],
+    pub biome_tint_address: u64,
+    pub cloud_map_address: u64,
+    pub particle_globals_address: u64,
+    pub reserved_address: u64,
 }
 
 #[repr(C)]
@@ -891,7 +916,8 @@ mod tests {
         assert_eq!(size_of::<TemplateMeshlet>(), 48);
         assert_eq!(size_of::<HeavyWorkItem>(), 12);
         assert_eq!(size_of::<LightJob>(), 16);
-        assert_eq!(size_of::<LightGlobals>(), 192);
+        assert_eq!(size_of::<LightGlobals>(), 432);
+        assert_eq!(size_of::<AtmosphereGlobals>(), 240);
         assert_eq!(size_of::<RtGlobals>(), 416);
         assert_eq!(offset_of!(RtGlobals, sky_exposure_address), 392);
         assert_eq!(offset_of!(RtGlobals, subvoxel_globals_address), 400);

@@ -1,6 +1,9 @@
 import common;
 import lib.pbr;
 import lib.distance_fog;
+import lib.atmospheric_fog;
+import lib.clouds_common;
+import lib.sky_exposure_common;
 
 struct FluidVertex {
     float4 clip_position  : SV_Position;
@@ -21,6 +24,8 @@ static const float FLUID_MAX_SURFACE_ALPHA = 0.95;
 static const float FLUID_SHALLOW_TINT_SCALE = 1.3;
 static const float FLUID_SKY_REFLECTION_SCALE = 0.35;
 static const float FLUID_DEEP_TINT_SCALE = 0.6;
+static const float FLUID_AMBIENT_SCALE = 1.15;
+static const float FLUID_DIRECT_SCALE = 0.6;
 static const float3 FLUID_FOAM_COLOR = float3(0.45, 0.88, 0.96);
 
 static const float FLUID_FULL_CELL_HEIGHT = 0.88;
@@ -632,7 +637,7 @@ WboitOutput shade_fluid(FluidVertex input) {
     float flow_mag = saturate(length(input.flow_xz) * 1.2);
     FluidDefinition* definitions = (FluidDefinition*)fg.fluid_definitions_address;
     FluidDefinition definition = definitions[min(input.fluid_id, max(fg.counts.w, 1u) - 1u)];
-    float3 body_tint = definition.scattering_tint_and_alpha.rgb;
+    float3 body_tint = definition.scattering_tint_and_alpha.rgb * light_globals.water_tint.rgb;
     float3 shallow_tint = lerp(body_tint * FLUID_SHALLOW_TINT_SCALE, FLUID_FOAM_COLOR, flow_mag * 0.35);
     float optical_depth = clamp(view_dist * 0.08 + 0.6, 0.4, 8.0);
     float3 transmittance = exp(-definition.absorption_rgb * optical_depth);
@@ -648,14 +653,24 @@ WboitOutput shade_fluid(FluidVertex input) {
     float a2 = roughness * roughness * roughness * roughness;
     float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
     float ggx = a2 / max(3.14159265 * denom * denom, 1e-5);
-    float3 sky_reflect = float3(0.42, 0.68, 0.92);
-    float3 color = lerp(base_color * (0.40 + 0.60 * ndotl), sky_reflect, fresnel * FLUID_SKY_REFLECTION_SCALE)
-        + light_globals.sun_color.rgb * (ggx * fresnel * ndotl * 0.25)
+    bool is_lit = (light_globals.counts.z & RENDER_FLAG_LIT) != 0u;
+    float sky_exposure = sky_exposure_at_surface(input.world_position, normal);
+    float3 sun_light = light_globals.sun_color.rgb * cloud_shadow(input.world_position);
+    float3 ambient_light = lerp(light_globals.sky_horizon.rgb, light_globals.sky_zenith.rgb, 0.5);
+    float3 surface_light = is_lit
+        ? ambient_light * FLUID_AMBIENT_SCALE + sun_light * (FLUID_DIRECT_SCALE * ndotl)
+        : float3(0.40 + 0.60 * ndotl);
+    float3 sky_reflect = light_globals.visible_horizon.rgb;
+    float3 color = lerp(base_color * surface_light, sky_reflect, fresnel * FLUID_SKY_REFLECTION_SCALE)
+        + sun_light * (ggx * fresnel * ndotl * 0.25)
         + definition.emission_rgb;
 
     float base_alpha = saturate(definition.scattering_tint_and_alpha.a);
     float alpha = lerp(base_alpha, max(base_alpha, FLUID_MAX_SURFACE_ALPHA), saturate(fresnel + (1.0 - transmittance.b) * 0.35));
     alpha *= 1.0 - distance_fog_amount(view_dist);
+    if (light_globals.counts.y == 0u) {
+        color = apply_atmospheric_fog(color, atmospheric_fog(input.world_position, sky_exposure));
+    }
     float weight = fluid_wboit_weight(view_dist, alpha);
     output.accum = float4(color * alpha * weight, alpha * weight);
     output.reveal = alpha;
