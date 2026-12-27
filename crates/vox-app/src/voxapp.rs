@@ -34,7 +34,9 @@ use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_RT_DENOISE_BEGIN, TELEMETRY_TAG_RT_DENOISE_END, TELEMETRY_TAG_SC_DENOISE,
     TELEMETRY_TAG_SC_HIT_SHADE, TELEMETRY_TAG_SC_INTEGRATE, TELEMETRY_TAG_SC_INTERSECT,
     TELEMETRY_TAG_SC_MARK, TELEMETRY_TAG_SC_RAYGEN, TELEMETRY_TAG_SC_SCHEDULE,
-    TELEMETRY_TAG_SC_SHADOW, TELEMETRY_TAG_SKY_EXPOSURE, TELEMETRY_TAG_UI_PASS, TELEMETRY_TAG_UPSCALE_SCENE,
+    TELEMETRY_TAG_SC_SHADOW, TELEMETRY_TAG_SKY_EXPOSURE, TELEMETRY_TAG_SUBVOXEL_CULL,
+    TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE, TELEMETRY_TAG_SUBVOXEL_DRAW_TRANSLUCENT,
+    TELEMETRY_TAG_SUBVOXEL_HASH_BUILD, TELEMETRY_TAG_UI_PASS, TELEMETRY_TAG_UPSCALE_SCENE,
     TELEMETRY_TAG_WF_HIT_SHADE, TELEMETRY_TAG_WF_INTERSECT, TELEMETRY_TAG_WF_RAYGEN,
     TELEMETRY_TAG_WF_SHADOW_TRAVERSE, WorldFrameInput, record_world_and_ui_frame,
 };
@@ -1152,6 +1154,50 @@ impl VoxApp {
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
+                    TELEMETRY_TAG_SUBVOXEL_CULL => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            82,
+                            83,
+                            "SubvoxelCull",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            84,
+                            85,
+                            "SubvoxelDrawOpaque",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_SUBVOXEL_DRAW_TRANSLUCENT => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            86,
+                            87,
+                            "SubvoxelDrawTranslucent",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_SUBVOXEL_HASH_BUILD => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            88,
+                            89,
+                            "SubvoxelHashBuild",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
                     TELEMETRY_TAG_UI_PASS => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
@@ -1289,6 +1335,18 @@ impl VoxApp {
                     TELEMETRY_TAG_UPSCALE_SCENE => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 79)
                     }
+                    TELEMETRY_TAG_SUBVOXEL_CULL => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 83)
+                    }
+                    TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 85)
+                    }
+                    TELEMETRY_TAG_SUBVOXEL_DRAW_TRANSLUCENT => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 87)
+                    }
+                    TELEMETRY_TAG_SUBVOXEL_HASH_BUILD => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 89)
+                    }
                     TELEMETRY_TAG_UI_PASS => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 47)
                     }
@@ -1330,6 +1388,23 @@ impl VoxApp {
                 &fluid_bridge,
             );
         }
+        {
+            let completed_graphics_value = unsafe {
+                gpu.device
+                    .get_semaphore_counter_value(gpu.graphics_timeline)
+                    .unwrap_or(0)
+            };
+            let next_graphics_value = self.total_frames.saturating_add(1);
+            self.ecs.sync_subvoxel_gpu(
+                gpu,
+                frame.command_buffer,
+                self.frame_index as u32,
+                completed_graphics_value,
+                next_graphics_value,
+                &voxel_gpu.subvoxel_gpu,
+                self.config.subvoxel_render_radius,
+            );
+        }
 
         let mut world_input = WorldFrameInput {
             gpu,
@@ -1362,6 +1437,7 @@ impl VoxApp {
             mob_poses: self.ecs.mob_render_poses(),
             mob_render_instances: self.ecs.mob_render_instances(),
             mob_shadow_discs: self.ecs.mob_shadow_discs(),
+            subvoxel_instances: self.ecs.subvoxel_render_instances(),
             camera_fluid_state: self.ecs.sample_camera_fluid_state(
                 current_time_seconds,
                 engine_state.voxel_assets.biomes.globals.sea_level,

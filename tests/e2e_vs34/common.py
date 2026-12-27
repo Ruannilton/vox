@@ -547,6 +547,7 @@ def run_vox_replay(
     no_record: bool = True,
     exit_after_replay: bool = True,
     timeout: int = 120,
+    tracy: bool = False,
 ) -> VoxRunResult:
     if not exe_path.is_file():
         return VoxRunResult(-1, "", f"Executable not found: {exe_path}", "", False, False, str(exe_path))
@@ -562,6 +563,8 @@ def run_vox_replay(
         cmd.append("--no-record")
     if full_teardown:
         cmd.append("--full-teardown")
+    if tracy:
+        cmd.append("--tracy")
 
     with _RUNTIME_LOCK:
         debug_root = BIN_DIR / "debug"

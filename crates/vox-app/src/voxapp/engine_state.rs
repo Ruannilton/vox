@@ -234,7 +234,12 @@ impl EngineState {
             }
         };
 
-        vox_tracy::tracing_startup();
+        if cli.tracy {
+            #[cfg(feature = "tracy")]
+            vox_tracy::tracing_startup();
+            #[cfg(not(feature = "tracy"))]
+            warn!("Flag --tracy ignorada: executavel compilado sem a feature tracy");
+        }
 
         Ok(gpu)
     }

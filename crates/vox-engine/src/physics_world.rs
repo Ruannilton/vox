@@ -12,9 +12,12 @@ use crate::ecs::{FixedTimeAccumulator, PreviousTransform, Transform};
 use crate::physics_math::{
     ivec3_to_rapier, pose_to_translation, rapier_to_vec3, translation_to_pose, vec3_to_rapier,
 };
+use crate::subvoxel_grid::extract_surface_subvoxels_16;
+use crate::subvoxel_pool::{SubvoxelShapeId, SubvoxelShapePool};
+use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::chunk_coordinate_from_world;
 use crate::voxel_mirror::{MirrorManager, MirrorPageState};
-use crate::voxel_types::ChunkCoordinate;
+use crate::voxel_types::{ChunkCoordinate, SubvoxelCollisionMode};
 
 pub const PHYSICS_GRAVITY_Y: f32 = -24.0;
 pub const PHYSICS_TERMINAL_VELOCITY_Y: f32 = -60.0;
@@ -113,6 +116,240 @@ struct VoxelColliderEntry {
 pub struct VoxelColliderCache {
     entries: HashMap<ChunkCoordinate, VoxelColliderEntry>,
     pub last_rebuild_microseconds: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SubvoxelColliderEntry {
+    shape_id: SubvoxelShapeId,
+    rotation_yaw: u8,
+    mode: SubvoxelCollisionMode,
+    collider_handle: Option<ColliderHandle>,
+}
+
+#[derive(Resource, Default)]
+pub struct SubvoxelColliderCache {
+    shared_exact_shapes: HashMap<SubvoxelShapeId, SharedShape>,
+    entries: HashMap<[i32; 3], SubvoxelColliderEntry>,
+}
+
+impl SubvoxelColliderCache {
+    pub fn collider_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| entry.collider_handle.is_some())
+            .count()
+    }
+
+    pub fn shared_shape_count(&self) -> usize {
+        self.shared_exact_shapes.len()
+    }
+
+    pub fn clear(&mut self, physics_world: &mut PhysicsWorld) {
+        for entry in self.entries.values() {
+            if let Some(handle) = entry.collider_handle {
+                physics_world.remove_collider(handle);
+            }
+        }
+        self.entries.clear();
+        self.shared_exact_shapes.clear();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_from_subvoxels(
+        &mut self,
+        physics_world: &mut PhysicsWorld,
+        pool: &SubvoxelShapePool,
+        assets: &VoxelAssets,
+        instances: &[([i32; 3], u32, SubvoxelShapeId, u8)],
+        camera_chunk: ChunkCoordinate,
+        simulation_radius: i32,
+        rebuild_budget: usize,
+    ) -> usize {
+        let _zone = vox_tracy::zone_span("subvoxel_collider_sync");
+        let mut active_positions = std::collections::HashSet::with_capacity(instances.len());
+        for &(world_voxel, _, _, _) in instances {
+            let chunk = chunk_coordinate_from_world([
+                world_voxel[0] as f32,
+                world_voxel[1] as f32,
+                world_voxel[2] as f32,
+            ]);
+            if (chunk[0] - camera_chunk[0]).abs() <= simulation_radius
+                && (chunk[1] - camera_chunk[1]).abs() <= simulation_radius
+                && (chunk[2] - camera_chunk[2]).abs() <= simulation_radius
+            {
+                active_positions.insert(world_voxel);
+            }
+        }
+
+        let stale_positions: Vec<[i32; 3]> = self
+            .entries
+            .keys()
+            .copied()
+            .filter(|pos| !active_positions.contains(pos))
+            .collect();
+        for pos in stale_positions {
+            if let Some(entry) = self.entries.remove(&pos)
+                && let Some(handle) = entry.collider_handle
+            {
+                physics_world.remove_collider(handle);
+            }
+        }
+
+        self.shared_exact_shapes
+            .retain(|&shape_id, _| pool.get_grid(shape_id).is_some());
+
+        let limit = rebuild_budget.max(1);
+        let mut rebuilt = 0usize;
+
+        for &(world_voxel, block_id, shape_id, rotation_yaw) in instances {
+            if !active_positions.contains(&world_voxel) {
+                continue;
+            }
+            let mode = assets.block_subvoxel_collision_mode(block_id);
+            if matches!(
+                mode,
+                SubvoxelCollisionMode::None | SubvoxelCollisionMode::BoundingBox
+            ) {
+                if let Some(previous) = self.entries.remove(&world_voxel)
+                    && let Some(handle) = previous.collider_handle
+                {
+                    physics_world.remove_collider(handle);
+                }
+                continue;
+            }
+            if !shape_id.is_valid() {
+                continue;
+            }
+            let needs_rebuild = match self.entries.get(&world_voxel) {
+                Some(entry) => {
+                    entry.shape_id != shape_id
+                        || entry.rotation_yaw != (rotation_yaw & 3)
+                        || entry.mode != mode
+                }
+                None => true,
+            };
+            if !needs_rebuild || rebuilt >= limit {
+                continue;
+            }
+
+            if let Some(previous) = self.entries.remove(&world_voxel)
+                && let Some(handle) = previous.collider_handle
+            {
+                physics_world.remove_collider(handle);
+            }
+
+            let collider_handle = match mode {
+                SubvoxelCollisionMode::TightAabb => pool.get_header(shape_id).and_then(|header| {
+                    if header.occupied_count == 0 {
+                        return None;
+                    }
+                    let packed = header.packed_bounds_and_flags;
+                    let lmin = [
+                        (packed & 0xF) as f32 / 16.0,
+                        ((packed >> 4) & 0xF) as f32 / 16.0,
+                        ((packed >> 8) & 0xF) as f32 / 16.0,
+                    ];
+                    let lmax = [
+                        (((packed >> 12) & 0xF) + 1) as f32 / 16.0,
+                        (((packed >> 16) & 0xF) + 1) as f32 / 16.0,
+                        (((packed >> 20) & 0xF) + 1) as f32 / 16.0,
+                    ];
+                    let (wmin, wmax) = rotated_tight_aabb(world_voxel, lmin, lmax, rotation_yaw & 3);
+                    let half = (wmax - wmin) * 0.5;
+                    let center = (wmin + wmax) * 0.5;
+                    let collider = ColliderBuilder::cuboid(half.x, half.y, half.z)
+                        .translation(vec3_to_rapier(center))
+                        .friction(0.0)
+                        .build();
+                    Some(physics_world.collider_set.insert(collider))
+                }),
+                SubvoxelCollisionMode::Exact => {
+                    let shared = if let Some(existing) = self.shared_exact_shapes.get(&shape_id) {
+                        Some(existing.clone())
+                    } else if let Some(grid) = pool.get_grid(shape_id) {
+                        let surface = extract_surface_subvoxels_16(&grid.occupancy);
+                        if surface.is_empty() {
+                            None
+                        } else {
+                            let coords: Vec<IVector> = surface
+                                .into_iter()
+                                .map(ivec3_to_rapier)
+                                .collect();
+                            let shape = SharedShape::voxels(
+                                Vector::new(1.0 / 16.0, 1.0 / 16.0, 1.0 / 16.0),
+                                &coords,
+                            );
+                            self.shared_exact_shapes.insert(shape_id, shape.clone());
+                            Some(shape)
+                        }
+                    } else {
+                        None
+                    };
+                    shared.map(|shape| {
+                        let angle = -((rotation_yaw & 3) as f32) * std::f32::consts::FRAC_PI_2;
+                        let center = Vec3::new(
+                            world_voxel[0] as f32 + 0.5,
+                            world_voxel[1] as f32,
+                            world_voxel[2] as f32 + 0.5,
+                        );
+                        let local_shift = glam::Quat::from_rotation_y(angle)
+                            * Vec3::new(-0.5, 0.0, -0.5);
+                        let pose = Pose::from_parts(
+                            vec3_to_rapier(center + local_shift),
+                            Rotation::from_rotation_y(angle),
+                        );
+                        let collider = ColliderBuilder::new(shape)
+                            .position(pose)
+                            .friction(0.0)
+                            .build();
+                        physics_world.collider_set.insert(collider)
+                    })
+                }
+                SubvoxelCollisionMode::None | SubvoxelCollisionMode::BoundingBox => None,
+            };
+
+            self.entries.insert(
+                world_voxel,
+                SubvoxelColliderEntry {
+                    shape_id,
+                    rotation_yaw: rotation_yaw & 3,
+                    mode,
+                    collider_handle,
+                },
+            );
+            rebuilt += 1;
+        }
+        rebuilt
+    }
+}
+
+fn rotated_tight_aabb(
+    world_voxel: [i32; 3],
+    lmin: [f32; 3],
+    lmax: [f32; 3],
+    rotation_yaw: u8,
+) -> (Vec3, Vec3) {
+    let mut rmin = Vec3::splat(f32::MAX);
+    let mut rmax = Vec3::splat(f32::MIN);
+    for mask in 0..8u8 {
+        let px = if (mask & 1) != 0 { lmax[0] } else { lmin[0] };
+        let py = if (mask & 2) != 0 { lmax[1] } else { lmin[1] };
+        let pz = if (mask & 4) != 0 { lmax[2] } else { lmin[2] };
+        let rotated = match rotation_yaw & 3 {
+            1 => Vec3::new(1.0 - pz, py, px),
+            2 => Vec3::new(1.0 - px, py, 1.0 - pz),
+            3 => Vec3::new(pz, py, 1.0 - px),
+            _ => Vec3::new(px, py, pz),
+        };
+        rmin = rmin.min(rotated);
+        rmax = rmax.max(rotated);
+    }
+    let origin = Vec3::new(
+        world_voxel[0] as f32,
+        world_voxel[1] as f32,
+        world_voxel[2] as f32,
+    );
+    (origin + rmin, origin + rmax)
 }
 
 impl Default for PhysicsWorld {
@@ -934,5 +1171,88 @@ mod tests {
             "expected jump apex ~1.5 voxels, got {:.3}",
             delta
         );
+    }
+
+    #[test]
+    fn test_subvoxel_collider_cache_modes_and_shared_shape() {
+        use crate::subvoxel_grid::{SUBVOXEL_ALPHA_OPAQUE, SubvoxelSlotGpu, pack_rgb565_srgb};
+        use crate::voxel_types::{
+            BLOCK_DEFINITION_FLAG_SUBVOXEL, BlockDefinition, PhysicsDefinition,
+        };
+        use vox_vpack::{
+            PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_SUBVOXEL_EXACT, PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB,
+        };
+
+        let mut physics_world = PhysicsWorld::new();
+        let mut pool = SubvoxelShapePool::new(8);
+        let mut grid = SubvoxelSlotGpu::new_boxed();
+        let white = pack_rgb565_srgb(255, 255, 255);
+        for y in 0..8u32 {
+            grid.set_voxel(8, y, 8, white, SUBVOXEL_ALPHA_OPAQUE);
+        }
+        grid.rebuild_header();
+        let shape_id = pool.insert_or_acquire(None, grid, 1).unwrap();
+
+        let mut assets = VoxelAssets::default();
+        assets.registry = vec![
+            BlockDefinition::default(),
+            BlockDefinition {
+                flags: BLOCK_DEFINITION_FLAG_SUBVOXEL,
+                ..Default::default()
+            },
+            BlockDefinition {
+                flags: BLOCK_DEFINITION_FLAG_SUBVOXEL,
+                ..Default::default()
+            },
+            BlockDefinition {
+                flags: BLOCK_DEFINITION_FLAG_SUBVOXEL,
+                ..Default::default()
+            },
+            BlockDefinition {
+                flags: BLOCK_DEFINITION_FLAG_SUBVOXEL,
+                ..Default::default()
+            },
+        ];
+        assets.block_physics = vec![
+            PhysicsDefinition::default(),
+            PhysicsDefinition {
+                flags: 0,
+                ..Default::default()
+            },
+            PhysicsDefinition {
+                flags: PHYSICS_FLAG_BLOCKING,
+                ..Default::default()
+            },
+            PhysicsDefinition {
+                flags: PHYSICS_FLAG_BLOCKING | PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB,
+                ..Default::default()
+            },
+            PhysicsDefinition {
+                flags: PHYSICS_FLAG_BLOCKING | PHYSICS_FLAG_SUBVOXEL_EXACT,
+                ..Default::default()
+            },
+        ];
+
+        let mut cache = SubvoxelColliderCache::default();
+        let instances = [
+            ([0, 0, 0], 1, shape_id, 0),
+            ([1, 0, 0], 2, shape_id, 0),
+            ([2, 0, 0], 3, shape_id, 0),
+            ([3, 0, 0], 4, shape_id, 0),
+            ([4, 0, 0], 4, shape_id, 1),
+        ];
+        cache.sync_from_subvoxels(
+            &mut physics_world,
+            &pool,
+            &assets,
+            &instances,
+            [0, 0, 0],
+            2,
+            16,
+        );
+        assert_eq!(cache.collider_count(), 3);
+        assert_eq!(cache.shared_shape_count(), 1);
+        cache.clear(&mut physics_world);
+        assert_eq!(cache.collider_count(), 0);
     }
 }

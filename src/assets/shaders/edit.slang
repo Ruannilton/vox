@@ -300,7 +300,8 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
             BlockDefinition def = global_block_registry[block_id];
             if (def.emitter_def_index != 0u) { brick_has_emitter = true; }
             MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
-            if ((tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
+            if ((def.flags & BLOCK_DEFINITION_FLAG_SUBVOXEL) != 0u ||
+                (tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
                 ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&
                  (tmpl.flags & TEMPLATE_FLAG_FULL_CUBE) == 0u &&
                  tmpl.triangle_count > 0u)) {

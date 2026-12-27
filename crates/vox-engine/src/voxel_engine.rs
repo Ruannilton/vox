@@ -801,6 +801,35 @@ impl VoxelEngine {
         )
     }
 
+    pub fn raycast_with_subvoxels<'a, F>(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max_distance: f32,
+        subvoxel_lookup: F,
+    ) -> PhysicsRayHit
+    where
+        F: Fn(
+            [i32; 3],
+            u32,
+        ) -> Option<(
+            &'a crate::subvoxel_grid::SubvoxelSlotGpu,
+            u8,
+            crate::voxel_types::SubvoxelCollisionMode,
+        )>,
+    {
+        crate::physics::physics_raycast_with_mirror_and_subvoxels(
+            &self.shared.mirror,
+            &self.block_physics_tables,
+            &self.raycast_pending_requests,
+            &self.raycast_pending_count,
+            origin,
+            direction,
+            max_distance,
+            subvoxel_lookup,
+        )
+    }
+
     pub fn pump_physics_chunk_requests(&self) {
         if self.raycast_pending_count.load(Ordering::Acquire) > 0 {
             let mut pending = self.raycast_pending_requests.lock();

@@ -663,6 +663,7 @@ def t1_fa6_02_vox_tracy_full_teardown_zero_leaks() -> tuple[bool, str]:
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_smoke.jsonl",
         full_teardown=True,
+        tracy=True,
     )
     return validate_vox_run(res, expect_teardown=True, expect_replay_clean=True)
 
