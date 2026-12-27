@@ -1,6 +1,7 @@
 pub mod bbmodel;
 pub mod format;
 pub mod hydrology;
+pub mod mob_spawn_rules;
 pub mod noise_graph;
 pub mod types;
 pub mod vegetation;

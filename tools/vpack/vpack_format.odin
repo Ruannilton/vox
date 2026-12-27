@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 48
+VPACK_SECTION_COUNT :: 49
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -57,6 +57,7 @@ VpackSectionId :: enum u32 {
 	FLUID_DEFINITIONS         = 45,
 	WFC_RULES                 = 46,
 	VEGETATION_RULES          = 47,
+	BIOME_NAMES               = 48,
 }
 
 VpackSection :: struct #packed {
@@ -173,10 +174,11 @@ VpackData :: struct {
 	fluid_definitions:         []FluidDefinition,
 	wfc_rules:                 []VpackStringPair,
 	vegetation_rules:          []VpackStringPair,
+	biome_names:               []string,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 1172)
+#assert(size_of(VpackHeader) == 1188)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -225,6 +227,11 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		biome_generators_slice = make([]string, len(data.biome_definitions), context.temp_allocator)
 	}
 	biome_generators_bytes := encode_string_table(biome_generators_slice, context.temp_allocator)
+	biome_names_slice := data.biome_names
+	if len(biome_names_slice) == 0 && len(data.biome_definitions) > 0 {
+		biome_names_slice = make([]string, len(data.biome_definitions), context.temp_allocator)
+	}
+	biome_names_bytes := encode_string_table(biome_names_slice, context.temp_allocator)
 
 	section_payloads: [VPACK_SECTION_COUNT][]u8
 	section_payloads[VpackSectionId.MOD_MANIFESTS] = mod_manifests_bytes
@@ -280,6 +287,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	section_payloads[VpackSectionId.FLUID_DEFINITIONS] = slice.to_bytes(data.fluid_definitions)
 	section_payloads[VpackSectionId.WFC_RULES] = encode_string_pairs(data.wfc_rules, context.temp_allocator)
 	section_payloads[VpackSectionId.VEGETATION_RULES] = encode_string_pairs(data.vegetation_rules, context.temp_allocator)
+	section_payloads[VpackSectionId.BIOME_NAMES] = biome_names_bytes
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -566,6 +574,10 @@ vpack_decode :: proc(
 	if vegetation_rules_err != "" {
 		return {}, vegetation_rules_err
 	}
+	biome_names, biome_names_err := decode_string_table(section_bytes(raw_data_bytes, &header, .BIOME_NAMES), int(header.biome_count), allocator)
+	if biome_names_err != "" {
+		return {}, biome_names_err
+	}
 	fluid_names, fluid_names_err := decode_string_table(section_bytes(raw_data_bytes, &header, .FLUID_NAMES), int(header.fluid_count), allocator)
 	if fluid_names_err != "" {
 		return {}, fluid_names_err
@@ -624,6 +636,7 @@ vpack_decode :: proc(
 		world_tickers             = world_tickers,
 		wfc_rules                 = wfc_rules,
 		vegetation_rules          = vegetation_rules,
+		biome_names               = biome_names,
 		fluid_names               = fluid_names,
 		fluid_definitions         = fluid_definitions,
 		texture_mip_chain         = Texture_Mip_Chain {
@@ -718,6 +731,10 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 	destroy_string_pairs(data.world_tickers, allocator)
 	destroy_string_pairs(data.wfc_rules, allocator)
 	destroy_string_pairs(data.vegetation_rules, allocator)
+	for name in data.biome_names {
+		if name != "" do delete(name, allocator)
+	}
+	delete(data.biome_names, allocator)
 	for name in data.fluid_names {
 		if name != "" do delete(name, allocator)
 	}

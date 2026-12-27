@@ -236,8 +236,8 @@ class Harness:
 
     def light_globals(self, frame_index, flags):
         return {
-            "sun_direction": spy.float4(0.424, 0.848, 0.318, 0.0),
-            "sun_color": spy.float4(3.0, 2.8, 2.5, 0.0),
+            "sun_direction": spy.float4(0.424, 0.848, 0.318, 1.0),
+            "sun_color": spy.float4(3.0, 2.8, 2.5, 0.848),
             "sky_zenith": spy.float4(0.2, 0.4, 0.9, 0.0),
             "sky_horizon": spy.float4(0.6, 0.7, 0.8, 0.0),
             "grid_min_chunk": spy.int4(*GRID_MINIMUM, 0),
@@ -247,6 +247,11 @@ class Harness:
             "entity_grid_origin_cell": spy.int4(-32, -16, -32, LIGHT_CELL),
             "entity_grid_dims": spy.uint4(*LIGHT_GRID_AXES, 0),
             "viewport_and_frame": spy.uint4(WIDTH, HEIGHT, frame_index, 0),
+            "distance_fog": spy.float4(457.6, 704.0, 0.0, 0.0),
+            "celestial_sun_direction": spy.float4(0.424, 0.848, 0.318, 0.5),
+            "celestial_moon_direction": spy.float4(-0.424, -0.848, -0.318, 1.0),
+            "sky_glow_color": spy.float4(1.0, 0.46, 0.18, 0.0),
+            "ambient_ground": spy.float4(0.18, 0.22, 0.24, 0.0),
         }
 
     def run(self, module, entry, threads, extra, frame_index=1, flags=0x1FFB, camera=(0.0, 0.0, 0.0), rt=None):

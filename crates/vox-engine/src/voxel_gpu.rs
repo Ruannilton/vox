@@ -505,9 +505,11 @@ impl VoxelGpu {
             }
         }
 
+        let light_globals_alignment =
+            (size_of::<LightGlobals>() as vk::DeviceSize).div_ceil(alignment) * alignment;
         let light_globals_ubo = GpuBuffer::create_host_sequential(
             gpu,
-            (config.frames_in_flight as u64) * alignment,
+            (config.frames_in_flight as u64) * light_globals_alignment,
             vk::BufferUsageFlags::UNIFORM_BUFFER,
         )?;
         for frame_slot in 0..config.frames_in_flight as usize {
@@ -529,7 +531,7 @@ impl VoxelGpu {
             unsafe {
                 let dst = light_globals_ubo
                     .mapped_ptr
-                    .add(frame_slot * alignment as usize)
+                    .add(frame_slot * light_globals_alignment as usize)
                     as *mut LightGlobals;
                 *dst = defaults;
             }
@@ -957,7 +959,7 @@ impl VoxelGpu {
             coarse_visible_chunks,
             coarse_work_queue,
             light_globals_ubo,
-            light_globals_alignment: alignment,
+            light_globals_alignment,
             light_pool,
             light_jobs,
             light_emitter_definitions,

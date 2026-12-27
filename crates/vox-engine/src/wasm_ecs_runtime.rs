@@ -437,6 +437,7 @@ impl Default for DynamicMessageBus {
         let _ = bus.register_or_resolve(MESSAGE_RANDOM_MOB_TICK, 48, 8);
         let _ = bus.register_or_resolve(MESSAGE_RANDOM_STRUCTURE_TICK, 56, 8);
         let _ = bus.register_or_resolve(MESSAGE_RANDOM_CHUNK_TICK, 40, 8);
+        let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_DAY_PHASE_CHANGED, 16, 8);
         bus
     }
 }
@@ -1155,6 +1156,7 @@ struct WasmEcsHostState {
     structure_entity_snapshot: Option<*const StructureEntityIndex>,
     spatial_grid_snapshot: Option<*const crate::spatial_index::SpatialEntityGrid>,
     world_conditions_snapshot: Option<*const crate::world_conditions::WorldConditionCatalog>,
+    world_day_fraction: f32,
     init_error: Option<String>,
 }
 
@@ -1381,6 +1383,7 @@ impl WasmEcsManager {
             structure_entity_snapshot: None,
             spatial_grid_snapshot: None,
             world_conditions_snapshot: None,
+            world_day_fraction: crate::world_clock::DEFAULT_START_DAY_FRACTION,
             init_error: None,
         };
 
@@ -1750,6 +1753,7 @@ fn schedule_dynamic_system(
             Option<Res<'static, StructureEntityIndex>>,
             Option<Res<'static, crate::spatial_index::SpatialEntityGrid>>,
             Option<Res<'static, crate::world_conditions::WorldConditionCatalog>>,
+            Option<Res<'static, crate::world_clock::WorldClock>>,
             Local<'static, HostBatchScratch>,
         );
         let state: SystemState<DynamicSystemParams> = (
@@ -1783,6 +1787,7 @@ fn schedule_dynamic_system(
             ParamBuilder,
             ParamBuilder,
             ParamBuilder,
+            ParamBuilder,
         )
             .build_state(world);
         let built = state.build_system(
@@ -1797,6 +1802,7 @@ fn schedule_dynamic_system(
                   structure_index: Option<Res<StructureEntityIndex>>,
                   spatial_grid: Option<Res<crate::spatial_index::SpatialEntityGrid>>,
                   world_conditions: Option<Res<crate::world_conditions::WorldConditionCatalog>>,
+                  world_clock: Option<Res<crate::world_clock::WorldClock>>,
                   mut scratch: Local<HostBatchScratch>| {
                 if let Some((route_id, reactive_only)) = route_info {
                     event_router.ensure_routed_from_bus(&message_bus);
@@ -1868,6 +1874,11 @@ fn schedule_dynamic_system(
                             &**conditions;
                         instance.store.data_mut().world_conditions_snapshot = Some(ptr);
                     }
+                    instance.store.data_mut().world_day_fraction = world_clock
+                        .as_deref()
+                        .copied()
+                        .unwrap_or_default()
+                        .day_fraction(frame_ctx.tick);
 
                     let _ = instance.store.set_fuel(fuel_per_tick);
                     let run_result = {
@@ -1927,7 +1938,8 @@ fn schedule_dynamic_system(
                   voxel_index: Option<Res<VoxelEntityIndex>>,
                   structure_index: Option<Res<StructureEntityIndex>>,
                   spatial_grid: Option<Res<crate::spatial_index::SpatialEntityGrid>>,
-                  world_conditions: Option<Res<crate::world_conditions::WorldConditionCatalog>>| {
+                  world_conditions: Option<Res<crate::world_conditions::WorldConditionCatalog>>,
+                  world_clock: Option<Res<crate::world_clock::WorldClock>>| {
                 if let Some((route_id, reactive_only)) = route_info {
                     event_router.ensure_routed_from_bus(&message_bus);
                     if reactive_only && !event_router.has_pending(route_id) {
@@ -1980,6 +1992,11 @@ fn schedule_dynamic_system(
                     let ptr: *const crate::world_conditions::WorldConditionCatalog = &**conditions;
                     instance.store.data_mut().world_conditions_snapshot = Some(ptr);
                 }
+                instance.store.data_mut().world_day_fraction = world_clock
+                    .as_deref()
+                    .copied()
+                    .unwrap_or_default()
+                    .day_fraction(frame_ctx.tick);
 
                 let _ = instance.store.set_fuel(fuel_per_tick);
                 let run_result = {
@@ -3651,6 +3668,12 @@ fn register_ecs_host_functions(
 
     linker.func_wrap(
         "engine",
+        "world_time_of_day",
+        |caller: Caller<'_, WasmEcsHostState>| -> f32 { caller.data().world_day_fraction },
+    )?;
+
+    linker.func_wrap(
+        "engine",
         "world_eval_condition",
         |caller: Caller<'_, WasmEcsHostState>, x: i32, y: i32, z: i32, condition_id: u32| -> u32 {
             let Some(cond_ptr) = caller.data().world_conditions_snapshot else {
@@ -4954,5 +4977,73 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
             .resource::<crate::chunk_ticker::ChunkTickerRegistry>()
             .tickers();
         assert!(tickers.iter().any(|desc| desc.ticker_id_hash == 777));
+    }
+
+    #[test]
+    fn time_of_day_wasm_import_and_phase_changed_message() {
+        let wat = r#"
+            (module
+              (import "engine" "world_time_of_day" (func $tod (result f32)))
+              (import "engine" "register_message" (func $reg_msg (param i32 i32 i32 i32) (result i32)))
+              (import "engine" "register_system" (func $reg_sys (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+              (memory (export "memory") 1)
+              (data (i32.const 16384) "vox:day_phase_changed")
+              (func (export "mod_abi_version") (result i32) (i32.const 1))
+              (func (export "mod_scratch_ptr") (result i32) (i32.const 0))
+              (func (export "mod_scratch_cap") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_ptr") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_cap") (result i32) (i32.const 4096))
+              (func (export "mod_event_ptr") (result i32) (i32.const 8192))
+              (func (export "mod_event_cap") (result i32) (i32.const 4096))
+              (func (export "mod_frame_ptr") (result i32) (i32.const 12288))
+              (func (export "mod_init")
+                (local $msg_id i32)
+                (local.set $msg_id (call $reg_msg (i32.const 16384) (i32.const 21) (i32.const 16) (i32.const 8)))
+                (i32.store (i32.const 16416) (local.get $msg_id))
+                (call $reg_sys (i32.const 0) (i32.const 6) (i32.const 1) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 16416) (i32.const 1))
+              )
+              (func (export "mod_run_system") (param i32 i32) (result i32)
+                (f32.store (i32.const 16448) (call $tod))
+                (i32.store (i32.const 16452) (i32.load (i32.const 12)))
+                (i32.const 0)
+              )
+            )
+        "#;
+        let bytes = wat::parse_str(wat).unwrap();
+        let (mut world, mut fixed, mut post) = make_test_world();
+        world.insert_resource(crate::world_clock::WorldClock::from_settings(
+            20,
+            Some(0.75),
+            None,
+            false,
+        ));
+        let payload = vox_mod_abi::DayPhaseChangedMessage {
+            day_index: 1,
+            day_fraction: 0.75,
+            previous_phase: vox_mod_abi::DAY_PHASE_DAY,
+            current_phase: vox_mod_abi::DAY_PHASE_DUSK,
+            reserved: 0,
+        };
+        {
+            let mut bus = world.resource_mut::<DynamicMessageBus>();
+            let handle = bus
+                .handle_by_name(vox_mod_abi::MESSAGE_DAY_PHASE_CHANGED)
+                .unwrap();
+            bus.push_current(handle, bytemuck::bytes_of(&payload));
+        }
+
+        let mut manager = WasmEcsManager::default();
+        manager
+            .load_and_schedule_module(&mut world, &mut fixed, &mut post, "test", "clock", &bytes)
+            .unwrap();
+        post.run(&mut world);
+
+        let mod_arc = Arc::clone(&manager.mods[0]);
+        let instance = mod_arc.lock();
+        let mem = instance.memory.data(&instance.store);
+        let tod = f32::from_le_bytes(mem[16448..16452].try_into().unwrap());
+        let event_bytes_len = u32::from_le_bytes(mem[16452..16456].try_into().unwrap());
+        assert!((tod - 0.75).abs() < 1e-6, "got tod={tod}");
+        assert!(event_bytes_len >= 24, "expected routed event bytes, got {event_bytes_len}");
     }
 }

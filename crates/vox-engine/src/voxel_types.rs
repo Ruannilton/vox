@@ -309,6 +309,10 @@ pub struct LightGlobals {
     pub entity_grid_dims: [u32; 4],
     pub viewport_and_frame: [u32; 4],
     pub distance_fog: [f32; 4],
+    pub celestial_sun_direction: [f32; 4],
+    pub celestial_moon_direction: [f32; 4],
+    pub sky_glow_color: [f32; 4],
+    pub ambient_ground: [f32; 4],
 }
 
 #[repr(C)]
@@ -891,7 +895,9 @@ mod tests {
         assert_eq!(size_of::<TemplateMeshlet>(), 48);
         assert_eq!(size_of::<HeavyWorkItem>(), 12);
         assert_eq!(size_of::<LightJob>(), 16);
-        assert_eq!(size_of::<LightGlobals>(), 192);
+        assert_eq!(size_of::<LightGlobals>(), 256);
+        assert_eq!(offset_of!(LightGlobals, celestial_sun_direction), 192);
+        assert_eq!(offset_of!(LightGlobals, ambient_ground), 240);
         assert_eq!(size_of::<RtGlobals>(), 416);
         assert_eq!(offset_of!(RtGlobals, sky_exposure_address), 392);
         assert_eq!(offset_of!(RtGlobals, subvoxel_globals_address), 400);
