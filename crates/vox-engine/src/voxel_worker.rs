@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use ash::vk;
 use tracing::{info, warn};
+use vox_save::region_of_chunk;
 
 use crate::voxel_engine::{
     ChunkRecord, ChunkState, GenerationTask, PUBLISH_SNAPSHOT_SLOT_COUNT, RetiringComputeSlot,
@@ -25,7 +26,8 @@ use crate::voxel_types::{
     ChunkGenerationJob, SLOT_INDEX_INVALID, VisibleChunk, VoxelPushConstants,
 };
 use crate::voxel_vegetation::{ChunkVegetation, VegetationManager, WaitingChunk};
-use crate::world_save::collect_voxel_capture;
+use crate::world_regions::{RegionCommand, STRUCTURE_REACH_CHUNKS, squared_distance_to_region};
+use crate::world_save::{VoxelCapture, collect_voxel_capture};
 
 const VEGETATION_APPLY_BUDGET_MS: f64 = 1.5;
 const COMPUTE_GPU_QUERY_COUNT: u32 = 8;
@@ -174,7 +176,7 @@ pub(crate) fn worker_thread_process(
         if shared.worker_stop_requested.load(Ordering::Acquire) {
             break;
         }
-        service_capture_requests(&shared, &state);
+        service_region_commands(&shared, &mut state);
         #[cfg(debug_assertions)]
         crate::debug::api::world_queries::service_world_queries(&shared, &state);
         worker_service_frame(&shared, &handles, &mut state, &mut compute_telemetry);
@@ -235,7 +237,7 @@ pub(crate) fn worker_thread_process(
                 .wait_semaphores(&wait_info, 5_000_000_000)
         };
     }
-    shared.capture_requests.lock().clear();
+    shared.region_commands.lock().clear();
     #[cfg(debug_assertions)]
     journal_capture.capture_final(&shared, &state);
     state.coarse_lod.wait_all_in_flight(&handles);
@@ -245,14 +247,74 @@ pub(crate) fn worker_thread_process(
     compute_telemetry.destroy(&handles.gpu.device);
 }
 
-fn service_capture_requests(shared: &VoxelEngineShared, state: &WorkerState) {
-    let requests = std::mem::take(&mut *shared.capture_requests.lock());
-    if requests.is_empty() {
+fn service_region_commands(shared: &VoxelEngineShared, state: &mut WorkerState) {
+    let commands = std::mem::take(&mut *shared.region_commands.lock());
+    let mut has_new_regions = false;
+    for command in commands {
+        match command {
+            RegionCommand::Restore {
+                region,
+                edits,
+                spawned_structures,
+            } => {
+                let _zone = vox_tracy::zone_span("save_region_restore");
+                state.world_edits.restore(edits);
+                if !spawned_structures.is_empty() {
+                    shared
+                        .multiblock
+                        .lock()
+                        .restore_spawned_structures(&spawned_structures);
+                }
+                state.region_gate.open(region);
+                has_new_regions = true;
+            }
+            RegionCommand::Close { region } => state.region_gate.begin_closing(region),
+            RegionCommand::Reopen { region } => {
+                state.region_gate.open(region);
+                has_new_regions = true;
+            }
+            RegionCommand::Extract { region, reply } => {
+                let _zone = vox_tracy::zone_span("save_region_extract");
+                state.region_gate.close(region);
+                let _ = reply.send(VoxelCapture {
+                    chunks: state.world_edits.extract_region(region),
+                    spawned_structures: shared.multiblock.lock().extract_spawned_structures(region),
+                });
+            }
+            RegionCommand::Capture { reply } => {
+                let _ = reply.send(collect_voxel_capture(
+                    &state.world_edits,
+                    &shared.edit,
+                    &shared.multiblock,
+                ));
+            }
+        }
+    }
+    if has_new_regions {
+        state.streaming_cursor.position = 0;
+        state.coarse_lod.restart_streaming();
+    }
+    report_quiet_regions(shared, state);
+}
+
+fn report_quiet_regions(shared: &VoxelEngineShared, state: &mut WorkerState) {
+    let is_unloading = !state.streaming_cursor.pending_unload.is_empty()
+        || state.streaming_cursor.center != state.last_camera_chunk
+        || !state.coarse_lod.is_streamed_around(state.last_camera_chunk);
+    if !state.region_gate.has_closing() || is_unloading {
         return;
     }
-    let capture = collect_voxel_capture(&state.world_edits, &shared.edit, &shared.multiblock);
-    for request in requests {
-        let _ = request.send(capture.clone());
+    let active_chunks = &state.active_chunks;
+    let coarse_lod = &state.coarse_lod;
+    let reach = i64::from(STRUCTURE_REACH_CHUNKS);
+    let quiet_regions = state.region_gate.take_quiet(|region| {
+        !active_chunks
+            .keys()
+            .any(|&chunk| squared_distance_to_region(chunk, region) <= 3 * reach * reach)
+            && !coarse_lod.has_records_in(|chunk| region_of_chunk(chunk) == region)
+    });
+    if !quiet_regions.is_empty() {
+        shared.quiet_regions.lock().extend(quiet_regions);
     }
 }
 
@@ -371,6 +433,7 @@ fn worker_service_frame(
             |coordinate| {
                 is_terrain_ready(state.hydrology.as_ref(), coordinate)
                     && state.large_areas.is_ready(&shared.multiblock, coordinate)
+                    && state.region_gate.is_chunk_open(coordinate)
             },
         );
     }
@@ -684,6 +747,7 @@ fn streaming_cursor_advance(
             && !state.active_chunks.contains_key(&coordinate)
             && is_terrain_ready(state.hydrology.as_ref(), coordinate)
             && state.large_areas.is_ready(&shared.multiblock, coordinate)
+            && state.region_gate.is_structure_reach_open(coordinate)
         {
             if let Some(slot) = state.free_storage_slots.pop() {
                 state.slot_generations[slot as usize] =

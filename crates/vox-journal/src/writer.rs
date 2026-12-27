@@ -1,6 +1,6 @@
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::collections::{HashMap, VecDeque};
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 
-use crate::format::{self, RecordMeta, Signature};
+use crate::format::{self, RecordMeta, SegmentHeader, Signature};
 use crate::model::{
     ArrayLayout, ElementKind, JournalChange, JournalFields, JournalSource, JournalValue, SubjectId,
-    SubjectKind,
 };
+use crate::separate::separate_subjects;
 
 const BLOCK_BYTES: usize = 64;
 const PENDING_LIMIT_BYTES: usize = 32 * 1024 * 1024;
@@ -25,7 +25,8 @@ const HASH_SEEDS: [u64; 4] = [
     0xA409_3822_299F_31D0,
     0x082E_FA98_EC4E_6C89,
 ];
-const MAXIMUM_FILE_STEM_BYTES: usize = 120;
+const BATCH_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+const WRITE_BUFFER_BYTES: usize = 1024 * 1024;
 const MESSAGE_OVERHEAD_BYTES: usize = 128;
 const FIELD_OVERHEAD_BYTES: usize = 64;
 
@@ -42,6 +43,7 @@ pub struct JournalSummary {
     pub bytes_written: u64,
     pub subjects: u64,
     pub error: Option<String>,
+    pub separation_error: Option<String>,
 }
 
 pub struct JournalWriter {
@@ -84,21 +86,24 @@ struct StopGuard {
 struct Encoder {
     directory: PathBuf,
     indices: HashMap<SubjectId, usize>,
-    subjects: Vec<SubjectFile>,
-    used_paths: HashSet<String>,
+    subjects: Vec<SubjectState>,
+    containers: Vec<Container>,
     dirty: Vec<usize>,
     pending_bytes: usize,
     body: Vec<u8>,
     runs: Vec<Run>,
     records: u64,
     bytes_written: u64,
-    files: u64,
 }
 
-#[derive(Default)]
-struct SubjectFile {
+struct Container {
+    group: &'static str,
     path: PathBuf,
-    created: bool,
+    output: BufWriter<File>,
+}
+
+struct SubjectState {
+    group: &'static str,
     started: bool,
     alive: bool,
     pending: Vec<u8>,
@@ -173,12 +178,17 @@ impl JournalWriter {
         }
         let ticket = queue.next_ticket;
         queue.next_ticket += 1;
-        while !queue.stopped
-            && (queue.serving_ticket != ticket
-                || (queue.queued_bytes > 0
-                    && queue.queued_bytes.saturating_add(size) > self.shared.budget))
-        {
-            self.shared.space.wait(&mut queue);
+        let blocked = |queue: &Queue| {
+            !queue.stopped
+                && (queue.serving_ticket != ticket
+                    || (queue.queued_bytes > 0
+                        && queue.queued_bytes.saturating_add(size) > self.shared.budget))
+        };
+        if blocked(&queue) {
+            let _zone = vox_tracy::zone_span("journal_submit_wait");
+            while blocked(&queue) {
+                self.shared.space.wait(&mut queue);
+            }
         }
         if queue.stopped {
             return;
@@ -254,7 +264,7 @@ impl Encoder {
         let was_empty = file.pending.is_empty();
         let length_before = file.pending.len();
         if !file.started {
-            format::put_header(&mut file.pending, &subject);
+            format::put_subject(&mut file.pending, &subject);
         }
         let written = match change {
             JournalChange::Update(fields) => {
@@ -280,69 +290,86 @@ impl Encoder {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        for index in self.dirty.drain(..) {
-            let file = &mut self.subjects[index];
-            let pending = std::mem::take(&mut file.pending);
-            let mut options = OpenOptions::new();
-            if file.created {
-                options.append(true);
-            } else {
-                if let Some(parent) = file.path.parent() {
-                    fs::create_dir_all(parent).map_err(|error| with_path(error, parent))?;
-                }
-                options.write(true).create(true).truncate(true);
-            }
-            options
-                .open(&file.path)
-                .and_then(|mut handle| handle.write_all(&pending))
-                .map_err(|error| with_path(error, &file.path))?;
-            if !file.created {
-                file.created = true;
-                self.files += 1;
-            }
-            self.bytes_written += pending.len() as u64;
+        if self.dirty.is_empty() {
+            return Ok(());
+        }
+        let _zone = vox_tracy::zone_span("journal_flush");
+        for index in std::mem::take(&mut self.dirty) {
+            let subject = &mut self.subjects[index];
+            let pending = std::mem::take(&mut subject.pending);
+            let group = subject.group;
+            let position = self.container_position(group)?;
+            let container = &mut self.containers[position];
+            let header = format::segment_header(SegmentHeader {
+                subject_number: index as u32,
+                length: pending.len() as u32,
+            });
+            container
+                .output
+                .write_all(&header)
+                .and_then(|()| container.output.write_all(&pending))
+                .map_err(|error| with_path(error, &container.path))?;
+            self.bytes_written += (header.len() + pending.len()) as u64;
+        }
+        for container in &mut self.containers {
+            container
+                .output
+                .flush()
+                .map_err(|error| with_path(error, &container.path))?;
         }
         self.pending_bytes = 0;
         Ok(())
+    }
+
+    fn container_position(&mut self, group: &'static str) -> io::Result<usize> {
+        if let Some(position) = self
+            .containers
+            .iter()
+            .position(|container| container.group == group)
+        {
+            return Ok(position);
+        }
+        let _zone = vox_tracy::zone_span("journal_create_file");
+        let path = self
+            .directory
+            .join(format!("{group}.{}", format::EXTENSION));
+        let file = File::create(&path).map_err(|error| with_path(error, &path))?;
+        let mut output = BufWriter::with_capacity(WRITE_BUFFER_BYTES, file);
+        let header = format::file_header();
+        output
+            .write_all(&header)
+            .map_err(|error| with_path(error, &path))?;
+        self.bytes_written += header.len() as u64;
+        self.containers.push(Container {
+            group,
+            path,
+            output,
+        });
+        Ok(self.containers.len() - 1)
     }
 
     fn subject_index(&mut self, subject: &SubjectId) -> usize {
         if let Some(index) = self.indices.get(subject) {
             return *index;
         }
-        let path = self.unique_path(subject);
         let index = self.subjects.len();
-        self.subjects.push(SubjectFile {
-            path,
-            ..SubjectFile::default()
+        self.subjects.push(SubjectState {
+            group: subject.kind.group(),
+            started: false,
+            alive: false,
+            pending: Vec::new(),
+            fields: HashMap::new(),
+            next_identifier: 0,
         });
         self.indices.insert(subject.clone(), index);
         index
     }
 
-    fn unique_path(&mut self, subject: &SubjectId) -> PathBuf {
-        let (folder, stem) = match subject.kind {
-            SubjectKind::Session => ("", "session".to_owned()),
-            SubjectKind::Game => ("", "game".to_owned()),
-            SubjectKind::Player => ("", "player".to_owned()),
-            SubjectKind::Mob => ("mobs", file_stem(&subject.name)),
-            SubjectKind::Entity => ("entities", file_stem(&subject.name)),
-            SubjectKind::Structure => ("structures", file_stem(&subject.name)),
-            SubjectKind::Chunk => ("chunks", file_stem(&subject.name)),
-            SubjectKind::Vram => ("vram", file_stem(&subject.name)),
-        };
-        let mut candidate = stem.clone();
-        let mut attempt = 1;
-        while !self
-            .used_paths
-            .insert(format!("{folder}/{candidate}").to_lowercase())
-        {
-            attempt += 1;
-            candidate = format!("{stem}~{attempt}");
-        }
-        self.directory
-            .join(folder)
-            .join(format!("{candidate}.{}", format::EXTENSION))
+    fn started_subjects(&self) -> u64 {
+        self.subjects
+            .iter()
+            .filter(|subject| subject.started)
+            .count() as u64
     }
 }
 
@@ -352,20 +379,23 @@ fn run_writer(shared: Arc<Shared>, mut encoder: Encoder, flush_interval: Duratio
     };
     let mut last_flush = Instant::now();
     loop {
-        let (message, finished) = {
+        let (batch, finished) = {
             let mut queue = shared.queue.lock();
             if queue.messages.is_empty() && !queue.closing {
                 let remaining = flush_interval.saturating_sub(last_flush.elapsed());
                 shared.work.wait_for(&mut queue, remaining);
             }
-            let message = queue.messages.pop_front();
+            let batch = take_batch(&mut queue.messages);
             let finished =
-                message.is_none() && queue.closing && queue.next_ticket == queue.serving_ticket;
-            (message, finished)
+                batch.is_empty() && queue.closing && queue.next_ticket == queue.serving_ticket;
+            (batch, finished)
         };
-        if let Some(message) = message {
-            let size = message.size;
-            encoder.process(message);
+        if !batch.is_empty() {
+            let _zone = vox_tracy::zone_span("journal_encode");
+            let size: usize = batch.iter().map(|message| message.size).sum();
+            for message in batch {
+                encoder.process(message);
+            }
             let mut queue = shared.queue.lock();
             queue.queued_bytes = queue.queued_bytes.saturating_sub(size);
             shared.space.notify_all();
@@ -378,19 +408,39 @@ fn run_writer(shared: Arc<Shared>, mut encoder: Encoder, flush_interval: Duratio
         if due {
             let result = encoder.flush();
             last_flush = Instant::now();
+            let subjects = encoder.started_subjects();
             let mut queue = shared.queue.lock();
             queue.summary.records = encoder.records;
             queue.summary.bytes_written = encoder.bytes_written;
-            queue.summary.subjects = encoder.files;
+            queue.summary.subjects = subjects;
             if let Err(error) = result {
                 queue.summary.error = Some(error.to_string());
                 return;
             }
         }
         if finished {
+            encoder.containers.clear();
+            let _zone = vox_tracy::zone_span("journal_separate");
+            if let Err(error) = separate_subjects(&encoder.directory) {
+                shared.queue.lock().summary.separation_error = Some(error.to_string());
+            }
             return;
         }
     }
+}
+
+fn take_batch(messages: &mut VecDeque<Message>) -> VecDeque<Message> {
+    let mut bytes = 0usize;
+    let count = messages
+        .iter()
+        .take_while(|message| {
+            let fits = bytes < BATCH_LIMIT_BYTES;
+            bytes = bytes.saturating_add(message.size);
+            fits
+        })
+        .count();
+    let remaining = messages.split_off(count);
+    std::mem::replace(messages, remaining)
 }
 
 fn with_path(error: io::Error, path: &Path) -> io::Error {
@@ -421,33 +471,8 @@ fn message_size(subject: &SubjectId, change: &JournalChange) -> usize {
     MESSAGE_OVERHEAD_BYTES + subject.name.len() + content
 }
 
-fn file_stem(name: &str) -> String {
-    let mut stem = String::with_capacity(name.len());
-    for character in name.chars() {
-        if stem.len() + character.len_utf8() > MAXIMUM_FILE_STEM_BYTES {
-            break;
-        }
-        let invalid = character.is_control() || "<>:\"/\\|?*".contains(character);
-        stem.push(if invalid { '_' } else { character });
-    }
-    stem.truncate(stem.trim_end_matches(['.', ' ']).len());
-    let device = stem
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    let numbered_device = device.len() == 4
-        && (device.starts_with("COM") || device.starts_with("LPT"))
-        && device.ends_with(|character: char| character.is_ascii_digit());
-    if stem.is_empty() || numbered_device || ["CON", "PRN", "AUX", "NUL"].contains(&device.as_str())
-    {
-        stem.insert(0, '_');
-    }
-    stem
-}
-
 fn encode_update(
-    file: &mut SubjectFile,
+    file: &mut SubjectState,
     meta: RecordMeta,
     fields: &JournalFields,
     body: &mut Vec<u8>,
@@ -695,7 +720,7 @@ fn mix(hash: u64, word: u64) -> u64 {
     product ^ (product >> 29)
 }
 
-fn encode_event(file: &mut SubjectFile, meta: RecordMeta, name: &str, fields: &JournalFields) {
+fn encode_event(file: &mut SubjectState, meta: RecordMeta, name: &str, fields: &JournalFields) {
     let start = format::begin_record(&mut file.pending, format::RECORD_EVENT);
     format::put_meta(&mut file.pending, meta);
     format::put_string(&mut file.pending, name);
@@ -709,7 +734,7 @@ fn encode_event(file: &mut SubjectFile, meta: RecordMeta, name: &str, fields: &J
     file.alive = true;
 }
 
-fn encode_clear(file: &mut SubjectFile, meta: RecordMeta, prefix: &str) -> bool {
+fn encode_clear(file: &mut SubjectState, meta: RecordMeta, prefix: &str) -> bool {
     let count_before = file.fields.len();
     file.fields.retain(|name, _| !name.starts_with(prefix));
     if file.fields.len() == count_before {
@@ -722,7 +747,7 @@ fn encode_clear(file: &mut SubjectFile, meta: RecordMeta, prefix: &str) -> bool 
     true
 }
 
-fn encode_removed(file: &mut SubjectFile, meta: RecordMeta) -> bool {
+fn encode_removed(file: &mut SubjectState, meta: RecordMeta) -> bool {
     if !file.alive {
         return false;
     }

@@ -20,7 +20,7 @@ Com `vox run --journal`, a build de debug grava em binário toda mudança de est
 
 ### Módulos
 
-- `crates/vox-journal/src/`: `lib.rs`, `model.rs`, `format.rs`, `writer.rs`, `reader.rs`, `report.rs`, `main.rs` (binário `vox-journal`).
+- `crates/vox-journal/src/`: `lib.rs`, `model.rs`, `format.rs`, `writer.rs`, `separate.rs`, `reader.rs`, `report.rs`, `main.rs` (binário `vox-journal`).
 - `crates/vox-engine/src/debug/mod.rs` e `debug/journal/` (`mod.rs`, `fields.rs`, `ecs_capture.rs`, `world_capture.rs`, `fluid_capture.rs`, `vram_capture.rs`).
 - Pontos de chamada, cada um com `#[cfg(debug_assertions)]`: `cli.rs`, `ecs.rs`, `voxel_worker.rs`, `voxel_fluid_worker.rs`, `voxel_edit.rs`, `vulkan/buffer.rs`, `vox-app/voxapp.rs`, `vox_app_config.rs`.
 - `tools/vox_cli`: comando `journal`.
@@ -56,12 +56,13 @@ impl JournalWriter {
 ### Formato em disco
 
 - Pasta `bin/debug/<versão>/journal/<AAAAMMDD_HHMMSS>/` com `session.vjl`, `game.vjl`, `player.vjl`, e `mobs/`, `entities/`, `structures/`, `chunks/`, `vram/` com `<nome>.vjl`.
-- Cabeçalho: `VOXJRNL\0`, versão `u32`, tipo do sujeito `u8`, nome. Depois, registros `[tipo u8][tamanho u32][corpo][crc32 u32]`, little-endian, inteiros do corpo em varint quando compensar.
+- Durante a gravação há um arquivo por tipo de sujeito (`chunks.vjl`, `vram.vjl`, `mobs.vjl`…). `finish` os separa em um arquivo por sujeito (`separate_subjects`) e apaga cada agrupado só depois de separá-lo por inteiro. O leitor aceita as duas formas; se existirem `<tipo>.vjl` e a pasta `<tipo>/`, vale o agrupado.
+- Cabeçalho do arquivo: `VOXJRNL\0`, versão `u32` (2). Depois, segmentos `[número do sujeito u32][tamanho u32][crc32 dos 8 bytes anteriores]` seguidos do conteúdo. O primeiro segmento de cada número começa com o tipo do sujeito `u8` e o nome. O conteúdo de um sujeito, na ordem dos segmentos, é uma sequência de registros `[tipo u8][tamanho u32][corpo][crc32 u32]`, little-endian, inteiros do corpo em varint quando compensar.
 - Registros: definição de campo (id, nome, tipo do valor, elemento, componentes, layout), mudança, evento, limpeza por prefixo, remoção. Mudança/evento/limpeza/remoção carregam `sequence`, `tick`, `micros`, `source`.
 - Arrays são divididos em blocos de 64 bytes. O escritor guarda só um hash de 64 bits por bloco e grava os blocos alterados como faixas, cada uma bruta ou "repetida" (um padrão e a contagem). Um array novo parte de zeros. `Window` atualiza só a sua faixa; o `offset` e o tamanho são múltiplos de 64, exceto no fim do buffer.
 - Escalares iguais ao último valor (comparação bit a bit para `f32`/`f64`) não são gravados. Uma atualização sem diferença não gera registro.
 - `ClearFields` descarta os campos com o prefixo. `Removed` descarta campos, hashes e tabela de campos; o sujeito pode voltar depois e continua no mesmo arquivo.
-- Os arquivos são abertos em modo append, escritos e fechados a cada `flush_interval` (250 ms) ou 32 MiB pendentes, para que um travamento perca no máximo esse intervalo. O leitor aceita arquivo truncado: para no último registro íntegro e avisa.
+- Os arquivos ficam abertos e são escritos a cada `flush_interval` (250 ms) ou 32 MiB pendentes, para que um travamento perca no máximo esse intervalo. O leitor aceita arquivo truncado: para no último registro íntegro e avisa.
 
 ### Conversor (`vox-journal`)
 
@@ -69,6 +70,7 @@ impl JournalWriter {
 - `text <pasta|arquivo> [filtros] [--output <pasta>]`: um `.txt` por sujeito, ou saída padrão.
 - `timeline <pasta> [filtros] [--output <arquivo>]`: todos os sujeitos em ordem de `sequence`.
 - `state <pasta> --tick <n> [filtros]`: estado completo de cada sujeito no fim do tick `n`.
+- `separate <pasta>`: separa por sujeito uma gravação que não foi encerrada.
 - Filtros: `--subject <texto>` (repetível; compara com `tipo/nome`), `--field <texto>`, `--from-tick`, `--to-tick`, `--max-cells <n>` (padrão 64 por campo e registro; `0` = tudo).
 - Exemplo de linha: `tick 1204 +20.113452s #88213 chunk/3_-1_7 [voxel_worker] mirror.blocks (97,-20,230): core:stone → core:air`. Campo novo mostra só o valor. Array novo mostra um resumo (quantidade por valor) em vez de cada célula, salvo com `--max-cells 0`. Posições de `ChunkVoxels` são coordenadas do mundo, derivadas do nome do chunk.
 - `text`, `timeline` e `state` leem os arquivos em sequência, sem carregar a gravação inteira na memória.

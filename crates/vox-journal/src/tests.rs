@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::*;
 
@@ -149,7 +149,7 @@ fn one_changed_cell_writes_one_block() {
 }
 
 #[test]
-fn removed_subject_returns_in_the_same_file() {
+fn removed_subject_returns_in_the_same_recording() {
     let directory = TemporaryDirectory::new();
     let writer = start(&directory.0, 1 << 20);
     let mob = SubjectId::new(SubjectKind::Mob, "sheep:1?");
@@ -215,6 +215,7 @@ fn concurrent_submitters_keep_sequences_increasing_and_colliding_names_apart() {
     let summary = writer.finish();
     assert_eq!(summary.error, None);
     assert_eq!(summary.subjects, 5);
+    let output = directory.0.join("texto");
     let reader = JournalReader::open(&directory.0).unwrap();
     let records = reader.read_records().unwrap();
     assert_eq!(records.len(), 801);
@@ -224,10 +225,12 @@ fn concurrent_submitters_keep_sequences_increasing_and_colliding_names_apart() {
             .all(|pair| pair[0].sequence < pair[1].sequence)
     );
     assert!(reader.warnings().is_empty());
+    render(|sink| write_text(&reader, &ReportFilters::default(), Some(&output), sink));
+    assert_eq!(fs::read_dir(output.join("entities")).unwrap().count(), 4);
 }
 
 #[test]
-fn many_files_written_together_keep_every_change() {
+fn many_subjects_written_together_keep_every_change() {
     let folder = TemporaryDirectory::new();
     let writer = start(&folder.0, 1 << 20);
     let subject = |index: u64| SubjectId::new(SubjectKind::Chunk, format!("{index}_0_0"));
@@ -244,6 +247,8 @@ fn many_files_written_together_keep_every_change() {
     let summary = writer.finish();
     assert_eq!(summary.error, None);
     assert_eq!((summary.subjects, summary.records), (500, 10_000));
+    assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(folder.0.join("chunks")).unwrap().count(), 500);
 
     let reader = JournalReader::open(&folder.0).expect("leitura");
     for index in [0, 7, 255, 499] {
@@ -258,10 +263,53 @@ fn many_files_written_together_keep_every_change() {
 }
 
 #[test]
+fn unfinished_recording_is_readable_and_can_be_separated() {
+    let live = TemporaryDirectory::new();
+    let crashed = TemporaryDirectory::new();
+    let writer = start(&live.0, 1 << 20);
+    let subject = |index: u64| SubjectId::new(SubjectKind::Chunk, format!("{index}_0_0"));
+    for tick in 0..4u64 {
+        for index in 0..50u64 {
+            writer.submit(
+                subject(index),
+                JournalSource::VoxelWorker,
+                tick,
+                update(&[("value", (tick * 100 + index).into())]),
+            );
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    fs::create_dir_all(crashed.0.join("chunks")).unwrap();
+    fs::write(crashed.0.join("chunks/incompleto.vjl"), b"VOX").unwrap();
+    let grouped = live.0.join("chunks.vjl");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        fs::copy(&grouped, crashed.0.join("chunks.vjl")).unwrap();
+        let count = JournalReader::open(&crashed.0)
+            .map_or(0, |reader| reader.read_records().unwrap().len());
+        if count == 200 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{count} registros");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let grouped_records = JournalReader::open(&crashed.0)
+        .unwrap()
+        .read_records()
+        .unwrap();
+    assert_eq!(separate_subjects(&crashed.0).unwrap(), 50);
+    assert!(!crashed.0.join("chunks.vjl").exists());
+    let reader = JournalReader::open(&crashed.0).unwrap();
+    assert_eq!(reader.read_records().unwrap(), grouped_records);
+    assert!(reader.warnings().is_empty());
+    assert_eq!(writer.finish().separation_error, None);
+}
+
+#[test]
 fn input_output_error_never_blocks_submit() {
     let directory = TemporaryDirectory::new();
     let writer = start(&directory.0, 64);
-    fs::write(directory.0.join("chunks"), b"").unwrap();
+    fs::create_dir(directory.0.join("chunks.vjl")).unwrap();
     for tick in 0..5000u64 {
         writer.submit(
             chunk(),
@@ -293,8 +341,17 @@ fn truncated_file_stops_at_the_last_whole_record() {
         fs::write(&path, &original[..original.len() - cut]).unwrap();
         let reader = JournalReader::open(&directory.0).unwrap();
         assert_eq!(reader.read_records().unwrap().len(), 2, "corte {cut}");
-        assert_eq!(reader.warnings().len(), 1);
+        assert!(!reader.warnings().is_empty());
     }
+    let mut previous = 3;
+    for length in (0..original.len()).rev() {
+        fs::write(&path, &original[..length]).unwrap();
+        let count = JournalReader::open(&directory.0)
+            .map_or(0, |reader| reader.read_records().unwrap().len());
+        assert!(count <= previous, "tamanho {length}");
+        previous = count;
+    }
+    assert_eq!(previous, 0);
     let mut corrupted = original.clone();
     *corrupted.last_mut().unwrap() ^= 1;
     fs::write(&path, corrupted).unwrap();

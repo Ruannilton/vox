@@ -52,10 +52,10 @@ O jogo fica bem mais lento e a gravação cresce rápido. Medido em uma RTX 3050
 
 | | Quadro mediano | p95 | Maior travada | Gravação |
 | --- | --- | --- | --- | --- |
-| Sem `--journal` | 3,4 a 3,6 ms | 6,8 ms | 25 ms | — |
-| Com `--journal` | 25 ms | 142 ms | 8,5 s | 68 MiB, 12 mil arquivos |
+| Sem `--journal` | 4,1 ms | 7,8 ms | 35 ms | — |
+| Com `--journal` | 32 ms | 42 ms | 87 ms | 233 MiB, 12,9 mil arquivos |
 
-As travadas de segundos acontecem ao abrir o mundo e em teleportes, quando milhares de chunks entram de uma vez e a fila do gravador enche. O replay segue o relógio, então durante uma travada os eventos se acumulam e chegam juntos no quadro seguinte: deixe alguns segundos de `Wait` depois de abrir e de cada teleporte. Para diminuir o custo:
+Ao fechar, separar essa gravação por sujeito levou 15,6 s com uma thread; a versão atual usa até 8 e ainda não foi medida no Windows. O replay segue o relógio: deixe alguns segundos de `Wait` depois de abrir e de cada teleporte, para o mundo carregar. Para diminuir o custo:
 
 - `--journal-vram-mib 0` quando a dúvida não envolver a placa de vídeo;
 - um replay curto;
@@ -77,6 +77,8 @@ vram/              um arquivo por buffer da placa de vídeo
 ```
 
 Cada arquivo é um **sujeito**, identificado por `tipo/nome`, como `player/player` ou `chunk/3_-1_7`. Quando um mob morre ou um chunk é descarregado, o arquivo registra a saída. Se o chunk voltar, continua no mesmo arquivo.
+
+Enquanto o jogo está aberto, os sujeitos do mesmo tipo dividem um arquivo (`chunks.vjl`, `vram.vjl`…), porque criar milhares de arquivos durante o jogo causava travadas de segundos. Ao fechar, o jogo os separa nas pastas acima, o que leva alguns segundos em gravações grandes. O `vox journal` lê as duas formas. Gravações da versão 1 do formato não são lidas.
 
 ### Campos
 
@@ -105,6 +107,7 @@ vox journal <comando> <pasta|arquivo.vjl> [opções]
 | `text` | As mudanças de cada sujeito. Com `--output <pasta>`, um `.txt` por sujeito |
 | `timeline` | As mudanças de todos os sujeitos juntas, na ordem em que aconteceram |
 | `state --tick <n>` | O estado completo de cada sujeito no fim do tick `n` |
+| `separate` | Grava um `.vjl` por sujeito quando o jogo não fechou normalmente |
 
 | Opção | Efeito |
 | --- | --- |
@@ -214,7 +217,7 @@ vox journal timeline <pasta> --subject chunk/ --field fluid.mass --from-tick 120
 
 **A GPU recebeu a edição?** Compare o chunk com o slot dele. `record.slot` diz o número do slot e `slot_bytes` o tamanho de cada um; o conteúdo começa no byte `slot × slot_bytes` de `vram/occupancy_pool`, `vram/material_plane_pool` e `vram/chunk_headers`.
 
-**O jogo travou.** A gravação perde no máximo cerca de 250 ms. O conversor avisa que o arquivo está truncado e mostra tudo que veio antes.
+**O jogo travou.** A gravação perde no máximo cerca de 250 ms e fica agrupada por tipo. Para ter um arquivo por sujeito, use `vox journal separate <pasta>`. O conversor avisa que o arquivo está truncado e mostra tudo que veio antes.
 
 ## Limites
 

@@ -104,6 +104,19 @@ impl SubjectKind {
             Self::Vram => "vram",
         }
     }
+
+    pub(crate) fn group(self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::Game => "game",
+            Self::Player => "player",
+            Self::Mob => "mobs",
+            Self::Entity => "entities",
+            Self::Structure => "structures",
+            Self::Chunk => "chunks",
+            Self::Vram => "vram",
+        }
+    }
 }
 
 impl SubjectId {

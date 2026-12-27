@@ -668,7 +668,7 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 
 ### Journal de estado (`state-journal`)
 
-- **Crate `vox-journal`**: `JournalWriter::submit(sujeito, origem, tick, mudança)` pode ser chamado de qualquer thread; atribui `sequence` e `micros` sob o lock da fila. Fila de 256 MiB: cheia, quem chama espera. Arrays são comparados por hash em blocos de 64 bytes; escalares, bit a bit. Escrita a cada 250 ms ou 32 MiB, em modo append, com CRC32 por registro.
+- **Crate `vox-journal`**: `JournalWriter::submit(sujeito, origem, tick, mudança)` pode ser chamado de qualquer thread; atribui `sequence` e `micros` sob o lock da fila. Fila de 256 MiB: cheia, quem chama espera. Arrays são comparados por hash em blocos de 64 bytes; escalares, bit a bit. Escrita a cada 250 ms ou 32 MiB, em um arquivo por tipo de sujeito, com CRC32 por registro; ao encerrar, `separate_subjects` grava um arquivo por sujeito. Zonas Tracy: `journal_submit_wait` (espera por espaço na fila), `journal_encode`, `journal_create_file`, `journal_flush` e `journal_separate`.
 - **Pontos de captura**: `ecs.rs` (fim do passo fixo), `voxel_worker.rs` (uma vez por tick novo), `voxel_fluid_worker.rs` (volta com chunks alterados), `voxapp.rs` (VRAM). Todos sob `#[cfg(debug_assertions)]`; sem `--journal`, o custo é a leitura de um `OnceLock`.
 - **VRAM**: todo `GpuBuffer` de residência padrão com uso de storage, uniform ou indirect entra no registro ao ser criado e recebe `TRANSFER_SRC`. No fim do command buffer: barreira `ALL_COMMANDS/MEMORY_WRITE → COPY/TRANSFER_READ`, `vkCmdCopyBuffer` e barreira `COPY/TRANSFER_WRITE → HOST/HOST_READ`. Leitura depois do fence do mesmo quadro. `name_buffers!` dá o nome do campo ao buffer e, quando há slots, o tamanho de cada um.
 - **Formato e conversor**: `docs/especificacoes/state-journal/plan.md` e `docs/obsidian/journal-de-estado.md`.
@@ -715,7 +715,7 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 ## 25. Launcher (`game-launcher`)
 
 - **Uso**: `vox launcher` compila tudo e abre a janela; `vox run` continua abrindo o jogo direto com `bin/vox.ini`.
-- **Build e flags**: na aba `Inicialização` do perfil. `Padrão` abre `bin/vox.exe` e `Debug` abre `bin/vox-debug.exe`; `vox launcher` publica os dois, iguais entre si, e `vox launcher --release` publica a `Padrão` otimizada. A aba mostra o comando que será executado.
+- **Build e flags**: na aba `Inicialização` do perfil. `Padrão` abre `bin/vox.exe` e `Debug` abre `bin/vox-debug.exe` (sempre compilado em dev com a feature `tracy`); `vox launcher` publica os dois, e `vox launcher --release` publica a `Padrão` otimizada. A flag `--tracy` (somente na build `Debug`) ativa o cliente Tracy e abre `tracy-profiler.exe` automaticamente se ele estiver presente em `bin/` ou `tools/tracy/`. A aba mostra o comando que será executado.
 - **Flag nova**: um `FlagDescriptor` em `crates/vox-launcher-core/src/launch.rs`. A tela não precisa de código novo.
 - **Pasta dos mundos**: na aba `Mundos`, `Alterar…` escolhe outra pasta para o perfil e pergunta se os mundos atuais vão junto. Só subpastas com `world.json` ou `world.previous.json` são listadas ou movidas. Excluir o perfil não apaga mundos de uma pasta escolhida.
 - **Arquivos do perfil**: `profile.json` (nome, mods e ordem, build, flags e pasta dos mundos, `format_version = 1`), `vox.ini`, `game.vpack`, `game.idmap.json` e `build.json` (impressão digital da última montagem).
@@ -758,7 +758,9 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Apagar**: mundos e perfis vão para a Lixeira do Windows. Um mundo aberto não pode ser apagado.
 - **Mods**: o launcher avisa quando um mod do mundo sumiu ou mudou. O conteúdo ausente fica guardado e volta com o mod.
 - **IDs de blocos**: `vox-pack --previous-idmap` mantém os IDs entre montagens e reserva os de blocos ausentes.
-- **Medição (Tracy)**: `save_capture_ecs`, `save_capture_world`, `save_capture_fluids`, `save_encode`, `save_write`, `save_load`, e os gráficos `save_bytes_written`, `world_edits_chunks` e `world_edits_voxels`.
+- **Memória**: só as regiões perto do jogador ficam na RAM. Com `autosave_minutes = 0`, as regiões alteradas e deixadas para trás ficam comprimidas na RAM até `Salvar mundo` ou a saída.
+- **Região ilegível**: o menu avisa, o arquivo é mantido e aquela área não aparece até a leitura funcionar.
+- **Medição (Tracy)**: `save_capture_ecs`, `save_capture_world`, `save_capture_fluids`, `save_encode`, `save_write`, `save_load`, `save_region_read`, `save_region_restore`, `save_region_extract`, `save_region_detach`, e os gráficos `save_regions_resident`, `save_regions_detached`, `save_bytes_written`, `world_edits_chunks` e `world_edits_voxels`.
 
 ---
 
@@ -790,3 +792,17 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Lagos grandes**: o nivelamento trabalha por colunas e aceita corpos de até 1.048.576 células, desde que ocupem no máximo metade das páginas de fluido.
 - **IDs de fluidos**: `core:water` é sempre o ID 1. Os demais ficam no `game.idmap.json` com o prefixo `fluid/`, e IDs de fluidos ausentes ficam reservados.
 - **Medição (Tracy)**: `hydrology_carve_block`, `water_settlement`, `hydrology_window_update`, `fluid_follow_hydrology` e `settled_water_upload`.
+
+---
+
+## 29. Subvoxels dinâmicos `16³` (`dynamic-subvoxels`)
+
+- **Dados e layout (`subvoxel_grid.rs`)**: `SubvoxelSlotGpu` (`10.768 B`, x-contíguo `x | (z<<4) | (y<<8)`) com `SubvoxelGridHeader` (`16 B`: `coarse_mask [u32; 2]` `4³`, tight sub-AABB e flags), `occupancy[128]` (1 bit), `color_rgb565` (16 bits sRGB decodificado para linear no shader; `color_rgb565_packed[2048]` no Slang para portabilidade BDA) e `alpha4[512]` (4 bits).
+- **Configuração `[subvoxels]` (`crates/vox-config`)**: `max_shapes = 4096`, `max_instances = 32768`, `render_radius = 6`, `exact_collider_rebuild_budget = 4`, contabilizados em `provisioned_device_bytes`.
+- **Flags `.vpack` / conteúdo**: `"subvoxel": true` e `"physics.collision_shape": "none" | "bounding_box" | "tight_aabb" | "exact"` em `blocks/*.json` (bloco piloto `mods/core/blocks/planta_filamento.json`), com round-trip preservado em `tools/vox-mod-studio/src/model.rs`.
+- **ABI WASM e persistência**: `COMPONENT_SUBVOXEL_RECIPE = "vox:subvoxel_recipe"` (`AbiSubvoxelRecipe`, `32 B`, align `8`) registrado em `wasm_ecs_runtime.rs` e preservado no `DormantVoxelStore` (`stateful_voxel.rs`).
+- **Frame Graph e telemetria**: passes `subvoxel_cull`, `subvoxel_hash_build`, `draw_subvoxels_opaque` (outside + inside) e `draw_subvoxels_translucent` (WBOIT sem depth attachment, clipando contra `depth_buffer`), zonas CPU `subvoxel_pool_sync`/`subvoxel_collider_sync` e tags GPU `82..89` (`SubvoxelCull`, `SubvoxelDrawOpaque`, `SubvoxelDrawTranslucent`, `SubvoxelHashBuild`).
+- **Validação e benchmark (`0.1.148`)**:
+  - `.\vox test --tracy subvoxel`: `14/14` aprovados.
+  - Replay `e2e_replay_s6_full_teardown.jsonl --validation --full-teardown`: `REPLAY_EXIT=0`, `0 VUIDs`, `0` warnings, `Vulkan instance destroyed successfully`, `tracing_memory_on_shutdown: untracked_frees ram=0 vram=0 vram_blocks=0`.
+  - Captura Tracy (`bin/debug/0.1.148/tracy/dynamic_subvoxels.tracy`, `dev+tracy`, validation off, `3409` frames, `95.683` zonas GPU): `fps_med = 147.1`, `median = 6.799 ms`, `mean = 8.546 ms`, `p95 = 17.869 ms`, `p99 = 21.643 ms`; overhead CPU inativo: `subvoxel_pool_sync` média `0.678 µs`, `subvoxel_collider_sync` média `2.297 µs`. (Baseline `after_water_optmization.tracy`: `fps_med = 141.5`, `median = 7.066 ms`, `mean = 7.442 ms`, `p95 = 10.923 ms`).

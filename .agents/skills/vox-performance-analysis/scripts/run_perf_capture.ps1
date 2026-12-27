@@ -194,6 +194,7 @@ try {
     Start-Sleep -Milliseconds 300
 
     $applicationArguments = @(
+        "--tracy",
         "--config", "`"$resolvedConfigPath`"",
         "--replay", "`"$resolvedReplayPath`"",
         "--exit-after-replay",

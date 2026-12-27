@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
+use vox_save::region_of_chunk;
 use vox_vpack::{
     BiomeStructureEntry, CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_WFC_EXTENT_XZ,
     NOISE_GRAPH_INVALID_ID, STRUCTURE_CELL_SIZE, STRUCTURE_EVENT_ON_BROKEN,
@@ -37,6 +38,7 @@ use crate::wasm_runtime::{
 };
 use crate::world_conditions::WorldConditionCatalog;
 use crate::world_edits::{ChunkEdits, WorldEditStore};
+use crate::world_regions::RegionCoordinate;
 
 pub const MAX_BFS_EXPANSIONS_PER_TICK: usize = 512;
 const LARGE_CELL_SIZE: i32 = 2 * MAX_WFC_EXTENT_XZ as i32;
@@ -843,6 +845,10 @@ impl MultiblockRegistry {
 
     pub(crate) fn restore_spawned_structures(&mut self, structures: &[SpawnedStructure]) {
         for &structure in structures {
+            let key = (structure.definition_index, structure.anchor);
+            if self.spawned_structures.contains_key(&key) {
+                continue;
+            }
             let (_, voxels) = self.emit_spawn_voxels(
                 structure.definition_index,
                 structure.anchor,
@@ -852,6 +858,31 @@ impl MultiblockRegistry {
             );
             self.track_spawned_structure(structure, MULTIBLOCK_HANDLE_INVALID, &voxels);
         }
+    }
+
+    pub(crate) fn extract_spawned_structures(
+        &mut self,
+        region: RegionCoordinate,
+    ) -> Vec<SpawnedStructure> {
+        let (extracted, inactive_keys): (Vec<SpawnedStructure>, Vec<Option<_>>) = self
+            .spawned_structures
+            .iter()
+            .filter(|(key, _)| region_of_chunk(voxel_chunk_and_index(key.1).0) == region)
+            .map(|(&key, entry)| {
+                let is_inactive = !self.is_handle_valid(entry.handle);
+                (entry.structure, is_inactive.then_some(key))
+            })
+            .unzip();
+        let inactive_keys: HashSet<_> = inactive_keys.into_iter().flatten().collect();
+        if !inactive_keys.is_empty() {
+            self.spawned_structures
+                .retain(|key, _| !inactive_keys.contains(key));
+            self.spawned_by_chunk.retain(|_, keys| {
+                keys.retain(|key| !inactive_keys.contains(key));
+                !keys.is_empty()
+            });
+        }
+        extracted
     }
 
     pub(crate) fn reactivate_spawned_structures(

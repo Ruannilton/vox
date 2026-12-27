@@ -1,0 +1,8 @@
+{
+  "name": "planta_filamento",
+  "subvoxel": true,
+  "physics": {
+    "collision_shape": "none",
+    "hittable": true
+  }
+}

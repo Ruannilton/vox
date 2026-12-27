@@ -213,6 +213,11 @@ impl ComponentRegistry {
             vox_mod_abi::COMPONENT_STRUCTURE_INSTANCE,
             false,
         );
+        registry.register_native::<crate::subvoxel_render::SubvoxelRecipe>(
+            world,
+            vox_mod_abi::COMPONENT_SUBVOXEL_RECIPE,
+            false,
+        );
         registry
     }
 

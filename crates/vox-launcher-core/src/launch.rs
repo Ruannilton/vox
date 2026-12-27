@@ -7,6 +7,7 @@ const DEFAULT_DEBUG_API_PORT: u64 = 8690;
 const DEFAULT_JOURNAL_VRAM_MIB: u64 = 64;
 const MAXIMUM_JOURNAL_VRAM_MIB: u64 = 4096;
 const JOURNAL_FLAG: &str = "--journal";
+const TRACY_FLAG: &str = "--tracy";
 
 const FLAG_CATALOG: &[FlagDescriptor] = &[
     FlagDescriptor {
@@ -80,6 +81,14 @@ const FLAG_CATALOG: &[FlagDescriptor] = &[
         debug_only: true,
         requires: Some(JOURNAL_FLAG),
         kind: FlagKind::Directory,
+    },
+    FlagDescriptor {
+        flag: TRACY_FLAG,
+        label: "Inicializar com o Tracy",
+        description: "Ativa a instrumentação do Tracy no jogo e abre o profiler se ele estiver disponível.",
+        debug_only: true,
+        requires: None,
+        kind: FlagKind::Toggle,
     },
 ];
 
@@ -184,6 +193,16 @@ impl LaunchSettings {
         }
     }
 
+    pub(crate) fn tracy_enabled(&self) -> bool {
+        FLAG_CATALOG
+            .iter()
+            .find(|descriptor| descriptor.flag == TRACY_FLAG)
+            .is_some_and(|descriptor| {
+                self.availability(descriptor) == FlagAvailability::Available
+                    && self.value(descriptor) == Some(&FlagValue::Enabled(true))
+            })
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -217,6 +236,7 @@ mod tests {
             ("--full-teardown", FlagValue::Enabled(true)),
             ("--no-async-compute", FlagValue::Enabled(true)),
             ("--validation", FlagValue::Enabled(true)),
+            ("--tracy", FlagValue::Enabled(true)),
             ("--desconhecida", FlagValue::Enabled(true)),
         ]
     }
@@ -238,6 +258,7 @@ mod tests {
                 "0",
                 "--journal-dir",
                 "saida",
+                "--tracy",
             ]
         );
     }
@@ -260,6 +281,17 @@ mod tests {
             ],
         );
         assert!(invalid.arguments().is_empty());
+    }
+
+    #[test]
+    fn launcher_launch_tracy_requires_debug_build() {
+        let debug_with_tracy = settings(GameBuild::Debug, &[("--tracy", FlagValue::Enabled(true))]);
+        assert!(debug_with_tracy.tracy_enabled());
+        let standard_with_tracy =
+            settings(GameBuild::Standard, &[("--tracy", FlagValue::Enabled(true))]);
+        assert!(!standard_with_tracy.tracy_enabled());
+        let debug_without_tracy = settings(GameBuild::Debug, &[]);
+        assert!(!debug_without_tracy.tracy_enabled());
     }
 
     #[test]

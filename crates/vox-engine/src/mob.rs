@@ -1,9 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy_ecs::prelude::{
     Commands, Component, Entity, Query, Res, ResMut, Resource, With, World,
 };
 use glam::Vec3;
+use vox_save::region_of_chunk;
 
 use crate::ecs::{FixedTimeAccumulator, FluidHandle, PreviousTransform, Transform, Velocity};
 use crate::physics::JUMP_HEIGHT_VOXELS;
@@ -19,6 +20,7 @@ use crate::voxel_fluid_worker::FluidBridge;
 use crate::voxel_mirror::MirrorPageState;
 use crate::voxel_types::{ChunkCoordinate, MAX_MOB_PROXY_INSTANCES, MobProxyInstance};
 use crate::wasm_ecs_runtime::MirrorHandle;
+use crate::world_regions::RegionCoordinate;
 
 pub const MOB_ACTION_IDLE: u8 = 0;
 pub const MOB_ACTION_WANDER: u8 = 1;
@@ -939,7 +941,9 @@ impl MobChunkIndex {
         world
             .resource_mut::<DormantEntityStore>()
             .chunks
-            .insert(chunk, records);
+            .entry(chunk)
+            .or_default()
+            .extend(records);
     }
 
     fn insert(&mut self, entity: Entity, position: Vec3) {
@@ -1183,6 +1187,39 @@ pub(crate) fn hydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) -
         insert_dynamic_components(world, entity, &record.dynamic_components);
     }
     hydrated
+}
+
+pub(crate) fn extract_mob_records(
+    world: &mut World,
+    region: RegionCoordinate,
+) -> Vec<DormantMobRecord> {
+    let mut index = MobChunkIndex::build(world);
+    let active_chunks: Vec<ChunkCoordinate> = index
+        .entities_by_chunk
+        .keys()
+        .copied()
+        .filter(|&chunk| region_of_chunk(chunk) == region)
+        .collect();
+    for chunk in active_chunks {
+        index.dehydrate_chunk(world, chunk);
+    }
+    let mut store = world.resource_mut::<DormantEntityStore>();
+    store
+        .awaiting_ground
+        .retain(|&chunk| region_of_chunk(chunk) != region);
+    let chunks: BTreeMap<ChunkCoordinate, Vec<DormantMobRecord>> = store
+        .chunks
+        .extract_if(|&chunk, _| region_of_chunk(chunk) == region)
+        .collect();
+    chunks.into_values().flatten().collect()
+}
+
+pub(crate) fn active_mob_regions(world: &mut World) -> HashSet<RegionCoordinate> {
+    MobChunkIndex::build(world)
+        .entities_by_chunk
+        .keys()
+        .map(|&chunk| region_of_chunk(chunk))
+        .collect()
 }
 
 pub(crate) fn capture_mob_records(world: &mut World) -> Vec<DormantMobRecord> {
