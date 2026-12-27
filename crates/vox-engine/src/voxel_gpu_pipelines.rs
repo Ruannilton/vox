@@ -839,7 +839,7 @@ fn create_subvoxel_translucent_pipeline(
     let oit_formats = [RT_OIT_ACCUM_FORMAT, RT_OIT_REVEAL_FORMAT];
     let mut rendering_info = vk::PipelineRenderingCreateInfo::default()
         .color_attachment_formats(&oit_formats)
-        .depth_attachment_format(gpu.depth_format);
+        .depth_attachment_format(vk::Format::UNDEFINED);
     let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dynamic_state =
         vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);

@@ -2405,6 +2405,344 @@ where
             }
         }
 
+        let subvoxel_instance_count = {
+            let voxel_gpu_ref = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+            if voxel_gpu_ref.subvoxel_cull_pipeline != vk::Pipeline::null() {
+                input
+                    .subvoxel_instances
+                    .len()
+                    .min(voxel_gpu_ref.subvoxel_gpu.max_instances as usize) as u32
+            } else {
+                0
+            }
+        };
+        let mut subvoxel_indirect_buf_opt = None;
+        let mut subvoxel_translucent_buf_opt = None;
+        if subvoxel_instance_count > 0 {
+            let voxel_gpu_ref = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+            let subvoxel_indirect_buf = graph.import_buffer(
+                "subvoxel_indirect_cmds",
+                voxel_gpu_ref.subvoxel_gpu.indirect_cmds.handle,
+                voxel_gpu_ref.subvoxel_gpu.indirect_cmds.size,
+                vk::PipelineStageFlags2::ALL_COMMANDS,
+            );
+            let subvoxel_outside_buf = graph.import_buffer(
+                "subvoxel_opaque_outside_items",
+                voxel_gpu_ref.subvoxel_gpu.opaque_outside_items.handle,
+                voxel_gpu_ref.subvoxel_gpu.opaque_outside_items.size,
+                vk::PipelineStageFlags2::ALL_COMMANDS,
+            );
+            let subvoxel_inside_buf = graph.import_buffer(
+                "subvoxel_opaque_inside_items",
+                voxel_gpu_ref.subvoxel_gpu.opaque_inside_items.handle,
+                voxel_gpu_ref.subvoxel_gpu.opaque_inside_items.size,
+                vk::PipelineStageFlags2::ALL_COMMANDS,
+            );
+            let subvoxel_translucent_buf = graph.import_buffer(
+                "subvoxel_translucent_items",
+                voxel_gpu_ref.subvoxel_gpu.translucent_items.handle,
+                voxel_gpu_ref.subvoxel_gpu.translucent_items.size,
+                vk::PipelineStageFlags2::ALL_COMMANDS,
+            );
+            let subvoxel_hash_buf = graph.import_buffer(
+                "subvoxel_hash_table",
+                voxel_gpu_ref.subvoxel_gpu.hash_table.handle,
+                voxel_gpu_ref.subvoxel_gpu.hash_table.size,
+                vk::PipelineStageFlags2::ALL_COMMANDS,
+            );
+            let hiz_pyramid_view_cull = input.voxel_hiz.pyramid_image.view;
+            let hiz_sampler_cull = input.voxel_hiz.minmax_sampler;
+            let hiz_globals_offset_cull = hiz_globals_offset;
+            let subvoxel_cull = graph.add_pass(
+                "subvoxel_cull",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    unsafe {
+                        device.cmd_bind_descriptor_sets(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            gpu.compute_pipeline_layout,
+                            0,
+                            &[voxel_gpu.descriptor_set],
+                            &dynamic_offsets,
+                        );
+                        device.cmd_push_constants(
+                            cmd,
+                            gpu.compute_pipeline_layout,
+                            vk::ShaderStageFlags::COMPUTE,
+                            0,
+                            bytemuck::bytes_of(&push_constants),
+                        );
+                    }
+                    if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
+                        let hiz_info = [vk::DescriptorImageInfo::default()
+                            .sampler(hiz_sampler_cull)
+                            .image_view(hiz_pyramid_view_cull)
+                            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+                        let hiz_g = [vk::DescriptorBufferInfo::default()
+                            .buffer(voxel_gpu.hiz_globals_ubo.handle)
+                            .offset(hiz_globals_offset_cull)
+                            .range(size_of::<HiZGlobals>() as vk::DeviceSize)];
+                        let rtg = [vk::DescriptorBufferInfo::default()
+                            .buffer(voxel_gpu.rt_globals_ubo.handle)
+                            .offset(rt_globals_offset)
+                            .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+                        let writes = [
+                            vk::WriteDescriptorSet::default()
+                                .dst_binding(FRAME_PUSH_BINDING_HIZ_PYRAMID)
+                                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                                .image_info(&hiz_info),
+                            vk::WriteDescriptorSet::default()
+                                .dst_binding(FRAME_PUSH_BINDING_HIZ_GLOBALS)
+                                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                                .buffer_info(&hiz_g),
+                            vk::WriteDescriptorSet::default()
+                                .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
+                                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                                .buffer_info(&rtg),
+                        ];
+                        push_descriptors(
+                            push_loader,
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            gpu.compute_pipeline_layout,
+                            1,
+                            &writes,
+                        );
+                    }
+                    let compute_barrier = vk::MemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                        .src_access_mask(vk::AccessFlags2::SHADER_WRITE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                        .dst_access_mask(
+                            vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE,
+                        );
+                    let barriers = [compute_barrier];
+                    let dep = vk::DependencyInfo::default().memory_barriers(&barriers);
+                    unsafe {
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            voxel_gpu.subvoxel_cull_reset_pipeline,
+                        );
+                        device.cmd_dispatch(cmd, 1, 1, 1);
+                        device.cmd_pipeline_barrier2(cmd, &dep);
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            voxel_gpu.subvoxel_cull_pipeline,
+                        );
+                        device.cmd_dispatch(cmd, subvoxel_instance_count.div_ceil(64), 1, 1);
+                        device.cmd_pipeline_barrier2(cmd, &dep);
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            voxel_gpu.subvoxel_cull_finalize_pipeline,
+                        );
+                        device.cmd_dispatch(cmd, 1, 1, 1);
+                    }
+                })),
+                false,
+                TELEMETRY_TAG_SUBVOXEL_CULL,
+            );
+            let subvoxel_indirect_buf =
+                graph.read_write(subvoxel_cull, subvoxel_indirect_buf, ResourceUsage::ComputeReadWrite);
+            let subvoxel_outside_buf =
+                graph.write(subvoxel_cull, subvoxel_outside_buf, ResourceUsage::ComputeWrite);
+            let subvoxel_inside_buf =
+                graph.write(subvoxel_cull, subvoxel_inside_buf, ResourceUsage::ComputeWrite);
+            let subvoxel_translucent_buf =
+                graph.write(subvoxel_cull, subvoxel_translucent_buf, ResourceUsage::ComputeWrite);
+
+            let hash_clear_groups =
+                (crate::voxel_types::SUBVOXEL_HASH_CAPACITY as u32).div_ceil(64);
+            let subvoxel_hash_build = graph.add_pass(
+                "subvoxel_hash_build",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    unsafe {
+                        device.cmd_bind_descriptor_sets(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            gpu.compute_pipeline_layout,
+                            0,
+                            &[voxel_gpu.descriptor_set],
+                            &dynamic_offsets,
+                        );
+                        device.cmd_push_constants(
+                            cmd,
+                            gpu.compute_pipeline_layout,
+                            vk::ShaderStageFlags::COMPUTE,
+                            0,
+                            bytemuck::bytes_of(&push_constants),
+                        );
+                    }
+                    if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
+                        let rtg = [vk::DescriptorBufferInfo::default()
+                            .buffer(voxel_gpu.rt_globals_ubo.handle)
+                            .offset(rt_globals_offset)
+                            .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+                        let writes = [vk::WriteDescriptorSet::default()
+                            .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
+                            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                            .buffer_info(&rtg)];
+                        push_descriptors(
+                            push_loader,
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            gpu.compute_pipeline_layout,
+                            1,
+                            &writes,
+                        );
+                    }
+                    let compute_barrier = vk::MemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                        .src_access_mask(vk::AccessFlags2::SHADER_WRITE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                        .dst_access_mask(
+                            vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE,
+                        );
+                    let barriers = [compute_barrier];
+                    let dep = vk::DependencyInfo::default().memory_barriers(&barriers);
+                    unsafe {
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            voxel_gpu.subvoxel_hash_clear_pipeline,
+                        );
+                        device.cmd_dispatch(cmd, hash_clear_groups, 1, 1);
+                        device.cmd_pipeline_barrier2(cmd, &dep);
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            voxel_gpu.subvoxel_hash_build_pipeline,
+                        );
+                        device.cmd_dispatch(cmd, subvoxel_instance_count.div_ceil(64), 1, 1);
+                    }
+                })),
+                false,
+                TELEMETRY_TAG_SUBVOXEL_HASH_BUILD,
+            );
+            let _ = graph.write(subvoxel_hash_build, subvoxel_hash_buf, ResourceUsage::ComputeWrite);
+
+            let draw_subvoxels_opaque = graph.add_graphics_pass(
+                "draw_subvoxels_opaque",
+                extent,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let viewports = [vk::Viewport::default()
+                        .width(extent.width as f32)
+                        .height(extent.height as f32)
+                        .min_depth(0.0)
+                        .max_depth(1.0)];
+                    let scissors = [vk::Rect2D::default()
+                        .offset(vk::Offset2D { x: 0, y: 0 })
+                        .extent(extent)];
+                    unsafe {
+                        device.cmd_set_viewport(cmd, 0, &viewports);
+                        device.cmd_set_scissor(cmd, 0, &scissors);
+                        device.cmd_bind_descriptor_sets(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            gpu.graphics_pipeline_layout,
+                            0,
+                            &[voxel_gpu.descriptor_set],
+                            &dynamic_offsets,
+                        );
+                        device.cmd_push_constants(
+                            cmd,
+                            gpu.graphics_pipeline_layout,
+                            vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+                            0,
+                            bytemuck::bytes_of(&push_constants),
+                        );
+                    }
+                    if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
+                        let rtg = [vk::DescriptorBufferInfo::default()
+                            .buffer(voxel_gpu.rt_globals_ubo.handle)
+                            .offset(rt_globals_offset)
+                            .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+                        let writes = [vk::WriteDescriptorSet::default()
+                            .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
+                            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                            .buffer_info(&rtg)];
+                        push_descriptors(
+                            push_loader,
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            gpu.graphics_pipeline_layout,
+                            1,
+                            &writes,
+                        );
+                    }
+                    unsafe {
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            voxel_gpu.subvoxel_opaque_outside_pipeline,
+                        );
+                        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+                            cmd,
+                            voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
+                            0,
+                            1,
+                            12,
+                        );
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            voxel_gpu.subvoxel_opaque_inside_pipeline,
+                        );
+                        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+                            cmd,
+                            voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
+                            12,
+                            1,
+                            12,
+                        );
+                    }
+                })),
+                false,
+                TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE,
+            );
+            let _ = graph.read(draw_subvoxels_opaque, subvoxel_indirect_buf, ResourceUsage::IndirectRead);
+            let _ = graph.read(draw_subvoxels_opaque, subvoxel_indirect_buf, ResourceUsage::MeshShaderRead);
+            let _ = graph.read(draw_subvoxels_opaque, subvoxel_outside_buf, ResourceUsage::MeshShaderRead);
+            let _ = graph.read(draw_subvoxels_opaque, subvoxel_inside_buf, ResourceUsage::MeshShaderRead);
+            guide_normal_block = graph.attach_color(
+                draw_subvoxels_opaque,
+                guide_normal_block,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+            albedo_roughness = graph.attach_color(
+                draw_subvoxels_opaque,
+                albedo_roughness,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+            depth_buffer = graph.attach_depth(
+                draw_subvoxels_opaque,
+                depth_buffer,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+
+            subvoxel_indirect_buf_opt = Some(subvoxel_indirect_buf);
+            subvoxel_translucent_buf_opt = Some(subvoxel_translucent_buf);
+        }
+
         if needs_light_grid
             && let (
                 Some(instances_handle),
@@ -4111,6 +4449,127 @@ where
                 draw_translucent,
                 grid_indices_handle,
                 ResourceUsage::FragmentRead,
+            );
+        }
+
+        if let (Some(subvoxel_indirect_buf), Some(subvoxel_translucent_buf)) =
+            (subvoxel_indirect_buf_opt, subvoxel_translucent_buf_opt)
+        {
+            let depth_for_subvoxel = depth_buffer;
+            let draw_subvoxels_translucent = graph.add_graphics_pass(
+                "draw_subvoxels_translucent",
+                extent,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let depth_view = fg.get_vk_image_view(depth_for_subvoxel);
+                    let viewports = [vk::Viewport::default()
+                        .width(extent.width as f32)
+                        .height(extent.height as f32)
+                        .min_depth(0.0)
+                        .max_depth(1.0)];
+                    let scissors = [vk::Rect2D::default()
+                        .offset(vk::Offset2D { x: 0, y: 0 })
+                        .extent(extent)];
+                    unsafe {
+                        device.cmd_set_viewport(cmd, 0, &viewports);
+                        device.cmd_set_scissor(cmd, 0, &scissors);
+                        device.cmd_bind_descriptor_sets(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            gpu.graphics_pipeline_layout,
+                            0,
+                            &[voxel_gpu.descriptor_set],
+                            &dynamic_offsets,
+                        );
+                        device.cmd_push_constants(
+                            cmd,
+                            gpu.graphics_pipeline_layout,
+                            vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+                            0,
+                            bytemuck::bytes_of(&push_constants),
+                        );
+                    }
+                    if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
+                        let depth_info = [vk::DescriptorImageInfo::default()
+                            .image_view(depth_view)
+                            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+                        let rtg = [vk::DescriptorBufferInfo::default()
+                            .buffer(voxel_gpu.rt_globals_ubo.handle)
+                            .offset(rt_globals_offset)
+                            .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+                        let writes = [
+                            vk::WriteDescriptorSet::default()
+                                .dst_binding(FRAME_PUSH_BINDING_DEPTH)
+                                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                                .image_info(&depth_info),
+                            vk::WriteDescriptorSet::default()
+                                .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
+                                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                                .buffer_info(&rtg),
+                        ];
+                        push_descriptors(
+                            push_loader,
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            gpu.graphics_pipeline_layout,
+                            1,
+                            &writes,
+                        );
+                    }
+                    unsafe {
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            voxel_gpu.subvoxel_translucent_pipeline,
+                        );
+                        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+                            cmd,
+                            voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
+                            24,
+                            1,
+                            12,
+                        );
+                    }
+                })),
+                false,
+                TELEMETRY_TAG_SUBVOXEL_DRAW_TRANSLUCENT,
+            );
+            oit_accum = graph.attach_color(
+                draw_subvoxels_translucent,
+                oit_accum,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+            oit_reveal = graph.attach_color(
+                draw_subvoxels_translucent,
+                oit_reveal,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+            let _ = graph.read(
+                draw_subvoxels_translucent,
+                depth_for_subvoxel,
+                ResourceUsage::FragmentRead,
+            );
+            let _ = graph.read(
+                draw_subvoxels_translucent,
+                subvoxel_indirect_buf,
+                ResourceUsage::IndirectRead,
+            );
+            let _ = graph.read(
+                draw_subvoxels_translucent,
+                subvoxel_indirect_buf,
+                ResourceUsage::MeshShaderRead,
+            );
+            let _ = graph.read(
+                draw_subvoxels_translucent,
+                subvoxel_translucent_buf,
+                ResourceUsage::MeshShaderRead,
             );
         }
 

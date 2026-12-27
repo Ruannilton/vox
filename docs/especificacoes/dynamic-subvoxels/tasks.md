@@ -6,8 +6,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: antigravity/dynamic-subvoxels
-- **Atualizado em**: 2026-12-27 00:17
-- **Próximo passo**: Finalizar nós de passe no render_graph_bridge.rs (subvoxel_cull, subvoxel_hash_build, draw_subvoxels_opaque, draw_subvoxels_translucent) e seguir para Fase 5 (SUBV-12..SUBV-13).
+- **Atualizado em**: 2026-12-27 00:34
+- **Próximo passo**: Fase 6 — SUBV-14 (API WASM/ECS, planta piloto em mods/core/, persistência vox-save) e SUBV-15 (validação integrada, 0 VUIDs, untracked_frees = 0, captura Tracy e docs).
 - **Bloqueios e achados**: —
 
 ## Regras de Execução
@@ -87,7 +87,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
       - Fragment `shade_subvoxel_opaque_outside` (com `SV_DepthLessEqual` em Reversed-Z) e `shade_subvoxel_opaque_inside` (sem depth conservador), chamando `subvoxel_dda_opaque`, gravando `guide_normal_block` (`block_id` real + normal octaédrica) e `albedo_roughness` (RGB565 linear + roughness do `BlockDefinition`).
   - **Validação**: `.\vox build` e `spirv-val --target-env vulkan1.4 bin\subvoxel.spv`.
 
-- [ ] **SUBV-09 — Integrar pipelines e passes opacos no `vox-framegraph` e ajustar `render.slang`**
+- [x] **SUBV-09 — Integrar pipelines e passes opacos no `vox-framegraph` e ajustar `render.slang`**
   - **Depende de**: `SUBV-06`, `SUBV-08`
   - **Escopo**:
     - `crates/vox-engine/src/voxel_gpu_pipelines.rs`: criar `subvoxel_cull_pipeline`, `subvoxel_opaque_outside_pipeline` (`CullMode::BACK`, Reversed-Z `CompareOp::GREATER`) e `subvoxel_opaque_inside_pipeline` (`CullMode::FRONT`, `CompareOp::GREATER`); destruir em teardown.
@@ -99,14 +99,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 4 — Transparência 4-bit (WBOIT) e Sombras / Wavefront PT
 
-- [ ] **SUBV-10 — Implementar passe translúcido `draw_subvoxels_translucent` integrado ao WBOIT**
+- [x] **SUBV-10 — Implementar passe translúcido `draw_subvoxels_translucent` integrado ao WBOIT**
   - **Depende de**: `SUBV-09`
   - **Escopo**:
     - `src/assets/shaders/subvoxel.slang`: adicionar fragment `shade_subvoxel_translucent` lendo `depth_image` para limitar `t_max` ao primeiro hit opaco, executando `subvoxel_dda_translucent_accumulate` front-to-back para subvoxels `1 <= alpha <= 14`, sombreando via `shade_translucent_surface` e escrevendo `WboitOutput` (`oit_accum`, `oit_reveal`).
     - `crates/vox-engine/src/voxel_gpu_pipelines.rs` e `render_graph_bridge.rs`: criar pipeline translúcido WBOIT (sem depth write, `depth_test_enable = false` pois o fragment clipa contra `depth_image` + `CullMode::FRONT` para funcionar fora e dentro da AABB) e despachar no passe translúcido com zona GPU Tracy `SubvoxelDrawTranslucent`.
   - **Validação**: `.\vox build` e `spirv-val --target-env vulkan1.4 bin\subvoxel.spv`.
 
-- [ ] **SUBV-11 — Integrar tabela hash espacial GPU e DDA `16³` em sombras e Wavefront PT**
+- [x] **SUBV-11 — Integrar tabela hash espacial GPU e DDA `16³` em sombras e Wavefront PT**
   - **Depende de**: `SUBV-09`
   - **Escopo**:
     - `src/assets/shaders/subvoxel.slang`: adicionar compute `subvoxel_hash_clear` e `subvoxel_hash_build` preenchendo `SubvoxelHashEntry` (`world_voxel → shape_slot + rot`) para instâncias no raio de RT/sombras.
@@ -118,7 +118,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 5 — Colisão Dual (`rapier3d`), Mira Precisa e Quebra Integral
 
-- [ ] **SUBV-12 — Implementar colisão configurável (`None`, `BoundingBox`, `TightAabb`, `Exact`) no `PhysicsWorld`**
+- [x] **SUBV-12 — Implementar colisão configurável (`None`, `BoundingBox`, `TightAabb`, `Exact`) no `PhysicsWorld`**
   - **Depende de**: `SUBV-01`, `SUBV-03`, `SUBV-06`
   - **Escopo**:
     - `crates/vox-engine/src/physics_world.rs`: criar `SubvoxelColliderCache` com cache de `SharedShape` por `SubvoxelShapeId` (evitando duplicar geometria `ColliderBuilder::voxels(Vector::splat(1.0 / 16.0), &surface_coords)` entre instâncias com mesmo shape), restrito à bolha de simulação e limitado por `exact_collider_rebuild_budget` por frame (zona Tracy `subvoxel_collider_sync`).
@@ -126,7 +126,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
     - Escrever testes unitários verificando colisão de corpo dinâmico e `KinematicCharacterController` nos modos `BoundingBox`, `TightAabb` e `Exact`.
   - **Validação**: `vox test physics_world`.
 
-- [ ] **SUBV-13 — Implementar raycast DDA `16³` CPU e quebra integral via E1**
+- [x] **SUBV-13 — Implementar raycast DDA `16³` CPU e quebra integral via E1**
   - **Depende de**: `SUBV-06`, `SUBV-12`
   - **Escopo**:
     - `crates/vox-engine/src/physics.rs`: em `physics_raycast_with_mirror`, quando o raio entra num voxel `SUBVOXEL` com modo `Exact` ou `TightAabb`, testar contra o mini-DDA `16³` CPU sobre `occupancy` (`512 B`, respeitando `rotation_yaw`); se errar todos os subvoxels internos, continuar atravessando o voxel; se acertar, retornar `PhysicsRayHit` do voxel inteiro `[x, y, z]` com a normal da face atingida.

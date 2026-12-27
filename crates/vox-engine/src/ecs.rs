@@ -397,6 +397,7 @@ impl EcsWorld {
         world.insert_resource(crate::subvoxel_render::SubvoxelGeneratorRegistry::default());
         world.insert_resource(crate::subvoxel_render::SubvoxelWorldIndex::default());
         world.insert_resource(crate::subvoxel_render::SubvoxelRenderBuffer::default());
+        world.insert_resource(crate::physics_world::SubvoxelColliderCache::default());
         let component_registry = ComponentRegistry::with_native_components(&mut world);
         world.insert_resource(component_registry);
 
