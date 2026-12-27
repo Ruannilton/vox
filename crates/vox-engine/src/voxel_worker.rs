@@ -310,6 +310,7 @@ fn worker_service_frame(
     }
 
     service_hydrology(shared, handles, state, camera_chunk);
+    service_large_areas(shared, state);
 
     if let Some(vegetation) = &mut state.vegetation {
         let settled_water = state
@@ -326,6 +327,7 @@ fn worker_service_frame(
                     .hydrology
                     .as_ref()
                     .is_none_or(|hydrology| hydrology.is_water_ready(coordinate))
+                    && state.large_areas.is_ready(&shared.multiblock, coordinate)
             },
         );
         for coordinate in vegetation.take_dirty_coarse() {
@@ -366,7 +368,10 @@ fn worker_service_frame(
             camera_chunk,
             &state.world_edits,
             state.vegetation.as_mut(),
-            |coordinate| is_terrain_ready(state.hydrology.as_ref(), coordinate),
+            |coordinate| {
+                is_terrain_ready(state.hydrology.as_ref(), coordinate)
+                    && state.large_areas.is_ready(&shared.multiblock, coordinate)
+            },
         );
     }
 
@@ -678,6 +683,7 @@ fn streaming_cursor_advance(
         if distance_squared <= generation_radius_squared
             && !state.active_chunks.contains_key(&coordinate)
             && is_terrain_ready(state.hydrology.as_ref(), coordinate)
+            && state.large_areas.is_ready(&shared.multiblock, coordinate)
         {
             if let Some(slot) = state.free_storage_slots.pop() {
                 state.slot_generations[slot as usize] =
@@ -808,6 +814,17 @@ fn service_hydrology(
     if (change.has_new_terrain || change.has_new_water)
         && let Some(vegetation) = &mut state.vegetation
     {
+        vegetation.restart();
+    }
+}
+
+fn service_large_areas(shared: &VoxelEngineShared, state: &mut WorkerState) {
+    if !state.large_areas.collect(&shared.multiblock) {
+        return;
+    }
+    state.streaming_cursor.position = 0;
+    state.coarse_lod.restart_streaming();
+    if let Some(vegetation) = &mut state.vegetation {
         vegetation.restart();
     }
 }

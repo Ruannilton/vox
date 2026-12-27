@@ -773,7 +773,7 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Profundidade (`water_depth`)**: a CPU filtra as candidatas ao receber a área (`restrict_to_water`), com o nível de `GeneratedWater` coluna a coluna. Nenhuma área é pedida antes de a água da região em volta assentar (`water_settlement`). Planta não sólida colocada em chunk pronto não acorda a simulação de fluidos.
 - **Editor**: aba `Vegetação` do Mod Studio (`vegetation_model.rs`, `vegetation_rules.rs`, `vegetation_preview.rs`). Uma faixa nova do formato entra em `VEGETATION_RANGE_FIELDS`; formulário, gravação e validação saem dessa tabela. Com `VOX_VEGETATION_MAPS=<pasta>`, o teste `every_core_species_grows_somewhere_in_its_map` grava o mapa de cada espécie em PNG.
 - **Simulação**: `python tools/sim/vegetation_sim.py` compara a decisão local com a escolha gulosa do mundo inteiro.
-- **Medição (Tracy)**: `vegetation_update`, `vegetation_resolve`, `vegetation_submit`, `vegetation_collect`, `vegetation_apply`, `vegetation_compose`, `vegetation_stage` e `vegetation_pipeline_create`.
+- **Medição (Tracy)**: `vegetation_update`, `vegetation_resolve`, `vegetation_submit`, `vegetation_collect`, `vegetation_apply`, `vegetation_compose`, `vegetation_stage` e `vegetation_pipeline_create`. As masmorras aparecem em `large_area_build`, na thread `vox-large-areas`.
 
 ---
 

@@ -21,6 +21,7 @@ use crate::voxel_hydrology_stream::{GeneratedTerrain, HydrologyStream, spawn_hyd
 use crate::voxel_hydrology_window::{RegionTileTable, WorkerHydrology};
 use crate::voxel_lod::CoarseLodManager;
 use crate::voxel_mirror::{MirrorManager, VoxelSample};
+use crate::voxel_large_areas::LargeAreaStream;
 use crate::voxel_multiblock::{MultiblockAssetsView, MultiblockRegistry};
 use crate::voxel_types::{
     CHUNK_SIZE, ChunkCoordinate, ChunkGenerationJob, CoarseGenerationJob, CoarseStampJob,
@@ -332,6 +333,7 @@ pub(crate) struct WorkerState {
     pub(crate) world_edits: WorldEditStore,
     pub(crate) vegetation: Option<VegetationManager>,
     pub(crate) hydrology: Option<WorkerHydrology>,
+    pub(crate) large_areas: LargeAreaStream,
 }
 
 pub struct VoxelEngine {
@@ -522,6 +524,9 @@ impl VoxelEngine {
             WorkerHydrology::new(Arc::clone(stream), table)
         });
 
+        let area_shared = Arc::clone(&shared);
+        let large_areas = LargeAreaStream::spawn(move || worker_wake(&area_shared));
+
         let worker_state = WorkerState {
             config: config.clone(),
             active_chunks: HashMap::new(),
@@ -563,6 +568,7 @@ impl VoxelEngine {
             world_edits: initial_edits.store,
             vegetation,
             hydrology: worker_hydrology,
+            large_areas,
         };
 
         let worker_shared = Arc::clone(&shared);
