@@ -344,8 +344,10 @@ pub struct RtGlobals {
     pub fluid_globals_address: u64,
     pub sky_exposure_address: u64,
     pub subvoxel_globals_address: u64,
-    pub subvoxel_reserved: u64,
+    pub di_tile_activity_address: u64,
 }
+
+pub const DIRECT_TILE_SIZE: u32 = 8;
 
 pub const WF_COUNTERS_BYTES: u64 = 64;
 pub const WF_RAY_DISPATCH_OFFSET: u64 = 16;

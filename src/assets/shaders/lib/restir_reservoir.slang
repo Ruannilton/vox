@@ -14,6 +14,16 @@ static const uint  ENTITY_LIGHT_SPATIAL_SAMPLES  = 3u;
 static const float ENTITY_LIGHT_SPATIAL_RADIUS   = 10.0;
 static const float ENTITY_LIGHT_WEIGHT_CLAMP     = 10.0;
 static const float ENTITY_LIGHT_RADIANCE_CLAMP   = 16.0;
+static const uint  DIRECT_TILE_SIZE              = 8u;
+static const uint  DIRECT_TILE_HAS_RESERVOIR     = 1u << 0u;
+static const uint  DIRECT_TILE_HAS_RADIANCE      = 1u << 1u;
+static const int   DIRECT_TILE_SPATIAL_REACH     = 2;
+static const int   DIRECT_TILE_FILTER_REACH      = 1;
+
+// bits 0..29 = ponto da amostra | bit 30 = luz ocluída neste pixel e quadro | bit 31 = luz visível neste pixel e quadro
+static const uint  PACKED_SAMPLE_POINT_MASK      = 0x3FFFFFFFu;
+static const uint  PACKED_SAMPLE_OCCLUDED        = 1u << 30u;
+static const uint  PACKED_SAMPLE_VISIBLE         = 1u << 31u;
 
 struct UnpackedReservoir {
     uint  stable_id;
@@ -21,6 +31,7 @@ struct UnpackedReservoir {
     uint  confidence_m;
     uint  age;
     uint  packed_sample;
+    uint  tested_visibility;
 };
 
 uint hash_world_voxel(int3 world_voxel) {
@@ -154,6 +165,24 @@ bool compute_light_cell_bounds(LightInstance instance, out int3 cell_min, out in
     return true;
 }
 
+uint direct_tile_index(int2 tile) {
+    uint tiles_per_row = (light_globals.viewport_and_frame.x + DIRECT_TILE_SIZE - 1u) / DIRECT_TILE_SIZE;
+    return uint(tile.y) * tiles_per_row + uint(tile.x);
+}
+
+uint direct_tile_activity_near(int2 tile, int reach, uint lane) {
+    int side = reach * 2 + 1;
+    if (lane >= uint(side * side)) {
+        return 0u;
+    }
+    int2 neighbor = tile + int2(int(lane) % side, int(lane) / side) - reach;
+    int2 tile_count = (int2(light_globals.viewport_and_frame.xy) + int(DIRECT_TILE_SIZE) - 1) / int(DIRECT_TILE_SIZE);
+    if (any(neighbor < 0) || any(neighbor >= tile_count)) {
+        return 0u;
+    }
+    return entity_di_tile_activity_ptr()[direct_tile_index(neighbor)];
+}
+
 uint4 read_previous_reservoir(uint pixel_linear) {
     if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG) == 0u) {
         return entity_di_reservoirs_a_ptr()[pixel_linear];
@@ -182,7 +211,8 @@ UnpackedReservoir unpack_reservoir(uint4 raw) {
     result.weight_y = asfloat(raw.y);
     result.confidence_m = raw.z & 0xFFFFu;
     result.age = (raw.z >> 16u) & 0xFFFFu;
-    result.packed_sample = raw.w;
+    result.packed_sample = raw.w & PACKED_SAMPLE_POINT_MASK;
+    result.tested_visibility = raw.w & ~PACKED_SAMPLE_POINT_MASK;
     if (!isfinite(result.weight_y) || result.weight_y < 0.0) {
         result.weight_y = 0.0;
     }

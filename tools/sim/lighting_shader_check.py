@@ -303,8 +303,8 @@ class Scene:
                 "voxel": np.floor(position).astype(int),
             })
 
-    def lights(self, frame, torch):
-        lights = list(self.placed_lights)
+    def lights(self, frame, torch, placed_count):
+        lights = list(self.placed_lights[:placed_count])
         if torch:
             lights.insert(0, {
                 "position": self.cameras[frame][0] - np.array([0, 0.25, 0]), "range": 14.0, "color": (4.5, 3.0, 1.5),
@@ -376,8 +376,9 @@ def trace_guides(harness, scene, frame):
 
 
 class Renderer:
-    def __init__(self, harness, scene, guides, torch, reduced=False):
+    def __init__(self, harness, scene, guides, torch, reduced=False, placed_count=12):
         self.harness, self.scene, self.torch, self.reduced = harness, scene, torch, reduced
+        self.placed_count = placed_count
         self.guides = [
             (harness.texture(depth, spy.Format.r32_float), harness.texture(guide, spy.Format.r32_uint))
             for depth, guide in guides
@@ -402,7 +403,7 @@ class Renderer:
         previous = max(frame - 1, 0)
         eye, projection = self.scene.cameras[frame]
         previous_eye, previous_projection = self.scene.cameras[previous]
-        instances, table, headers, indices, state = light_buffers(self.scene.lights(frame, self.torch(frame)))
+        instances, table, headers, indices, state = light_buffers(self.scene.lights(frame, self.torch(frame), self.placed_count))
         create = self.harness.buffer
         flags = 1 | (8 if frame else 0) | (16 if frame & 1 else 0) | (32 if self.reduced else 0)
         self.light_state = create(state, 4)
@@ -451,6 +452,15 @@ class Renderer:
         return self.images["direct_filtered_image"].to_numpy()[..., :3]
 
 
+    def direct_savings(self, frame):
+        if "di_tile_activity_address" not in self.harness.global_fields():
+            return ""
+        tiles = self.tile_activity.to_numpy().view(np.uint32)[: WIDTH // 8 * (HEIGHT // 8)]
+        current = self.reservoirs[0 if frame & 1 else 1].to_numpy().view(np.uint32).reshape(-1, 4)
+        known = (current[:, 0] != 0) & (current[:, 3] >> 30 != 0)
+        return (f", blocos com reservatorio {float((tiles & 1).mean()):.1%}, com luz {float((tiles >> 1 & 1).mean()):.1%}, "
+                f"raio ja testado em {known.sum() / max((current[:, 0] != 0).sum(), 1):.1%} das amostras")
+
     def indirect(self, spatial_queue):
         half_pixels = WIDTH // 2 * HEIGHT
         self.harness.clear(self.counters)
@@ -488,8 +498,8 @@ def check_indirect(baseline, candidate, scene, guides, reduced, tolerance):
     assert worst <= tolerance, worst
 
 
-def check_direct(baseline, candidate, scene, guides, torch, tolerance):
-    renderers = [Renderer(harness, scene, guides, torch) for harness in (baseline, candidate)]
+def check_direct(baseline, candidate, scene, guides, torch, placed_count, tolerance):
+    renderers = [Renderer(harness, scene, guides, torch, placed_count=placed_count) for harness in (baseline, candidate)]
     worst = 0.0
     for frame in range(len(guides)):
         images = []
@@ -499,7 +509,8 @@ def check_direct(baseline, candidate, scene, guides, torch, tolerance):
         difference = np.abs(images[0] - images[1])
         worst = max(worst, float(difference.max()))
         print(f"luz direta quadro {frame}: iluminados {float((images[0].sum(-1) > 0).mean()):.1%}, "
-              f"media {images[0].mean():.4f}, diferenca maxima {difference.max():.2e}, media {difference.mean():.2e}")
+              f"media {images[0].mean():.4f}, diferenca maxima {difference.max():.2e}, media {difference.mean():.2e}"
+              f"{renderers[1].direct_savings(frame)}")
     assert worst <= tolerance, worst
 
 
@@ -567,8 +578,10 @@ def main():
         check_rays(baseline, candidate, world, arguments.rays)
         scene = Scene(world, arguments.frames)
         guides = [trace_guides(baseline, scene, frame) for frame in range(arguments.frames)]
-        for torch in (lambda frame: True, lambda frame: False, lambda frame: frame < arguments.frames // 2):
-            check_direct(baseline, candidate, scene, guides, torch, arguments.tolerance)
+        half = arguments.frames // 2
+        for torch, placed_count in ((lambda frame: True, 12), (lambda frame: True, 0), (lambda frame: False, 2),
+                                    (lambda frame: frame < half, 1)):
+            check_direct(baseline, candidate, scene, guides, torch, placed_count, arguments.tolerance)
         for reduced in (False, True):
             check_indirect(baseline, candidate, scene, guides, reduced, arguments.tolerance)
     print("OK")

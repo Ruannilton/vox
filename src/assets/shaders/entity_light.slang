@@ -5,6 +5,14 @@ import lib.restir_reservoir;
 
 groupshared uint shared_chunk_slot;
 groupshared uint shared_emitter_summary;
+groupshared uint shared_tile_nearby;
+groupshared uint shared_tile_result;
+
+uint trace_light_visibility(float3 ray_origin, float3 direction, float ray_limit, int3 own_voxel, int3 emitter_voxel) {
+    return trace_occluded_emitter(ray_origin, direction, ray_limit, own_voxel, emitter_voxel)
+        ? PACKED_SAMPLE_OCCLUDED
+        : PACKED_SAMPLE_VISIBLE;
+}
 
 void sample_initial_cell_candidate(
     int cell_index,
@@ -17,8 +25,10 @@ void sample_initial_cell_candidate(
     out uint out_stable_id,
     out uint out_packed_sample,
     out float out_p_hat,
-    out float out_initial_weight_y
+    out float out_initial_weight_y,
+    out uint out_tested_visibility
 ) {
+    out_tested_visibility = 0u;
     out_stable_id = 0u;
     out_packed_sample = 0u;
     out_p_hat = 0.0;
@@ -101,8 +111,11 @@ void sample_initial_cell_candidate(
         (light_globals.counts.z & RENDER_FLAG_ENTITY_SHADOWS) != 0u &&
         (chosen_flags & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
         float ray_limit = min(max(chosen_distance - 0.02, 0.0), light_globals.params.x);
-        if (ray_limit > 0.02 &&
-            trace_occluded_emitter(ray_origin, chosen_direction, ray_limit, own_voxel, chosen_emitter_voxel)) {
+        if (ray_limit > 0.02) {
+            out_tested_visibility = trace_light_visibility(
+                ray_origin, chosen_direction, ray_limit, own_voxel, chosen_emitter_voxel);
+        }
+        if (out_tested_visibility == PACKED_SAMPLE_OCCLUDED) {
             out_initial_weight_y *= 1.0 - shadow_fade;
             if (out_initial_weight_y <= 1e-6) {
                 out_initial_weight_y = 0.0;
@@ -128,6 +141,7 @@ bool try_temporal_reservoir_reuse(
     inout float out_p_hat,
     inout uint out_confidence_m,
     inout uint out_age,
+    inout uint tested_visibility,
     inout float combined_weight_sum,
     out float out_final_weight_y
 ) {
@@ -204,14 +218,19 @@ bool try_temporal_reservoir_reuse(
     float p_hat_temporal = entity_light_luminance(temporal_radiance);
     bool validate_ray = ((frame_tick + uint(pixel.x) * 3u + uint(pixel.y) * 5u) & 3u) == 0u ||
         temporal.weight_y > 5.0;
+    bool already_tested = temporal.stable_id == out_stable_id && temporal.packed_sample == out_packed_sample;
+    uint temporal_visibility = already_tested ? tested_visibility : 0u;
     if (p_hat_temporal > 0.0 &&
         validate_ray &&
         shadow_fade > 0.0 &&
         (light_globals.counts.z & RENDER_FLAG_ENTITY_SHADOWS) != 0u &&
         (moved_instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
         float ray_limit = min(max(temporal_distance - 0.02, 0.0), light_globals.params.x);
-        if (ray_limit > 0.02 &&
-            trace_occluded_emitter(ray_origin, temporal_direction, ray_limit, own_voxel, moved_instance.emitter_voxel)) {
+        if (ray_limit > 0.02 && temporal_visibility == 0u) {
+            temporal_visibility = trace_light_visibility(
+                ray_origin, temporal_direction, ray_limit, own_voxel, moved_instance.emitter_voxel);
+        }
+        if (temporal_visibility == PACKED_SAMPLE_OCCLUDED) {
             p_hat_temporal *= 1.0 - shadow_fade;
         }
     }
@@ -228,6 +247,7 @@ bool try_temporal_reservoir_reuse(
         out_packed_sample = temporal.packed_sample;
         out_p_hat = p_hat_temporal;
         out_age = temporal.age + 1u;
+        tested_visibility = temporal_visibility;
     }
     out_final_weight_y = out_p_hat > 1e-8
         ? (combined_weight_sum / (float(total_m) * out_p_hat))
@@ -594,14 +614,11 @@ void light_grid_scatter(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     }
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    int2 pixel = int2(dispatch_thread_id.xy);
+bool write_initial_reservoir(int2 pixel) {
     uint viewport_width = light_globals.viewport_and_frame.x;
     uint viewport_height = light_globals.viewport_and_frame.y;
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) {
-        return;
+        return false;
     }
 
     uint pixel_linear = uint(pixel.y) * viewport_width + uint(pixel.x);
@@ -612,7 +629,7 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
         write_current_reservoir(pixel_linear, uint4(0u, 0u, 0u, 0u));
         direct_radiance_image[pixel] = float4(0.0);
         direct_filtered_image[pixel] = float4(0.0);
-        return;
+        return false;
     }
 
     uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
@@ -623,7 +640,7 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
         write_current_reservoir(pixel_linear, uint4(0u, 0u, 0u, 0u));
         direct_radiance_image[pixel] = float4(0.0);
         direct_filtered_image[pixel] = float4(0.0);
-        return;
+        return false;
     }
 
     float2 viewport_size = float2(float(viewport_width), float(viewport_height));
@@ -640,7 +657,12 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
         evaluate_fallback_topk(cell_index, surface_position, surface_normal, ray_origin, shadow_fade, own_voxel, fallback_radiance);
         write_current_reservoir(pixel_linear, uint4(0u, 0u, 0u, 0u));
         direct_filtered_image[pixel] = float4(fallback_radiance, 1.0);
-        return;
+        return false;
+    }
+
+    if (cell_index >= 0 && entity_light_grid_headers_ptr()[uint(cell_index)].y == 0u) {
+        write_current_reservoir(pixel_linear, pack_reservoir(0u, 0.0, 1u, 0u, 0u));
+        return false;
     }
 
     uint frame_tick = light_globals.viewport_and_frame.z;
@@ -650,6 +672,7 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
     uint chosen_packed_sample;
     float chosen_p_hat;
     float initial_weight_y;
+    uint tested_visibility;
     sample_initial_cell_candidate(
         cell_index,
         surface_position,
@@ -661,7 +684,8 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
         chosen_stable_id,
         chosen_packed_sample,
         chosen_p_hat,
-        initial_weight_y);
+        initial_weight_y,
+        tested_visibility);
 
     uint out_stable_id = chosen_stable_id;
     uint out_packed_sample = chosen_packed_sample;
@@ -687,35 +711,34 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
             out_p_hat,
             out_confidence_m,
             out_age,
+            tested_visibility,
             combined_weight_sum,
             temporal_weight_y)) {
         write_current_reservoir(
             pixel_linear,
-            pack_reservoir(out_stable_id, temporal_weight_y, out_confidence_m, out_age, out_packed_sample));
-        return;
+            pack_reservoir(out_stable_id, temporal_weight_y, out_confidence_m, out_age, out_packed_sample | tested_visibility));
+        return temporal_weight_y > 0.0;
     }
 
     float final_weight_y = out_p_hat > 1e-8 ? (combined_weight_sum / out_p_hat) : 0.0;
     write_current_reservoir(
         pixel_linear,
-        pack_reservoir(out_stable_id, final_weight_y, out_confidence_m, out_age, out_packed_sample));
+        pack_reservoir(out_stable_id, final_weight_y, out_confidence_m, out_age, out_packed_sample | tested_visibility));
+    return final_weight_y > 0.0;
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    int2 pixel = int2(dispatch_thread_id.xy);
+bool write_spatial_radiance(int2 pixel) {
     uint viewport_width = light_globals.viewport_and_frame.x;
     uint viewport_height = light_globals.viewport_and_frame.y;
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) {
-        return;
+        return false;
     }
 
     uint* light_state = entity_light_state_ptr();
     uint frame_slot = light_globals.viewport_and_frame.w;
     uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
     if (min(light_state[state_base + 0u], light_globals.counts.w) == 0u) {
-        return;
+        return false;
     }
 
     uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
@@ -724,7 +747,7 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     unpack_guide_normal_block(packed_guide, surface_normal, block_id);
     if (block_id == 0u) {
         direct_radiance_image[pixel] = float4(0.0);
-        return;
+        return false;
     }
 
     float2 viewport_size = float2(float(viewport_width), float(viewport_height));
@@ -890,8 +913,14 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                 (light_globals.counts.z & RENDER_FLAG_ENTITY_SHADOWS) != 0u &&
                 (winner.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
                 float ray_limit = min(max(winner_distance - 0.02, 0.0), light_globals.params.x);
-                if (ray_limit > 0.02 &&
-                    trace_occluded_emitter(spatial_ray_origin, winner_direction, ray_limit, own_voxel, winner.emitter_voxel)) {
+                bool already_tested = chosen_stable_id == center_reservoir.stable_id
+                    && chosen_packed_sample == center_reservoir.packed_sample;
+                uint winner_visibility = already_tested ? center_reservoir.tested_visibility : 0u;
+                if (ray_limit > 0.02 && winner_visibility == 0u) {
+                    winner_visibility = trace_light_visibility(
+                        spatial_ray_origin, winner_direction, ray_limit, own_voxel, winner.emitter_voxel);
+                }
+                if (winner_visibility == PACKED_SAMPLE_OCCLUDED) {
                     visibility = 1.0 - shadow_fade;
                 }
             }
@@ -900,22 +929,98 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     }
 
     direct_radiance_image[pixel] = float4(output_radiance, 1.0);
+    return any(output_radiance > 0.0);
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void light_direct_atrous_1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    atrous_filter_direct(int2(dispatch_thread_id.xy), 1, true);
+void light_direct_initial_temporal(
+    uint3 dispatch_thread_id : SV_DispatchThreadID,
+    uint3 group_id : SV_GroupID,
+    uint  group_index : SV_GroupIndex
+) {
+    if (group_index == 0u) {
+        shared_tile_result = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (write_initial_reservoir(int2(dispatch_thread_id.xy))) {
+        InterlockedOr(shared_tile_result, DIRECT_TILE_HAS_RESERVOIR);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (group_index == 0u) {
+        entity_di_tile_activity_ptr()[direct_tile_index(int2(group_id.xy))] = shared_tile_result;
+    }
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void light_direct_atrous_2(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    atrous_filter_direct(int2(dispatch_thread_id.xy), 2, false);
+void light_direct_spatial(
+    uint3 dispatch_thread_id : SV_DispatchThreadID,
+    uint3 group_id : SV_GroupID,
+    uint  group_index : SV_GroupIndex
+) {
+    if (group_index == 0u) {
+        shared_tile_nearby = 0u;
+        shared_tile_result = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    InterlockedOr(shared_tile_nearby, direct_tile_activity_near(int2(group_id.xy), DIRECT_TILE_SPATIAL_REACH, group_index));
+    GroupMemoryBarrierWithGroupSync();
+    if ((shared_tile_nearby & DIRECT_TILE_HAS_RESERVOIR) == 0u) {
+        direct_radiance_image[int2(dispatch_thread_id.xy)] = float4(0.0);
+        return;
+    }
+    if (write_spatial_radiance(int2(dispatch_thread_id.xy))) {
+        InterlockedOr(shared_tile_result, DIRECT_TILE_HAS_RADIANCE);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (group_index == 0u && shared_tile_result != 0u) {
+        InterlockedOr(entity_di_tile_activity_ptr()[direct_tile_index(int2(group_id.xy))], DIRECT_TILE_HAS_RADIANCE);
+    }
+}
+
+void atrous_filter_direct_tile(int2 pixel, int2 tile, uint group_index, int step_width, bool read_from_radiance) {
+    if (group_index == 0u) {
+        shared_tile_nearby = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    InterlockedOr(shared_tile_nearby, direct_tile_activity_near(tile, DIRECT_TILE_FILTER_REACH, group_index));
+    GroupMemoryBarrierWithGroupSync();
+    if ((shared_tile_nearby & DIRECT_TILE_HAS_RADIANCE) != 0u) {
+        atrous_filter_direct(pixel, step_width, read_from_radiance);
+    } else if (read_from_radiance) {
+        direct_filtered_image[pixel] = float4(0.0);
+    } else {
+        direct_radiance_image[pixel] = float4(0.0);
+    }
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void light_direct_atrous_3(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    atrous_filter_direct(int2(dispatch_thread_id.xy), 4, true);
+void light_direct_atrous_1(
+    uint3 dispatch_thread_id : SV_DispatchThreadID,
+    uint3 group_id : SV_GroupID,
+    uint  group_index : SV_GroupIndex
+) {
+    atrous_filter_direct_tile(int2(dispatch_thread_id.xy), int2(group_id.xy), group_index, 1, true);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void light_direct_atrous_2(
+    uint3 dispatch_thread_id : SV_DispatchThreadID,
+    uint3 group_id : SV_GroupID,
+    uint  group_index : SV_GroupIndex
+) {
+    atrous_filter_direct_tile(int2(dispatch_thread_id.xy), int2(group_id.xy), group_index, 2, false);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void light_direct_atrous_3(
+    uint3 dispatch_thread_id : SV_DispatchThreadID,
+    uint3 group_id : SV_GroupID,
+    uint  group_index : SV_GroupIndex
+) {
+    atrous_filter_direct_tile(int2(dispatch_thread_id.xy), int2(group_id.xy), group_index, 4, true);
 }

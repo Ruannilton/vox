@@ -92,6 +92,8 @@ uint*          entity_light_grid_indices_ptr() { return (uint*)rt_globals.light_
 uint4*         entity_di_reservoirs_a_ptr()    { return (uint4*)rt_globals.di_reservoirs_a_address; }
 uint4*         entity_di_reservoirs_b_ptr()    { return (uint4*)rt_globals.di_reservoirs_b_address; }
 
+uint*          entity_di_tile_activity_ptr()   { return (uint*)rt_globals.di_tile_activity_address; }
+
 WfRayItem*       wf_ray_queue_ptr()            { return (WfRayItem*)rt_globals.wf_ray_queue_address; }
 WfHitItem*       wf_hit_queue_ptr()            { return (WfHitItem*)rt_globals.wf_hit_queue_address; }
 WfShadowRayItem* wf_shadow_queue_ptr()         { return (WfShadowRayItem*)rt_globals.wf_shadow_queue_address; }

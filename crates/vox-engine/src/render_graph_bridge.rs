@@ -26,7 +26,7 @@ use crate::voxel_sky_exposure::{
 };
 use crate::voxel_surface_cache::VoxelSurfaceCache;
 use crate::voxel_types::{
-    COARSE_WORK_QUEUE_STATE_WORDS, ENTITY_LIGHT_GRID_CELL_COUNT,
+    COARSE_WORK_QUEUE_STATE_WORDS, DIRECT_TILE_SIZE, ENTITY_LIGHT_GRID_CELL_COUNT,
     FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS, FRAME_PUSH_BINDING_DEPTH,
     FRAME_PUSH_BINDING_DIRECT_FILTERED, FRAME_PUSH_BINDING_DIRECT_RADIANCE,
     FRAME_PUSH_BINDING_FILTERED_OUT, FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK,
@@ -982,6 +982,17 @@ where
         0,
         0,
     );
+    let direct_tile_count = u64::from(screen_extent.width.div_ceil(DIRECT_TILE_SIZE))
+        * u64::from(screen_extent.height.div_ceil(DIRECT_TILE_SIZE));
+    let mut di_tile_activity = graph.create_buffer(
+        "di_tile_activity",
+        BufferDesc {
+            size: (direct_tile_count * (size_of::<u32>() as u64)).max(64),
+            usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+        },
+        0,
+    );
+    let di_tile_activity_handle_bda = di_tile_activity;
     let mut direct_radiance = graph.create_image(
         "direct_radiance",
         ImageDesc {
@@ -3215,6 +3226,11 @@ where
                 di_b_handle,
                 ResourceUsage::ComputeReadWrite,
             );
+            di_tile_activity = graph.write(
+                direct_initial,
+                di_tile_activity,
+                ResourceUsage::ComputeWrite,
+            );
             direct_radiance = graph.write(
                 direct_initial,
                 direct_radiance,
@@ -3282,6 +3298,11 @@ where
             let _ = graph.read(direct_spatial, chunk_headers, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_spatial, di_a_handle, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_spatial, di_b_handle, ResourceUsage::ComputeRead);
+            di_tile_activity = graph.read_write(
+                direct_spatial,
+                di_tile_activity,
+                ResourceUsage::ComputeReadWrite,
+            );
             direct_radiance =
                 graph.write(direct_spatial, direct_radiance, ResourceUsage::ComputeWrite);
 
@@ -3318,6 +3339,7 @@ where
             let _ = graph.read(atrous1, depth_buffer, ResourceUsage::DepthSampledRead);
             let _ = graph.read(atrous1, guide_normal_block, ResourceUsage::SampledRead);
             let _ = graph.read(atrous1, entity_light_state, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous1, di_tile_activity, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous1, direct_radiance, ResourceUsage::ComputeRead);
             direct_filtered = graph.write(atrous1, direct_filtered, ResourceUsage::ComputeWrite);
 
@@ -3354,6 +3376,7 @@ where
             let _ = graph.read(atrous2, depth_buffer, ResourceUsage::DepthSampledRead);
             let _ = graph.read(atrous2, guide_normal_block, ResourceUsage::SampledRead);
             let _ = graph.read(atrous2, entity_light_state, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous2, di_tile_activity, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous2, direct_filtered, ResourceUsage::ComputeRead);
             direct_radiance = graph.write(atrous2, direct_radiance, ResourceUsage::ComputeWrite);
 
@@ -3390,6 +3413,7 @@ where
             let _ = graph.read(atrous3, depth_buffer, ResourceUsage::DepthSampledRead);
             let _ = graph.read(atrous3, guide_normal_block, ResourceUsage::SampledRead);
             let _ = graph.read(atrous3, entity_light_state, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous3, di_tile_activity, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous3, direct_radiance, ResourceUsage::ComputeRead);
             direct_filtered = graph.write(atrous3, direct_filtered, ResourceUsage::ComputeWrite);
         }
@@ -4965,6 +4989,11 @@ where
         } else {
             ([0u64; 4], 0u64, 0u64)
         };
+    let di_tile_activity_address = if has_world && lighting_direct_restir {
+        get_buffer_address(&input.gpu.device, &graph, di_tile_activity_handle_bda)
+    } else {
+        0
+    };
     input.voxel_rt.update_globals(
         input.gpu,
         input.voxel_gpu,
@@ -4978,6 +5007,7 @@ where
         gi_reservoirs_temp_address,
         sc_globals_addr,
         sky_exposure_address,
+        di_tile_activity_address,
     );
     if !input.mob_shadow_discs.is_empty() {
         let max_instances = input.voxel_gpu.mob_render_instance_capacity;

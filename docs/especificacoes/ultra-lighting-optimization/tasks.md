@@ -43,7 +43,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: buffer transiente de atividade e guardas nos passes espacial e à-trous.
   - **Validação**: `lighting_shader_check.py` igual à fase 1; medir a cobertura e o ganho no PC.
 
-- [ ] **ULO-05 — Reaproveitar o raio de sombra já testado no pixel**
+- [x] **ULO-05 — Reaproveitar o raio de sombra já testado no pixel**
   - **Depende de**: `ULO-04`
   - **Escopo**: bits 30 e 31 de `packed_sample`.
   - **Validação**: `lighting_shader_check.py` igual à fase 1.

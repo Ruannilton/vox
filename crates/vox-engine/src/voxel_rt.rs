@@ -207,6 +207,7 @@ impl VoxelRt {
         gi_reservoirs_temp_address: u64,
         surface_cache_globals_address: u64,
         sky_exposure_address: u64,
+        di_tile_activity_address: u64,
     ) {
         let mut flags = gi_feature_flags(&config.render_features);
         flags |= (self.gi_debug_view & 3) << RT_FLAG_DEBUG_VIEW_SHIFT;
@@ -272,7 +273,7 @@ impl VoxelRt {
             fluid_globals_address: 0,
             sky_exposure_address,
             subvoxel_globals_address: 0,
-            subvoxel_reserved: 0,
+            di_tile_activity_address,
         };
         unsafe {
             let dst = voxel_gpu
