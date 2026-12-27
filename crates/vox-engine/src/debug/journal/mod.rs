@@ -151,6 +151,9 @@ pub fn finish() {
     let Some(session) = active() else {
         return;
     };
+    tracing::info!(
+        "Encerrando o journal; separar os arquivos por sujeito pode levar alguns segundos"
+    );
     let summary = session.writer.finish();
     if let Some(error) = &summary.separation_error {
         tracing::warn!(

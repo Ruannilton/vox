@@ -1,13 +1,17 @@
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use crate::format::{self, SegmentHeader};
 use crate::model::{SubjectId, SubjectKind};
 use crate::reader::{SubjectRecording, index_segments};
 
 const MAXIMUM_FILE_STEM_BYTES: usize = 120;
+const MAXIMUM_WORKERS: usize = 8;
+const OUTPUT_BUFFER_BYTES: usize = 256 * 1024;
 const SEPARATED_KINDS: [SubjectKind; 5] = [
     SubjectKind::Mob,
     SubjectKind::Entity,
@@ -55,38 +59,69 @@ pub fn separate_subjects(directory: &Path) -> io::Result<u64> {
             fs::remove_dir_all(&folder).map_err(|error| with_path(error, &folder))?;
         }
         fs::create_dir_all(&folder).map_err(|error| with_path(error, &folder))?;
-        let mut input =
-            BufReader::new(File::open(&grouped).map_err(|error| with_path(error, &grouped))?);
-        for recording in &recordings {
-            let target = directory.join(paths.assign(&recording.subject, format::EXTENSION));
-            copy_recording(&mut input, recording, &target)
-                .map_err(|error| with_path(error, &target))?;
-        }
-        drop(input);
+        let copies: Vec<(&SubjectRecording, PathBuf)> = recordings
+            .iter()
+            .map(|recording| {
+                let relative = paths.assign(&recording.subject, format::EXTENSION);
+                (recording, directory.join(relative))
+            })
+            .collect();
+        copy_recordings(&grouped, &copies)?;
         fs::remove_file(&grouped).map_err(|error| with_path(error, &grouped))?;
         separated += recordings.len() as u64;
     }
     Ok(separated)
 }
 
+fn copy_recordings(grouped: &Path, copies: &[(&SubjectRecording, PathBuf)]) -> io::Result<()> {
+    let next = AtomicUsize::new(0);
+    let copy_until_empty = || -> io::Result<()> {
+        let mut input = File::open(grouped).map_err(|error| with_path(error, grouped))?;
+        let mut content = Vec::new();
+        while let Some((recording, target)) = copies.get(next.fetch_add(1, Ordering::Relaxed)) {
+            copy_recording(&mut input, &mut content, recording, target)
+                .map_err(|error| with_path(error, target))?;
+        }
+        Ok(())
+    };
+    let worker_count = thread::available_parallelism()
+        .map_or(1, |count| count.get())
+        .min(MAXIMUM_WORKERS)
+        .min(copies.len());
+    thread::scope(|scope| {
+        let workers: Vec<_> = (0..worker_count)
+            .map(|_| scope.spawn(copy_until_empty))
+            .collect();
+        let results: Vec<io::Result<()>> = workers
+            .into_iter()
+            .map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("falha ao separar o journal")))
+            })
+            .collect();
+        results.into_iter().collect()
+    })
+}
+
 fn copy_recording(
-    input: &mut BufReader<File>,
+    input: &mut File,
+    content: &mut Vec<u8>,
     recording: &SubjectRecording,
     target: &Path,
 ) -> io::Result<()> {
-    let mut output = BufWriter::new(File::create(target)?);
+    let mut output = BufWriter::with_capacity(OUTPUT_BUFFER_BYTES, File::create(target)?);
     output.write_all(&format::file_header())?;
     let mut subject = Vec::new();
     format::put_subject(&mut subject, &recording.subject);
     write_segment_header(&mut output, subject.len() as u64)?;
     output.write_all(&subject)?;
     for segment in &recording.segments {
-        write_segment_header(&mut output, segment.length)?;
+        content.resize(segment.length as usize, 0);
         input.seek(SeekFrom::Start(segment.offset))?;
-        let copied = io::copy(&mut input.by_ref().take(segment.length), &mut output)?;
-        if copied != segment.length {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
+        input.read_exact(content)?;
+        write_segment_header(&mut output, segment.length)?;
+        output.write_all(content)?;
     }
     output.flush()
 }

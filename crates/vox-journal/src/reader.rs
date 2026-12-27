@@ -609,7 +609,7 @@ pub(crate) fn index_segments(
     let file = File::open(path)?;
     let path: Arc<Path> = Arc::from(path);
     let total_length = file.metadata()?.len();
-    let mut input = BufReader::new(file);
+    let mut input = BufReader::with_capacity(RETAINED_BUFFER_BYTES, file);
     let mut file_header = [0; format::FILE_HEADER_BYTES];
     read_whole(&mut input, &mut file_header)?;
     format::read_file_header(&mut Decoder::new(&file_header))?;
