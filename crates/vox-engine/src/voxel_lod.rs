@@ -9,6 +9,7 @@ use crate::voxel_engine::{
     ChunkRecord, ChunkState, OPPOSITE_NEIGHBOR_INDEX, StreamingCursor, VoxelEngineShared,
     WorkerGpuHandles, build_streaming_cursor, calculate_squared_distance,
 };
+use crate::voxel_hydrology_window::chunk_reads_region;
 use crate::voxel_multiblock::{StructureCell, prepare_large_areas};
 use crate::voxel_types::{
     CHUNK_FLAG_EMPTY, CHUNK_SIZE, COARSE_BATCHES_IN_FLIGHT, COARSE_CHUNKS_PER_BATCH,
@@ -192,11 +193,12 @@ impl CoarseLodManager {
         camera_chunk: ChunkCoordinate,
         world_edits: &WorldEditStore,
         vegetation: Option<&mut VegetationManager>,
+        is_terrain_ready: impl Fn(ChunkCoordinate) -> bool,
     ) {
         let _zone = vox_tracy::zone_span("coarse_lod_update");
         self.process_completions(handles);
         self.drain_dirty_retry(active_chunks);
-        self.streaming_advance(handles, requested_frame, camera_chunk);
+        self.streaming_advance(handles, requested_frame, camera_chunk, is_terrain_ready);
         self.claim_and_submit(shared, handles, camera_chunk, world_edits, vegetation);
         self.update_transitions(active_chunks, camera_chunk);
         self.report();
@@ -456,6 +458,21 @@ impl CoarseLodManager {
             || self.has_active_transitions()
     }
 
+    pub(crate) fn restart_streaming(&mut self) {
+        self.cursor.position = 0;
+    }
+
+    pub(crate) fn is_streamed_around(&self, camera_chunk: ChunkCoordinate) -> bool {
+        self.cursor.center == camera_chunk && self.cursor.pending_unload.is_empty()
+    }
+
+    pub(crate) fn reads_region(&self, region: [i32; 2]) -> bool {
+        self.submitted_batches
+            .iter()
+            .flat_map(|batch| &batch.tasks)
+            .any(|task| chunk_reads_region(task.coordinate, region))
+    }
+
     pub(crate) fn has_in_flight_batches(&self) -> bool {
         !self.submitted_batches.is_empty()
             || !self.retiring_compute_slots.is_empty()
@@ -693,6 +710,7 @@ impl CoarseLodManager {
         handles: &WorkerGpuHandles,
         requested_frame: u64,
         camera_chunk: ChunkCoordinate,
+        is_terrain_ready: impl Fn(ChunkCoordinate) -> bool,
     ) {
         if !self.cursor.center_initialized {
             self.cursor.center = camera_chunk;
@@ -745,6 +763,7 @@ impl CoarseLodManager {
             if distance_squared > full_radius_squared
                 && distance_squared <= generate_radius_squared
                 && !self.records.contains_key(&coordinate)
+                && is_terrain_ready(coordinate)
             {
                 if let Some(slot) = self.free_slots.pop() {
                     self.slot_generations[slot as usize] =

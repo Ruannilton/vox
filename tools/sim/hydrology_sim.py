@@ -1,7 +1,9 @@
 import heapq
 import math
+import re
 import struct
 import sys
+from pathlib import Path
 
 MACRO_STEP = 8
 INTERIOR_CELLS = 65
@@ -220,7 +222,30 @@ def run_hydrology_region(seed):
     return bytes(tile_bytes), lake_water_y, river_cells, flow_dir, filled, springs
 
 
+def truncated_division(numerator, denominator):
+    quotient = abs(numerator) // abs(denominator)
+    return quotient if (numerator >= 0) == (denominator >= 0) else -quotient
+
+
+def region_of(world_axis, region_size):
+    if world_axis >= 0:
+        return truncated_division(world_axis, region_size)
+    return truncated_division(world_axis - region_size + 1, region_size)
+
+
+def check_window_axis():
+    for window_side in (1, 3, 5, 7, 9):
+        for region_axis in range(-200, 201):
+            slot = region_axis - region_of(region_axis, window_side) * window_side
+            assert slot == region_axis % window_side, (region_axis, window_side, slot)
+    shader = Path(__file__).resolve().parents[2] / "src/assets/shaders/lib/hydrology_table.slang"
+    assert not re.search(r"\s%\s", shader.read_text(encoding="utf-8")), (
+        "hydrology_table.slang must not use % because Vulkan leaves negative operands undefined"
+    )
+
+
 def main():
+    check_window_axis()
     tile_a, lakes_a, rivers_a, flow_dir, filled, springs = run_hydrology_region(1337)
     tile_b, _, _, _, _, _ = run_hydrology_region(1337)
 

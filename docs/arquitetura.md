@@ -340,10 +340,17 @@ A vegetação é um detalhe aplicado depois do terreno. A GPU marca, em paralelo
 
 - **Decisão local e determinística**: uma candidata perde apenas para uma vencedora de ordem maior (`priority`, depois sorteio por hash) que esteja perto demais. A consulta é recursiva e guarda as respostas; quando falta a área vizinha, ela é pedida à GPU e a decisão continua depois.
 - **Dono**: `VegetationManager` vive na `voxel_worker`. A cada volta recolhe lotes prontos, resolve áreas da mais próxima para a mais distante em até 2 ms e envia novos pedidos, sem esperar a GPU.
-- **Água**: a GPU não descarta colunas cobertas. A CPU aplica `water_depth` com `GeneratedWater`, entregue uma vez pela thread de fluidos por `FluidBridge`; é a mesma água que aparece na tela, sem cópia na GPU.
+- **Água**: a GPU não descarta colunas cobertas. A CPU aplica `water_depth` com `GeneratedWater`, que a thread `vox-hydrology` publica por região, e espera a água das regiões vizinhas assentar; é a mesma água que aparece na tela, sem cópia na GPU.
 - **Um chunk depende de 3×3 áreas**, porque uma árvore ancorada ao lado o alcança. Ele recebe a vegetação inteira de uma vez, no stamp da geração ou pela fila de edições.
 - **Mesmos blocos nos dois caminhos**: `MultiblockRegistry` compõe a vegetação com a mesma função no stamp e na aplicação tardia.
 - **Mapa no Mod Studio**: `vegetation_preview.rs` calcula terreno, água e clima na CPU, em segundo plano e com cache por área, e passa as candidatas ao mesmo `VegetationField`. `VegetationRules::unmet_condition` é usada tanto para aceitar uma coluna quanto para explicar a recusa.
+
+## Água em Todo o Mundo (`water-streaming`)
+
+- **Dono**: a thread `vox-hydrology` calcula rios, lagos e mar em blocos de 2048 × 2048 colunas, do mais próximo ao mais distante da câmera, e publica retratos imutáveis com uma revisão. Primeiro sai o relevo escavado, depois a água assentada.
+- **Blocos independentes**: rios e lagos terminam em margem na divisa, então um bloco nunca depende do vizinho.
+- **GPU**: uma tabela circular de regiões aponta para os dados. A `voxel_worker` invalida a posição, espera a timeline gráfica e só então regrava.
+- **Simulação**: a thread de fluidos só mexe em regiões assentadas. Água parada longe do jogador devolve a página densa quando elas ficam escassas, e plantas colocadas em água parada só registram o sólido, sem ocupar página.
 
 ## Scripts WebAssembly em Mods (`wasm-mods`)
 - `.vmod` inclui `WasmModule = 9` (`scripts/*.wasm`) e `ScriptSource = 10` (`scripts/*.c`/`.rs`); `.vpack` v3 adiciona a seção `WasmModules = 27` (header `792 B`).

@@ -15,6 +15,9 @@ use crate::voxel_engine::{
     task_matches, unpack_chunk_coordinate,
 };
 use crate::voxel_edit::{EditChunkTarget, SubmittedEditJobMeta};
+use crate::voxel_hydrology_window::{
+    RegionReleaseTimeline, WorkerHydrology, chunk_reads_region,
+};
 use crate::voxel_mirror::{MirrorManager, MirrorPageState, VoxelEditRequest};
 use crate::voxel_multiblock::{StructureCell, prepare_large_areas};
 use crate::voxel_types::{
@@ -302,8 +305,25 @@ fn worker_service_frame(
         streaming_cursor_advance(shared, handles, state, camera_chunk);
     }
 
+    service_hydrology(shared, handles, state, camera_chunk);
+
     if let Some(vegetation) = &mut state.vegetation {
-        vegetation.update(&shared.multiblock, camera_chunk);
+        let settled_water = state
+            .hydrology
+            .as_ref()
+            .map(WorkerHydrology::settled_water)
+            .unwrap_or_default();
+        vegetation.update(
+            &shared.multiblock,
+            camera_chunk,
+            &settled_water,
+            |coordinate| {
+                state
+                    .hydrology
+                    .as_ref()
+                    .is_none_or(|hydrology| hydrology.is_water_ready(coordinate))
+            },
+        );
         for coordinate in vegetation.take_dirty_coarse() {
             state.coarse_lod.mark_dirty(coordinate);
         }
@@ -342,6 +362,7 @@ fn worker_service_frame(
             camera_chunk,
             &state.world_edits,
             state.vegetation.as_mut(),
+            |coordinate| is_terrain_ready(state.hydrology.as_ref(), coordinate),
         );
     }
 
@@ -641,6 +662,7 @@ fn streaming_cursor_advance(
         let distance_squared = calculate_squared_distance([0, 0, 0], offset);
         if distance_squared <= generation_radius_squared
             && !state.active_chunks.contains_key(&coordinate)
+            && is_terrain_ready(state.hydrology.as_ref(), coordinate)
         {
             if let Some(slot) = state.free_storage_slots.pop() {
                 state.slot_generations[slot as usize] =
@@ -720,6 +742,63 @@ fn streaming_cursor_advance(
             state.pending_task_count += 1;
         }
     }
+}
+
+fn service_hydrology(
+    shared: &VoxelEngineShared,
+    handles: &WorkerGpuHandles,
+    state: &mut WorkerState,
+    camera_chunk: ChunkCoordinate,
+) {
+    let Some(hydrology) = &mut state.hydrology else {
+        return;
+    };
+    if !hydrology.needs_update(camera_chunk) {
+        return;
+    }
+    let _zone = vox_tracy::zone_span("hydrology_window_update");
+    let is_streamed = state.streaming_cursor.center == camera_chunk
+        && state.streaming_cursor.pending_unload.is_empty()
+        && state.coarse_lod.is_streamed_around(camera_chunk);
+    let completed_graphics = unsafe {
+        handles
+            .gpu
+            .device
+            .get_semaphore_counter_value(handles.gpu.graphics_timeline)
+            .unwrap_or(0)
+    };
+    let requested_frame = shared.requested_frame.load(Ordering::Acquire);
+    let timeline = RegionReleaseTimeline {
+        completed_value: completed_graphics,
+        next_release_value: completed_graphics.max(requested_frame)
+            + u64::from(state.config.frames_in_flight),
+    };
+    let change = hydrology.update(camera_chunk, timeline, &shared.multiblock, |region| {
+        is_streamed
+            && !state.coarse_lod.reads_region(region)
+            && !state
+                .vegetation
+                .as_ref()
+                .is_some_and(|vegetation| vegetation.reads_region(region))
+            && !state
+                .submitted_batches
+                .iter()
+                .flat_map(|batch| &batch.tasks)
+                .any(|task| chunk_reads_region(task.coordinate, region))
+    });
+    if change.has_new_terrain {
+        state.streaming_cursor.position = 0;
+        state.coarse_lod.restart_streaming();
+    }
+    if (change.has_new_terrain || change.has_new_water)
+        && let Some(vegetation) = &mut state.vegetation
+    {
+        vegetation.restart();
+    }
+}
+
+fn is_terrain_ready(hydrology: Option<&WorkerHydrology>, coordinate: ChunkCoordinate) -> bool {
+    hydrology.is_none_or(|hydrology| hydrology.is_chunk_ready(coordinate))
 }
 
 fn streaming_unload_chunk(
@@ -1611,7 +1690,7 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
             if is_solid != was_solid {
                 shared
                     .fluid_bridge
-                    .enqueue_voxel_edit(chunk, world_voxel, is_solid);
+                    .enqueue_vegetation(chunk, world_voxel, is_solid);
             }
         }
         let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());

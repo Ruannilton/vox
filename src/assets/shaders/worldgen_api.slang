@@ -352,25 +352,17 @@ public bool sample_hydrology_tile(int world_x, int world_z, out HydroTileSample 
     HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
     if (header.region_size == 0u || header.tile_res == 0u) return false;
     int rsize = int(header.region_size);
-    int rx = (world_x >= 0) ? (world_x / rsize) : ((world_x - rsize + 1) / rsize);
-    int rz = (world_z >= 0) ? (world_z / rsize) : ((world_z - rsize + 1) / rsize);
-    uint slot_idx = ((uint(rx) * 0x9E3779B9u) ^ (uint(rz) * 0x85EBCA6Bu)) & header.slot_mask;
-    HydrologyTableSlot* slots = (HydrologyTableSlot*)header.slots_address;
-    for (uint probe = 0u; probe < 32u; probe++) {
-        HydrologyTableSlot s = slots[(slot_idx + probe) & header.slot_mask];
-        if (s.tile_index == 0xFFFFFFFFu) return false;
-        if (s.region_x == rx && s.region_z == rz) {
-            int lx = clamp(world_x - rx * rsize, 0, rsize - 1);
-            int lz = clamp(world_z - rz * rsize, 0, rsize - 1);
-            uint tx = uint(lx * int(header.tile_res) / rsize);
-            uint tz = uint(lz * int(header.tile_res) / rsize);
-            HydroTileSample* tiles = (HydroTileSample*)header.tiles_address;
-            uint tile_offset = s.tile_index * header.tile_res * header.tile_res;
-            out_sample = tiles[tile_offset + tx + tz * header.tile_res];
-            return true;
-        }
-    }
-    return false;
+    int rx = hydrology_region_of(world_x, rsize);
+    int rz = hydrology_region_of(world_z, rsize);
+    uint tile_index = find_hydrology_region((HydrologyTableSlot*)header.slots_address, header.window_side, rx, rz);
+    if (tile_index == HYDROLOGY_TILE_INVALID) return false;
+    int lx = clamp(world_x - rx * rsize, 0, rsize - 1);
+    int lz = clamp(world_z - rz * rsize, 0, rsize - 1);
+    uint tx = uint(lx * int(header.tile_res) / rsize);
+    uint tz = uint(lz * int(header.tile_res) / rsize);
+    HydroTileSample* tiles = (HydroTileSample*)header.tiles_address;
+    out_sample = tiles[tile_index * header.tile_res * header.tile_res + tx + tz * header.tile_res];
+    return true;
 }
 
 public uint apply_hydrology_carve(int world_x, int world_z, uint column_height) {
@@ -413,14 +405,7 @@ public uint lookup_hydrology_region_tile(int rx, int rz) {
     if (header_addr == 0ull) return 0xFFFFFFFFu;
     HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
     if (header.region_size == 0u || header.tile_res == 0u) return 0xFFFFFFFFu;
-    uint slot_idx = ((uint(rx) * 0x9E3779B9u) ^ (uint(rz) * 0x85EBCA6Bu)) & header.slot_mask;
-    HydrologyTableSlot* slots = (HydrologyTableSlot*)header.slots_address;
-    for (uint probe = 0u; probe < 32u; probe++) {
-        HydrologyTableSlot s = slots[(slot_idx + probe) & header.slot_mask];
-        if (s.tile_index == 0xFFFFFFFFu) return 0xFFFFFFFFu;
-        if (s.region_x == rx && s.region_z == rz) return s.tile_index;
-    }
-    return 0xFFFFFFFFu;
+    return find_hydrology_region((HydrologyTableSlot*)header.slots_address, header.window_side, rx, rz);
 }
 
 public uint apply_hydrology_carve_cached(

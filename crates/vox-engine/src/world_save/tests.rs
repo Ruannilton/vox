@@ -34,7 +34,7 @@ use crate::voxel_edit::{EditChunkTarget, EditManager, UnconfirmedEdit, voxel_chu
 use crate::voxel_engine::{GenerationTask, StructureInstanceRef, WorldLifecycleEvent};
 use crate::voxel_fluid::FluidManager;
 use crate::voxel_fluid_worker::{
-    FluidBridge, FluidRestore, GeneratedWaterSource, spawn_fluid_worker,
+    FluidBridge, FluidRestore, spawn_fluid_worker,
 };
 use crate::voxel_mirror::MirrorManager;
 use crate::voxel_multiblock::{
@@ -1200,11 +1200,8 @@ fn save_fluids_round_trip_through_the_fluid_thread() {
     let worker = spawn_fluid_worker(
         Arc::clone(&bridge),
         Arc::new(parking_lot::RwLock::new(MirrorManager::new(4, 2))),
-        GeneratedWaterSource {
-            hydrology_tiles: Vec::new(),
-            sea_level: 0,
-            sample_height: Box::new(|_, _| 0),
-        },
+        0,
+        None,
         8,
         1024,
         20,

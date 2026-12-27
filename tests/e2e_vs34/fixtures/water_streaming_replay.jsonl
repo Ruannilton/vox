@@ -1,0 +1,9 @@
+{"t": 0.200, "type": "Wait", "seconds": 14.8}
+{"t": 15.000, "type": "TeleportTo", "position": [1000.0, 165.0, 110.0]}
+{"t": 15.100, "type": "Wait", "seconds": 19.9}
+{"t": 35.000, "type": "TeleportTo", "position": [1728.0, 175.0, 576.0]}
+{"t": 35.100, "type": "Wait", "seconds": 19.9}
+{"t": 55.000, "type": "TeleportTo", "position": [11200.0, 175.0, -5824.0]}
+{"t": 55.100, "type": "Wait", "seconds": 29.9}
+{"t": 85.000, "type": "TeleportTo", "position": [1728.0, 175.0, 576.0]}
+{"t": 85.100, "type": "Wait", "seconds": 19.9}
