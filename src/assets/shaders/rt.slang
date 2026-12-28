@@ -68,7 +68,6 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
                     cell_min = int3((world_voxel.x >> 2) << 2, (world_voxel.y >> 1) << 1, (world_voxel.z >> 2) << 2);
                     cell_size = BRICK_SIZE;
                 } else {
-                    uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
                     uint bit = bit_index_from_local_coordinate(coordinate_inside_brick(local));
                     if (all(world_voxel == ignore_voxel)) {
                         cell_min = world_voxel;
@@ -138,7 +137,8 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
                         cell_min = world_voxel;
                         cell_size = int3(1);
                     } else {
-                        if (((occupancy_word >> bit) & 1u) != 0u && brick_has_ray_candidates(occupancy_base, brick_index)) {
+                        if (brick_has_ray_candidates(occupancy_base, brick_index)
+                            && ((occupancy_pool[occupancy_base + brick_index] >> bit) & 1u) != 0u) {
                             uint block_id = read_block_identifier_fast(slot, local);
                             if (block_id != 0u) {
                                 BlockDefinition def = global_block_registry[block_id];
@@ -318,12 +318,13 @@ void rt_denoise_image_impl(
             float3 tap_normal;
             unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
             if (tap_block_id != center_block_id) continue;
+            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
+            if (normal_weight <= 1e-4) continue;
             float tap_depth = depth_image.Load(int3(tap, 0));
             float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
             if (!rt_within_radius(tap_world_pos)) continue;
             float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
             float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
-            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
             float weight = position_weight * normal_weight;
             weighted_sum += source[int2(tap.x >> 1, tap.y)].rgb * weight;
             weight_sum += weight;
@@ -442,12 +443,13 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
             if (tap_block_id != center_block_id) continue;
             if (reduced && !rt_gi_reservoir_has_samples(curr_reservoirs, tap, half_width)) continue;
+            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
+            if (normal_weight <= 1e-4) continue;
             float tap_depth = depth_image.Load(int3(tap, 0));
             float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
             if (!rt_within_radius(tap_world_pos)) continue;
             float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
             float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
-            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
             float weight = position_weight * normal_weight;
             weighted_sum += rt_resolve_gi_reservoir(curr_reservoirs, tap, half_width, tap_world_pos, tap_normal) * weight;
             weight_sum += weight;

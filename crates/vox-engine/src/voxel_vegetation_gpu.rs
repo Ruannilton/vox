@@ -159,6 +159,7 @@ impl VegetationGpu {
         let spawned = thread::Builder::new()
             .name("vegetation_pipeline".to_owned())
             .spawn(move || {
+                crate::voxel_hydrology_stream::lower_background_thread_priority();
                 let _zone = vox_tracy::zone_span("vegetation_pipeline_create");
                 let start = Instant::now();
                 let pipeline = create_device_compute_pipeline(

@@ -11,7 +11,7 @@ use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate};
 
 pub(crate) const SETTLED_LEVELS_PER_VOXEL: i32 = 64;
 const REGION_COLUMNS: usize = (HYDRO_REGION_SIZE * HYDRO_REGION_SIZE) as usize;
-const MAX_HEIGHT_THREADS: usize = 8;
+const MAX_HEIGHT_THREADS: usize = 4;
 const MIN_POOL_VOLUME: i64 = 2 * SETTLED_LEVELS_PER_VOXEL as i64;
 const MIN_FILM_LEVELS: i32 = SETTLED_LEVELS_PER_VOXEL / 16;
 const NO_COLUMN: u32 = u32::MAX;
@@ -191,7 +191,9 @@ impl SettlementDomain {
         let mut generated_volumes = vec![0i64; column_count];
         let mut is_ocean = vec![false; column_count];
         let thread_count = std::thread::available_parallelism()
-            .map_or(1, |count| count.get() / 2)
+            .map_or(1, |count| {
+                (count.get() / 2).min(count.get().saturating_sub(2))
+            })
             .clamp(1, MAX_HEIGHT_THREADS);
         let rows_per_thread = depth.div_ceil(thread_count);
         let columns_per_thread = rows_per_thread * width;
@@ -205,6 +207,7 @@ impl SettlementDomain {
                 let sample_height = &sample_height;
                 let sample_tile = &sample_tile;
                 scope.spawn(move || {
+                    crate::voxel_hydrology_stream::lower_background_thread_priority();
                     for offset in 0..tops.len() {
                         let column_x = offset % width;
                         let column_z = chunk_index * rows_per_thread + offset / width;

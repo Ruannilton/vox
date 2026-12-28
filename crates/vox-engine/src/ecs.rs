@@ -968,16 +968,29 @@ impl EcsWorld {
                 .insert_resource(FluidHandle(voxel_engine.fluid_bridge()));
         }
         let camera_chunk = chunk_coordinate_from_world(self.render_pose().position.to_array());
+        let mut focus_chunks = vec![camera_chunk];
+        for transform in self
+            .world
+            .query_filtered::<&Transform, With<crate::physics_world::RigidBodyDesc>>()
+            .iter(&self.world)
+        {
+            let chunk = chunk_coordinate_from_world(transform.position.to_array());
+            if !focus_chunks.contains(&chunk) {
+                focus_chunks.push(chunk);
+            }
+        }
         let rebuilt_chunks = {
             let mirror = voxel_engine.mirror().read();
             self.world
                 .resource_scope(|world, mut cache: Mut<VoxelColliderCache>| {
                     let mut physics_world = world.resource_mut::<PhysicsWorld>();
-                    cache.sync_from_mirror(
+                    cache.sync_from_mirror_async(
                         &mut physics_world,
                         &mirror,
-                        camera_chunk,
+                        &focus_chunks,
+                        2,
                         VOXEL_COLLIDER_REBUILD_BUDGET_PER_FRAME,
+                        600,
                     )
                 })
         };

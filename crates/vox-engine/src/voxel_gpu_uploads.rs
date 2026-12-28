@@ -125,18 +125,13 @@ fn upload_fluid_initial_state(
         cast_slice(&defs),
         fluid_gpu.fluid_definitions.handle,
     )?;
-    if !fluid_gpu.fluid_chunk_slots.mapped_ptr.is_null() {
-        unsafe {
-            ptr::write_bytes(
-                fluid_gpu.fluid_chunk_slots.mapped_ptr,
-                0xFF,
-                fluid_gpu.fluid_chunk_slots.size as usize,
-            );
-        }
+    if fluid_gpu.macro_simulated_layers.size == 0 {
+        return Ok(());
     }
     submit_one_time_compute(gpu, command_buffer, |device, cmd| unsafe {
         for handle in [
             fluid_gpu.fluid_occupancy_pool.handle,
+            fluid_gpu.macro_simulated_layers.handle,
             fluid_gpu.coarse_fluid_occupancy_pool.handle,
             fluid_gpu.coarse_fluid_id_pool.handle,
             fluid_gpu.micro_particles.handle,

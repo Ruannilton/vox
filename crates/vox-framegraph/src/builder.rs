@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use ash::vk;
 
 use crate::types::{
@@ -25,9 +27,24 @@ impl FrameGraph {
         }
     }
 
+    pub fn reset_for_frame(&mut self, has_async_compute: bool) {
+        self.has_async_compute = has_async_compute;
+        self.physical_resources.clear();
+        self.virtual_resources.clear();
+        self.passes.clear();
+        self.execution_order.clear();
+        self.graphics_order.clear();
+        self.async_compute_order.clear();
+        self.cross_queue_dependencies.clear();
+        self.inter_frame_async_wait_required = false;
+        self.backbuffer_target = INVALID_RESOURCE;
+        self.total_barriers = 0;
+        self.culled_pass_count = 0;
+    }
+
     pub fn import_buffer(
         &mut self,
-        name: impl Into<String>,
+        name: impl Into<Cow<'static, str>>,
         buffer: vk::Buffer,
         size: vk::DeviceSize,
         initial_stage: vk::PipelineStageFlags2,
@@ -69,7 +86,7 @@ impl FrameGraph {
     #[allow(clippy::too_many_arguments)]
     pub fn import_image(
         &mut self,
-        name: impl Into<String>,
+        name: impl Into<Cow<'static, str>>,
         image: vk::Image,
         image_view: vk::ImageView,
         format: vk::Format,
@@ -122,7 +139,7 @@ impl FrameGraph {
 
     pub fn create_buffer(
         &mut self,
-        name: impl Into<String>,
+        name: impl Into<Cow<'static, str>>,
         description: BufferDesc,
         memory_type_bits: u32,
     ) -> ResourceHandle {
@@ -159,7 +176,7 @@ impl FrameGraph {
 
     pub fn create_image(
         &mut self,
-        name: impl Into<String>,
+        name: impl Into<Cow<'static, str>>,
         mut description: ImageDesc,
         estimated_size: vk::DeviceSize,
         memory_type_bits: u32,
@@ -208,7 +225,7 @@ impl FrameGraph {
 
     pub fn add_pass(
         &mut self,
-        name: impl Into<String>,
+        name: impl Into<Cow<'static, str>>,
         queue: QueueType,
         execute: Option<PassCallback>,
         has_side_effects: bool,
@@ -239,7 +256,7 @@ impl FrameGraph {
 
     pub fn add_graphics_pass(
         &mut self,
-        name: impl Into<String>,
+        name: impl Into<Cow<'static, str>>,
         render_extent: vk::Extent2D,
         execute: Option<PassCallback>,
         has_side_effects: bool,

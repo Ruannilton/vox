@@ -99,7 +99,10 @@ impl VoxelBiomeMap {
         let builds_tiles = map.buffer.is_some();
         map.worker = std::thread::Builder::new()
             .name("vox-biome-map".to_owned())
-            .spawn(move || run_worker(&shared, builder, builds_tiles))
+            .spawn(move || {
+                crate::voxel_hydrology_stream::lower_background_thread_priority();
+                run_worker(&shared, builder, builds_tiles);
+            })
             .map_err(|error| {
                 tracing::error!("Falha ao criar a thread do mapa de biomas: {}", error);
                 vk::Result::ERROR_INITIALIZATION_FAILED
@@ -153,7 +156,7 @@ impl VoxelBiomeMap {
         };
         let _zone = vox_tracy::zone_span("biome_map_upload");
         let staging_base = frame_slot as vk::DeviceSize * staging_slot_bytes();
-        let mut regions = Vec::with_capacity(updates.len());
+        let mut regions: Vec<vk::BufferCopy> = Vec::with_capacity(updates.len());
         for update in updates {
             match update {
                 BiomeMapUpdate::Window(origin) => self.window_origin = Some(origin),
@@ -166,12 +169,18 @@ impl VoxelBiomeMap {
                             TILE_BYTES as usize,
                         );
                     }
-                    regions.push(
-                        vk::BufferCopy::default()
-                            .src_offset(source_offset)
-                            .dst_offset(tile_slot(tile.coordinate) as vk::DeviceSize * TILE_BYTES)
-                            .size(TILE_BYTES),
-                    );
+                    let copy_region = vk::BufferCopy::default()
+                        .src_offset(source_offset)
+                        .dst_offset(tile_slot(tile.coordinate) as vk::DeviceSize * TILE_BYTES)
+                        .size(TILE_BYTES);
+                    if let Some(existing) = regions
+                        .iter_mut()
+                        .find(|region| region.dst_offset == copy_region.dst_offset)
+                    {
+                        existing.src_offset = copy_region.src_offset;
+                    } else {
+                        regions.push(copy_region);
+                    }
                 }
             }
         }

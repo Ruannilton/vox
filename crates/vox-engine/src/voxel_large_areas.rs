@@ -36,6 +36,7 @@ impl LargeAreaStream {
         let builder = thread::Builder::new()
             .name("vox-large-areas".to_owned())
             .spawn(move || {
+                crate::voxel_hydrology_stream::lower_background_thread_priority();
                 vox_tracy::set_thread_name("vox-large-areas");
                 run_builder(&builder_exchange, on_area_finished);
             })

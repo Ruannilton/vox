@@ -3,7 +3,7 @@ mod choice;
 mod needs;
 mod travel;
 
-use bevy_ecs::prelude::{Entity, Has, Query, Res, ResMut, Resource, With, Without};
+use bevy_ecs::prelude::{Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
 use glam::Vec3;
 
 use crate::ecs::{FluidHandle, PendingWorldCommands, PlayerTag, Transform};
@@ -33,6 +33,7 @@ use crate::world_clock::WorldClock;
 const AI_PHASE_BUCKETS: u64 = 6;
 const FAST_STEP_SECONDS: f32 = 3.0 / TICKS_PER_SECOND;
 const AI_DELTA_SECONDS: f32 = FAST_STEP_SECONDS * AI_PHASE_BUCKETS as f32;
+const MOB_UTILITY_AI_BUDGET_MICROSECONDS: u64 = 1500;
 const FRIGHT_FEAR: f32 = 0.8;
 const ATTACK_FRIGHT_TICKS: u64 = 180;
 
@@ -71,6 +72,7 @@ impl MobAttackQueue {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn mob_utility_ai_system(
+    mut budget_cursor: Local<usize>,
     clock: Res<SimulationClock>,
     world_clock: Option<Res<WorldClock>>,
     catalog: Res<MobSpeciesCatalog>,
@@ -129,6 +131,11 @@ pub(crate) fn mob_utility_ai_system(
         .map(|(entity, transform)| (entity, transform.position));
     let day_fraction = world_clock.map_or(0.5, |world_clock| world_clock.day_fraction(clock.tick));
     let mirror = mirror_handle.0.read();
+    let ai_start_time = std::time::Instant::now();
+    let start_index = *budget_cursor;
+    let mut processed_decisions = 0usize;
+    let mut mob_index = 0usize;
+    let mut budget_hit = false;
 
     for (
         entity,
@@ -151,6 +158,18 @@ pub(crate) fn mob_utility_ai_system(
         (mut locomotion, mut vitals, mut brain, mut navigation, mut animation_intent),
     ) in &mut mob_query
     {
+        let current_index = mob_index;
+        mob_index += 1;
+        if current_index < start_index {
+            continue;
+        }
+        if processed_decisions > 0
+            && ai_start_time.elapsed().as_micros() as u64 >= MOB_UTILITY_AI_BUDGET_MICROSECONDS
+        {
+            *budget_cursor = current_index;
+            budget_hit = true;
+            break;
+        }
         let has_behavior = herbivore_ai.is_some()
             || diet.is_some()
             || fear.is_some()
@@ -413,6 +432,10 @@ pub(crate) fn mob_utility_ai_system(
             speed_ratio,
             look_target,
         );
+        processed_decisions += 1;
+    }
+    if !budget_hit {
+        *budget_cursor = 0;
     }
 }
 

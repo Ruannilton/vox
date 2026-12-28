@@ -319,7 +319,6 @@ bool trace_occluded_emitter(
                     cell_min = int3((world_voxel.x >> 2) << 2, (world_voxel.y >> 1) << 1, (world_voxel.z >> 2) << 2);
                     cell_size = BRICK_SIZE;
                 } else {
-                    uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
                     uint bit = bit_index_from_local_coordinate(coordinate_inside_brick(local_voxel));
                     if (all(world_voxel == ignore_voxel) || all(world_voxel == ignore_emitter_voxel)) {
                         cell_min = world_voxel;
@@ -327,7 +326,8 @@ bool trace_occluded_emitter(
                     } else if (((opaque_word >> bit) & 1u) != 0u) {
                         return true;
                     } else {
-                        if (((occupancy_word >> bit) & 1u) != 0u && brick_has_ray_candidates(occupancy_base, brick_index)) {
+                        if (brick_has_ray_candidates(occupancy_base, brick_index)
+                            && ((occupancy_pool[occupancy_base + brick_index] >> bit) & 1u) != 0u) {
                             uint block_id = read_block_identifier_fast(slot, local_voxel);
                             if (block_id != 0u) {
                                 BlockDefinition block_definition = global_block_registry[block_id];

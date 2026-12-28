@@ -311,8 +311,11 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
         }
 
         float tap_depth = depth_image.Load(int3(tap_pixel, 0));
-        float3 tap_position = reconstruct_world_position(tap_pixel, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
         float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
+        if (normal_weight <= 1e-4) {
+            continue;
+        }
+        float3 tap_position = reconstruct_world_position(tap_pixel, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
         float plane_distance = abs(dot(center_normal, tap_position - center_position));
         float plane_weight = exp(-plane_distance * 4.0);
 
@@ -624,9 +627,6 @@ bool write_initial_reservoir(int2 pixel) {
     uint frame_slot = light_globals.viewport_and_frame.w;
     uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
     if (min(light_state[state_base + 0u], light_globals.counts.w) == 0u) {
-        write_current_reservoir(pixel_linear, uint4(0u, 0u, 0u, 0u));
-        direct_radiance_image[pixel] = float4(0.0);
-        direct_filtered_image[pixel] = float4(0.0);
         return false;
     }
 

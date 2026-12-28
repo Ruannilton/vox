@@ -1621,6 +1621,7 @@ impl VoxApp {
             sky_exposure: &mut engine_state.voxel_sky_exposure,
             render_targets,
             transient_pool,
+            frame_graph: &mut engine_state.frame_graph,
             config: &self.config,
             command_buffer: frame.command_buffer,
             frame_index: self.frame_index as u32,

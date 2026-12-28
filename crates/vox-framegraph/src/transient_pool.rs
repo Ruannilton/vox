@@ -12,11 +12,6 @@ use crate::types::{
 
 const DEFAULT_MEMORY_PRIORITY: f32 = 0.5;
 
-struct ResourceSortEntry {
-    physical_index: usize,
-    estimated_size: vk::DeviceSize,
-}
-
 impl TransientResourcePool {
     pub fn new(config: TransientPoolConfig) -> Self {
         Self {
@@ -28,6 +23,8 @@ impl TransientResourcePool {
             aliased_bytes: 0,
             generation: 0,
             initialized: true,
+            scratch_active_entries: Vec::new(),
+            scratch_uncached_entries: Vec::new(),
         }
     }
 
@@ -55,28 +52,23 @@ impl TransientResourcePool {
             block.occupied_ranges.clear();
         }
 
-        let mut active_entries = Vec::new();
+        let mut active_entries = std::mem::take(&mut self.scratch_active_entries);
+        active_entries.clear();
         for (physical_index, physical_resource) in frame_graph.physical_resources.iter().enumerate()
         {
             if !is_active_transient_resource(physical_resource) {
                 continue;
             }
-            active_entries.push(ResourceSortEntry {
-                physical_index,
-                estimated_size: physical_resource.estimated_size,
-            });
+            active_entries.push((physical_index, physical_resource.estimated_size));
         }
 
         active_entries.sort_by(|left, right| {
-            right
-                .estimated_size
-                .cmp(&left.estimated_size)
-                .then_with(|| left.physical_index.cmp(&right.physical_index))
+            right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0))
         });
 
-        let mut uncached_entries = Vec::new();
-        for entry in active_entries {
-            let physical_index = entry.physical_index;
+        let mut uncached_entries = std::mem::take(&mut self.scratch_uncached_entries);
+        uncached_entries.clear();
+        for &(physical_index, _estimated_size) in &active_entries {
             let physical = &frame_graph.physical_resources[physical_index];
             let lifetime = [physical.first_pass, physical.last_pass];
             let key_hash = compute_transient_resource_key(physical);
@@ -94,12 +86,12 @@ impl TransientResourcePool {
                         .push(lifetime);
                 }
             } else {
-                uncached_entries.push((entry, key_hash, lifetime));
+                uncached_entries.push((physical_index, key_hash, lifetime));
             }
         }
+        self.scratch_active_entries = active_entries;
 
-        for (entry, key_hash, lifetime) in uncached_entries {
-            let physical_index = entry.physical_index;
+        for &(physical_index, key_hash, lifetime) in &uncached_entries {
             let physical = &frame_graph.physical_resources[physical_index];
 
             let kind = physical.kind;
@@ -256,6 +248,7 @@ impl TransientResourcePool {
             frame_graph.physical_resources[physical_index].vk_image_view = vk_image_view;
             frame_graph.physical_resources[physical_index].backing_block_index = chosen_block;
         }
+        self.scratch_uncached_entries = uncached_entries;
 
         Ok(())
     }
@@ -294,27 +287,19 @@ pub fn plan_aliasing_cpu(frame_graph: &mut FrameGraph) -> (Vec<AliasedMemoryBloc
     let mut blocks: Vec<AliasedMemoryBlock> = Vec::new();
     let mut unaliased_bytes: u64 = 0;
 
-    let mut active_entries = Vec::new();
+    let mut active_entries: Vec<(usize, u64)> = Vec::new();
     for (physical_index, physical_resource) in frame_graph.physical_resources.iter().enumerate() {
         if !is_active_transient_resource(physical_resource) {
             continue;
         }
         unaliased_bytes += physical_resource.estimated_size;
-        active_entries.push(ResourceSortEntry {
-            physical_index,
-            estimated_size: physical_resource.estimated_size,
-        });
+        active_entries.push((physical_index, physical_resource.estimated_size));
     }
 
-    active_entries.sort_by(|left, right| {
-        right
-            .estimated_size
-            .cmp(&left.estimated_size)
-            .then_with(|| left.physical_index.cmp(&right.physical_index))
-    });
+    active_entries.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
 
-    for entry in active_entries {
-        let physical = &frame_graph.physical_resources[entry.physical_index];
+    for (physical_index, _) in active_entries {
+        let physical = &frame_graph.physical_resources[physical_index];
         let lifetime = [physical.first_pass, physical.last_pass];
         let is_depth = physical.kind == ResourceKind::Image
             && physical
@@ -343,7 +328,7 @@ pub fn plan_aliasing_cpu(frame_graph: &mut FrameGraph) -> (Vec<AliasedMemoryBloc
             chosen_block = (blocks.len() - 1) as isize;
         }
 
-        frame_graph.physical_resources[entry.physical_index].backing_block_index = chosen_block;
+        frame_graph.physical_resources[physical_index].backing_block_index = chosen_block;
         blocks[chosen_block as usize].occupied_ranges.push(lifetime);
     }
 

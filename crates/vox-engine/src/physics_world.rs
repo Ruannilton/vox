@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use bevy_ecs::prelude::*;
@@ -112,9 +113,70 @@ struct VoxelColliderEntry {
     collider_handle: Option<ColliderHandle>,
 }
 
+struct VoxelColliderBuildRequest {
+    coord: ChunkCoordinate,
+    edit_seq: u32,
+    solid_bits: Box<[u32; 1024]>,
+}
+
+struct VoxelColliderBuildResult {
+    coord: ChunkCoordinate,
+    edit_seq: u32,
+    collider: Option<Collider>,
+}
+
+struct VoxelColliderBuilderWorker {
+    request_sender: Option<Sender<VoxelColliderBuildRequest>>,
+    result_receiver: Mutex<Receiver<VoxelColliderBuildResult>>,
+    thread_handle: Option<JoinHandle<()>>,
+}
+
+impl VoxelColliderBuilderWorker {
+    fn spawn() -> Self {
+        let (request_sender, request_receiver) = mpsc::channel::<VoxelColliderBuildRequest>();
+        let (result_sender, result_receiver) = mpsc::channel::<VoxelColliderBuildResult>();
+        let thread_handle = thread::Builder::new()
+            .name("vox-rapier-build".to_owned())
+            .spawn(move || {
+                crate::voxel_hydrology_stream::lower_background_thread_priority();
+                vox_tracy::set_thread_name("vox-rapier-build");
+                while let Ok(request) = request_receiver.recv() {
+                    let collider = build_voxel_collider_from_bits(request.coord, &request.solid_bits);
+                    if result_sender
+                        .send(VoxelColliderBuildResult {
+                            coord: request.coord,
+                            edit_seq: request.edit_seq,
+                            collider,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .expect("Failed to spawn vox-rapier-build thread");
+        Self {
+            request_sender: Some(request_sender),
+            result_receiver: Mutex::new(result_receiver),
+            thread_handle: Some(thread_handle),
+        }
+    }
+}
+
+impl Drop for VoxelColliderBuilderWorker {
+    fn drop(&mut self) {
+        self.request_sender.take();
+        if let Some(handle) = self.thread_handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct VoxelColliderCache {
     entries: HashMap<ChunkCoordinate, VoxelColliderEntry>,
+    in_flight: HashMap<ChunkCoordinate, u32>,
+    worker: Option<VoxelColliderBuilderWorker>,
     pub last_rebuild_microseconds: u64,
 }
 
@@ -674,6 +736,175 @@ impl VoxelColliderCache {
         rebuilt_count
     }
 
+    pub(crate) fn sync_from_mirror_async(
+        &mut self,
+        physics_world: &mut PhysicsWorld,
+        mirror: &MirrorManager,
+        focus_chunks: &[ChunkCoordinate],
+        max_radius_chunks: i32,
+        dispatch_budget: usize,
+        apply_budget_microseconds: u64,
+    ) -> usize {
+        let _zone = vox_tracy::zone_span("rapier_sync_chunks");
+        let start_time = Instant::now();
+        let primary_focus = focus_chunks.first().copied().unwrap_or([0, 0, 0]);
+        let radius_sq = (max_radius_chunks as i64) * (max_radius_chunks as i64);
+        let retain_radius = max_radius_chunks + 1;
+        let retain_radius_sq = (retain_radius as i64) * (retain_radius as i64);
+
+        if self.worker.is_none() {
+            self.worker = Some(VoxelColliderBuilderWorker::spawn());
+        }
+
+        let mut applied_count = 0usize;
+        if let Some(worker) = self.worker.as_ref() {
+            let receiver = worker.result_receiver.lock();
+            while let Ok(result) = receiver.try_recv() {
+                if self
+                    .in_flight
+                    .get(&result.coord)
+                    .copied()
+                    == Some(result.edit_seq)
+                {
+                    self.in_flight.remove(&result.coord);
+                }
+                let page_matches = mirror
+                    .pages
+                    .get(&result.coord)
+                    .map(|&index| &mirror.pool[index])
+                    .is_some_and(|page| {
+                        page.state == MirrorPageState::Materialized
+                            && page.edit_seq == result.edit_seq
+                    });
+                if !page_matches || !is_within_any_focus(result.coord, focus_chunks, retain_radius_sq)
+                {
+                    continue;
+                }
+                if let Some(previous) = self.entries.remove(&result.coord)
+                    && let Some(handle) = previous.collider_handle
+                {
+                    physics_world.remove_collider(handle);
+                }
+                let collider_handle = result
+                    .collider
+                    .map(|collider| physics_world.collider_set.insert(collider));
+                self.entries.insert(
+                    result.coord,
+                    VoxelColliderEntry {
+                        last_edit_seq: result.edit_seq,
+                        collider_handle,
+                    },
+                );
+                applied_count += 1;
+                if start_time.elapsed().as_micros() as u64 >= apply_budget_microseconds {
+                    break;
+                }
+            }
+        }
+
+        let stale_coords: Vec<ChunkCoordinate> = self
+            .entries
+            .keys()
+            .copied()
+            .filter(|&coord| {
+                !is_within_any_focus(coord, focus_chunks, retain_radius_sq)
+                    || mirror
+                        .pages
+                        .get(&coord)
+                        .map(|&index| &mirror.pool[index])
+                        .is_none_or(|page| page.state != MirrorPageState::Materialized)
+            })
+            .collect();
+        for coord in stale_coords {
+            if let Some(entry) = self.entries.remove(&coord)
+                && let Some(handle) = entry.collider_handle
+            {
+                physics_world.remove_collider(handle);
+            }
+            self.in_flight.remove(&coord);
+        }
+
+        let mut dirty_candidates: Vec<(i64, ChunkCoordinate, u32)> = Vec::new();
+        for (&coord, &page_index) in &mirror.pages {
+            let page = &mirror.pool[page_index];
+            if page.state != MirrorPageState::Materialized {
+                continue;
+            }
+            if !is_within_any_focus(coord, focus_chunks, radius_sq) {
+                continue;
+            }
+            let up_to_date = self
+                .entries
+                .get(&coord)
+                .is_some_and(|entry| entry.last_edit_seq == page.edit_seq);
+            let queued = self
+                .in_flight
+                .get(&coord)
+                .is_some_and(|&seq| seq == page.edit_seq);
+            if !up_to_date && !queued {
+                let dx = (coord[0] - primary_focus[0]) as i64;
+                let dy = (coord[1] - primary_focus[1]) as i64;
+                let dz = (coord[2] - primary_focus[2]) as i64;
+                dirty_candidates.push((dx * dx + dy * dy + dz * dz, coord, page.edit_seq));
+            }
+        }
+
+        dirty_candidates.sort_unstable_by_key(|(dist_sq, _, _)| *dist_sq);
+        let dispatch_limit = dispatch_budget.max(1);
+        let mut dispatched_count = 0usize;
+        let mut built_immediate = false;
+
+        for (dist_sq, coord, edit_seq) in dirty_candidates {
+            if !built_immediate && dist_sq == 0 && !self.entries.contains_key(&coord) {
+                let Some(&page_index) = mirror.pages.get(&coord) else {
+                    continue;
+                };
+                let page = &mirror.pool[page_index];
+                let collider_handle = build_voxel_collider_from_bits(coord, &page.solid)
+                    .map(|collider| physics_world.collider_set.insert(collider));
+                self.entries.insert(
+                    coord,
+                    VoxelColliderEntry {
+                        last_edit_seq: edit_seq,
+                        collider_handle,
+                    },
+                );
+                self.in_flight.remove(&coord);
+                applied_count += 1;
+                built_immediate = true;
+                continue;
+            }
+            if dispatched_count >= dispatch_limit {
+                break;
+            }
+            let Some(&page_index) = mirror.pages.get(&coord) else {
+                continue;
+            };
+            let page = &mirror.pool[page_index];
+            if let Some(sender) = self
+                .worker
+                .as_ref()
+                .and_then(|worker| worker.request_sender.as_ref())
+                && sender
+                    .send(VoxelColliderBuildRequest {
+                        coord,
+                        edit_seq,
+                        solid_bits: page.solid.clone(),
+                    })
+                    .is_ok()
+            {
+                self.in_flight.insert(coord, edit_seq);
+                dispatched_count += 1;
+            }
+        }
+
+        self.last_rebuild_microseconds = start_time.elapsed().as_micros() as u64;
+        vox_tracy::plot_f64("rapier_chunk_colliders", self.collider_count() as f64);
+        vox_tracy::plot_f64("rapier_rebuild_us", self.last_rebuild_microseconds as f64);
+        vox_tracy::plot_f64("rapier_bodies", physics_world.body_count() as f64);
+        applied_count
+    }
+
     pub fn is_aabb_ready(
         &self,
         mirror: &MirrorManager,
@@ -833,6 +1064,40 @@ pub(crate) fn on_remove_physics_handle(
     }
 }
 
+fn build_voxel_collider_from_bits(
+    coord: ChunkCoordinate,
+    solid_bits: &[u32; 1024],
+) -> Option<Collider> {
+    let surface_voxels = extract_surface_voxels(solid_bits);
+    if surface_voxels.is_empty() {
+        return None;
+    }
+    let origin = Vec3::new(
+        (coord[0] * CHUNK_SIZE_I32) as f32,
+        (coord[1] * CHUNK_SIZE_I32) as f32,
+        (coord[2] * CHUNK_SIZE_I32) as f32,
+    );
+    Some(
+        ColliderBuilder::voxels(Vector::new(1.0, 1.0, 1.0), &surface_voxels)
+            .translation(vec3_to_rapier(origin))
+            .friction(0.0)
+            .build(),
+    )
+}
+
+fn is_within_any_focus(
+    coord: ChunkCoordinate,
+    focus_chunks: &[ChunkCoordinate],
+    radius_sq: i64,
+) -> bool {
+    focus_chunks.iter().any(|focus| {
+        let dx = (coord[0] - focus[0]) as i64;
+        let dy = (coord[1] - focus[1]) as i64;
+        let dz = (coord[2] - focus[2]) as i64;
+        dx * dx + dy * dy + dz * dz <= radius_sq
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -945,6 +1210,62 @@ mod tests {
         let _ = cache.sync_from_mirror(&mut physics_world, &mirror, coord, 4);
         assert_eq!(cache.collider_count(), 0);
         assert_eq!(physics_world.collider_count(), 0);
+    }
+
+    #[test]
+    fn test_sync_from_mirror_async_builds_applies_and_evicts() {
+        let mut physics_world = PhysicsWorld::new();
+        let mut mirror = MirrorManager::new(4, 2);
+        let mut cache = VoxelColliderCache::default();
+
+        let near_coord = [1, 0, 0];
+        let far_coord = [10, 0, 0];
+
+        let near_page = mirror.free_pages.pop().unwrap() as usize;
+        mirror.pool[near_page].coord = near_coord;
+        mirror.pool[near_page].state = MirrorPageState::Materialized;
+        mirror.pool[near_page].edit_seq = 1;
+        set_solid_voxel(&mut mirror.pool[near_page], 4, 4, 4);
+        mirror.pages.insert(near_coord, near_page);
+
+        let far_page = mirror.free_pages.pop().unwrap() as usize;
+        mirror.pool[far_page].coord = far_coord;
+        mirror.pool[far_page].state = MirrorPageState::Materialized;
+        mirror.pool[far_page].edit_seq = 1;
+        set_solid_voxel(&mut mirror.pool[far_page], 4, 4, 4);
+        mirror.pages.insert(far_coord, far_page);
+
+        let focus = [[0, 0, 0]];
+        let _ = cache.sync_from_mirror_async(&mut physics_world, &mirror, &focus, 2, 4, 2000);
+        for _ in 0..100 {
+            if cache.contains_chunk(near_coord) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let _ = cache.sync_from_mirror_async(&mut physics_world, &mirror, &focus, 2, 4, 2000);
+        }
+        assert!(cache.contains_chunk(near_coord));
+        assert!(!cache.contains_chunk(far_coord));
+
+        mirror.pool[near_page].edit_seq = 2;
+        let _ = cache.sync_from_mirror_async(&mut physics_world, &mirror, &focus, 2, 4, 2000);
+        for _ in 0..100 {
+            if cache
+                .entries
+                .get(&near_coord)
+                .is_some_and(|entry| entry.last_edit_seq == 2)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let _ = cache.sync_from_mirror_async(&mut physics_world, &mirror, &focus, 2, 4, 2000);
+        }
+        assert_eq!(cache.entries.get(&near_coord).unwrap().last_edit_seq, 2);
+
+        let far_focus = [[20, 0, 0]];
+        let _ = cache.sync_from_mirror_async(&mut physics_world, &mirror, &far_focus, 2, 4, 2000);
+        assert!(!cache.contains_chunk(near_coord));
+        assert_eq!(cache.collider_count(), 0);
     }
 
     #[test]

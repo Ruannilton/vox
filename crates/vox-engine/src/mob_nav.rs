@@ -15,6 +15,7 @@ use crate::wasm_ecs_runtime::{BlockTagLookup, MirrorHandle};
 
 pub const MAX_ASTAR_EXPANSIONS_PER_TICK: usize = 512;
 pub const NAV_WINDOW_RADIUS_XZ: i32 = 16;
+pub const WANDER_NAV_WINDOW_RADIUS_XZ: i32 = 6;
 pub const NAV_WINDOW_RADIUS_Y: i32 = 6;
 const NAV_CARDINAL_DIRS: [[i32; 2]; 4] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const STEERING_ARRIVAL_RADIUS_SQ: f32 = 0.25;
@@ -86,27 +87,75 @@ impl LocalNavWindow {
         let size_y = (radius_y * 2 + 1) as usize;
         let size_z = (radius_xz * 2 + 1) as usize;
         let mut cells = vec![NavCell::default(); size_x * size_y * size_z];
+        let fluid_snapshot = fluid.map(crate::voxel_fluid_worker::FluidBridge::snapshot);
 
-        for x in 0..size_x {
-            let wx = origin[0] + x as i32;
-            for z in 0..size_z {
-                let wz = origin[2] + z as i32;
-                for y in 0..size_y {
-                    let wy = origin[1] + y as i32;
-                    let idx = x + z * size_x + y * size_x * size_z;
-                    if let Some(sample) = mirror.voxel_get([wx, wy, wz]) {
-                        let fluid_cost = fluid
-                            .map(|f| aquatic_step_cost(f.sample_at([wx, wy, wz])) as u16)
-                            .unwrap_or(0);
-                        cells[idx] = NavCell {
-                            state: if sample.solid {
-                                NavCellState::Solid
-                            } else {
-                                NavCellState::Air
-                            },
-                            block_id: sample.block_id,
-                            fluid_cost,
-                        };
+        let max_wx = origin[0] + size_x as i32 - 1;
+        let max_wy = origin[1] + size_y as i32 - 1;
+        let max_wz = origin[2] + size_z as i32 - 1;
+        let min_chunk_x = origin[0].div_euclid(32);
+        let max_chunk_x = max_wx.div_euclid(32);
+        let min_chunk_y = origin[1].div_euclid(32);
+        let max_chunk_y = max_wy.div_euclid(32);
+        let min_chunk_z = origin[2].div_euclid(32);
+        let max_chunk_z = max_wz.div_euclid(32);
+
+        for chunk_x in min_chunk_x..=max_chunk_x {
+            let chunk_min_x = chunk_x * 32;
+            let start_wx = origin[0].max(chunk_min_x);
+            let end_wx = max_wx.min(chunk_min_x + 31);
+            for chunk_z in min_chunk_z..=max_chunk_z {
+                let chunk_min_z = chunk_z * 32;
+                let start_wz = origin[2].max(chunk_min_z);
+                let end_wz = max_wz.min(chunk_min_z + 31);
+                for chunk_y in min_chunk_y..=max_chunk_y {
+                    let Some(&page_index) = mirror.pages.get(&[chunk_x, chunk_y, chunk_z]) else {
+                        continue;
+                    };
+                    let page = &mirror.pool[page_index];
+                    if page.state != crate::voxel_mirror::MirrorPageState::Materialized {
+                        continue;
+                    }
+                    let chunk_min_y = chunk_y * 32;
+                    let start_wy = origin[1].max(chunk_min_y);
+                    let end_wy = max_wy.min(chunk_min_y + 31);
+                    for wx in start_wx..=end_wx {
+                        let local_x = (wx - chunk_min_x) as usize;
+                        let out_x = (wx - origin[0]) as usize;
+                        let x_shift = local_x << 10;
+                        for wz in start_wz..=end_wz {
+                            let local_z = (wz - chunk_min_z) as usize;
+                            let out_z = (wz - origin[2]) as usize;
+                            let base_idx = (local_z << 5) | x_shift;
+                            let out_xz = out_x + out_z * size_x;
+                            for wy in start_wy..=end_wy {
+                                let local_y = (wy - chunk_min_y) as usize;
+                                let linear_index = base_idx | local_y;
+                                let solid = (page.solid[linear_index >> 5]
+                                    & (1u32 << (linear_index & 31)))
+                                    != 0;
+                                let fluid_cost = if !solid {
+                                    fluid_snapshot
+                                        .as_deref()
+                                        .map(|snapshot| {
+                                            aquatic_step_cost(snapshot.fluid_sample_at([wx, wy, wz]))
+                                                as u16
+                                        })
+                                        .unwrap_or(0)
+                                } else {
+                                    0
+                                };
+                                let out_y = (wy - origin[1]) as usize;
+                                cells[out_xz + out_y * size_x * size_z] = NavCell {
+                                    state: if solid {
+                                        NavCellState::Solid
+                                    } else {
+                                        NavCellState::Air
+                                    },
+                                    block_id: page.ids[linear_index],
+                                    fluid_cost,
+                                };
+                            }
+                        }
                     }
                 }
             }
@@ -557,6 +606,31 @@ pub(crate) fn collect_avoid_block_ids(
         }
     }
     ids
+}
+
+pub(crate) fn is_standable_in_mirror(
+    mirror: &MirrorManager,
+    feet_voxel: [i32; 3],
+    clearance_height: i32,
+) -> bool {
+    let floor_below = [feet_voxel[0], feet_voxel[1] - 1, feet_voxel[2]];
+    let Some(floor) = mirror.voxel_get(floor_below) else {
+        return false;
+    };
+    if !floor.solid {
+        return false;
+    }
+    let height = clearance_height.max(1);
+    for dy in 0..height {
+        let Some(sample) = mirror.voxel_get([feet_voxel[0], feet_voxel[1] + dy, feet_voxel[2]])
+        else {
+            return false;
+        };
+        if sample.solid {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn clearance_height_from_half_extents(half_height: f32) -> i32 {

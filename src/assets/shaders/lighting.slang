@@ -283,9 +283,14 @@ float3 shade_surface(
         safe_metallic,
         f0);
 
-    float ao = (!is_dynamic_entity && (render_flags & RENDER_FLAG_VOXEL_AO) != 0u)
-        ? lerp(1.0, voxel_ao(world_position, normal), light_globals.params.y)
-        : 1.0;
+    float ao = 1.0;
+    if (!is_dynamic_entity && (render_flags & RENDER_FLAG_VOXEL_AO) != 0u) {
+        float ao_camera_distance = length(world_position - push_constants.camera_position);
+        if (ao_camera_distance < 96.0) {
+            float ao_fade = saturate((96.0 - ao_camera_distance) / 16.0);
+            ao = lerp(1.0, voxel_ao(world_position, normal), light_globals.params.y * ao_fade);
+        }
+    }
     float sky_factor = sky_exposure_ambient_factor(sky_exposure);
     if (light_globals.counts.y == 2u) return float3(ao * sky_factor);
     float3 sky_ambient = lerp(
@@ -315,7 +320,12 @@ float3 shade_surface(
 
     float3 entity_direct = float3(0.0);
     if ((render_flags & ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR) != 0u) {
-        entity_direct = direct_filtered_image[pixel].rgb * kd_ibl * albedo;
+        uint* light_state = entity_light_state_ptr();
+        uint frame_slot = light_globals.viewport_and_frame.w;
+        uint active_lights = min(light_state[frame_slot * LIGHT_STATE_WORDS_PER_FRAME], light_globals.counts.w);
+        if (active_lights > 0u) {
+            entity_direct = direct_filtered_image[pixel].rgb * kd_ibl * albedo;
+        }
     } else if ((render_flags & RENDER_FLAG_DIRECT_GRID) != 0u) {
         bool entity_shadows = allow_ray_shadows && (render_flags & RENDER_FLAG_ENTITY_SHADOWS) != 0u;
         entity_direct = evaluate_direct_grid_lights_pbr(

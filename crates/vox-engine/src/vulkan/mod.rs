@@ -6,7 +6,7 @@ pub mod swapchain;
 
 pub use buffer::{
     GpuBuffer, GpuImage, fill_buffer_zero, submit_one_time_compute, submit_one_time_graphics,
-    upload_bytes_to_device_buffer,
+    upload_bytes_to_device_buffer, upload_bytes_to_device_buffer_graphics,
 };
 pub(crate) use context::create_timeline_semaphore;
 pub use context::{FrameResource, GpuContext, VulkanError};

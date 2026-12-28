@@ -123,6 +123,7 @@ pub(crate) fn spawn_hydrology_stream(
     thread::Builder::new()
         .name("vox-hydrology".to_owned())
         .spawn(move || {
+            lower_background_thread_priority();
             vox_tracy::set_thread_name("vox-hydrology");
             run_hydrology_stream(&stream, &terrain, window_reach);
         })
@@ -139,6 +140,7 @@ pub(crate) fn build_carved_tiles(
             .chunks(BLOCK_REGIONS as usize)
             .map(|row| {
                 scope.spawn(move || {
+                    lower_background_thread_priority();
                     row.iter()
                         .map(|&region| {
                             Arc::new(build_hydro_tile_with_sampler(
@@ -167,6 +169,17 @@ pub(crate) fn settle_carved_tiles(
 ) -> Vec<Arc<SettledWaterTile>> {
     let _zone = vox_tracy::zone_span("water_settlement");
     settle_generated_water(tiles, terrain.sea_level, &terrain.sample_height)
+}
+
+pub(crate) fn lower_background_thread_priority() {
+    #[cfg(windows)]
+    unsafe {
+        let thread = windows_sys::Win32::System::Threading::GetCurrentThread();
+        let _ = windows_sys::Win32::System::Threading::SetThreadPriority(
+            thread,
+            windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
+        );
+    }
 }
 
 fn run_hydrology_stream(stream: &HydrologyStream, terrain: &GeneratedTerrain, window_reach: i32) {
