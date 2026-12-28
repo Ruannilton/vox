@@ -51,6 +51,7 @@ def create_parser() -> argparse.ArgumentParser:
 
     tracy_parser = add_command(commands, "tracy", "abre o Tracy e roda o Vox instrumentado", handle_tracy, True)
     add_build_options(tracy_parser)
+    tracy_parser.add_argument("--headless", action="store_true", help="captura sem janela com salvamento periódico")
 
     build_parser = add_command(commands, "build", "compila o que mudou sem executar", handle_build, False)
     add_build_options(build_parser)
@@ -92,9 +93,16 @@ def handle_run(options: argparse.Namespace, extra_arguments: list[str]) -> int:
 
 
 def handle_tracy(options: argparse.Namespace, extra_arguments: list[str]) -> int:
-    open_profiler()
+    headless_flags = {"--tracy-headless", "--tracy-save-interval", "--tracy-dir", "--tracy-output"}
+    headless = options.headless or any(argument in headless_flags for argument in extra_arguments)
+    if not headless:
+        open_profiler()
     build_all(options, EngineOptions(tracy=True, release=options.release))
-    arguments = extra_arguments if "--tracy" in extra_arguments else ["--tracy", *extra_arguments]
+    arguments = list(extra_arguments)
+    if headless and "--tracy-headless" not in arguments:
+        arguments.insert(0, "--tracy-headless")
+    if "--tracy" not in arguments:
+        arguments.insert(0, "--tracy")
     return launch_engine(arguments, wait=True)
 
 

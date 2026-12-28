@@ -8,6 +8,12 @@ const DEFAULT_JOURNAL_VRAM_MIB: u64 = 64;
 const MAXIMUM_JOURNAL_VRAM_MIB: u64 = 4096;
 const JOURNAL_FLAG: &str = "--journal";
 const TRACY_FLAG: &str = "--tracy";
+const TRACY_HEADLESS_FLAG: &str = "--tracy-headless";
+const TRACY_SAVE_INTERVAL_FLAG: &str = "--tracy-save-interval";
+const TRACY_DIR_FLAG: &str = "--tracy-dir";
+const DEFAULT_TRACY_SAVE_INTERVAL_SECS: u64 = 30;
+const MINIMUM_TRACY_SAVE_INTERVAL_SECS: u64 = 1;
+const MAXIMUM_TRACY_SAVE_INTERVAL_SECS: u64 = 3600;
 
 const FLAG_CATALOG: &[FlagDescriptor] = &[
     FlagDescriptor {
@@ -85,10 +91,38 @@ const FLAG_CATALOG: &[FlagDescriptor] = &[
     FlagDescriptor {
         flag: TRACY_FLAG,
         label: "Inicializar com o Tracy",
-        description: "Ativa a instrumentação do Tracy no jogo e abre o profiler se ele estiver disponível.",
+        description: "Ativa a instrumentação do Tracy no jogo e abre o profiler gráfico, exceto no modo sem janela.",
         debug_only: true,
         requires: None,
         kind: FlagKind::Toggle,
+    },
+    FlagDescriptor {
+        flag: TRACY_HEADLESS_FLAG,
+        label: "Capturar Tracy sem janela",
+        description: "Inicia o tracy-capture sem janela conectado automaticamente, salvando periodicamente e ao fechar.",
+        debug_only: true,
+        requires: Some(TRACY_FLAG),
+        kind: FlagKind::Toggle,
+    },
+    FlagDescriptor {
+        flag: TRACY_SAVE_INTERVAL_FLAG,
+        label: "Intervalo de salvamento do Tracy (s)",
+        description: "Intervalo em segundos entre salvamentos periódicos do .tracy (cada save sobrepõe o anterior).",
+        debug_only: true,
+        requires: Some(TRACY_HEADLESS_FLAG),
+        kind: FlagKind::Number {
+            minimum: MINIMUM_TRACY_SAVE_INTERVAL_SECS,
+            maximum: MAXIMUM_TRACY_SAVE_INTERVAL_SECS,
+            default: DEFAULT_TRACY_SAVE_INTERVAL_SECS,
+        },
+    },
+    FlagDescriptor {
+        flag: TRACY_DIR_FLAG,
+        label: "Pasta da captura do Tracy",
+        description: "Onde o arquivo .tracy da captura sem janela é salvo.",
+        debug_only: true,
+        requires: Some(TRACY_HEADLESS_FLAG),
+        kind: FlagKind::Directory,
     },
 ];
 
@@ -203,6 +237,16 @@ impl LaunchSettings {
             })
     }
 
+    pub(crate) fn tracy_headless_enabled(&self) -> bool {
+        FLAG_CATALOG
+            .iter()
+            .find(|descriptor| descriptor.flag == TRACY_HEADLESS_FLAG)
+            .is_some_and(|descriptor| {
+                self.availability(descriptor) == FlagAvailability::Available
+                    && self.value(descriptor) == Some(&FlagValue::Enabled(true))
+            })
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -237,6 +281,9 @@ mod tests {
             ("--no-async-compute", FlagValue::Enabled(true)),
             ("--validation", FlagValue::Enabled(true)),
             ("--tracy", FlagValue::Enabled(true)),
+            ("--tracy-headless", FlagValue::Enabled(true)),
+            ("--tracy-save-interval", FlagValue::Number(15)),
+            ("--tracy-dir", FlagValue::Text("capturas".to_string())),
             ("--desconhecida", FlagValue::Enabled(true)),
         ]
     }
@@ -259,6 +306,11 @@ mod tests {
                 "--journal-dir",
                 "saida",
                 "--tracy",
+                "--tracy-headless",
+                "--tracy-save-interval",
+                "15",
+                "--tracy-dir",
+                "capturas",
             ]
         );
     }
@@ -292,6 +344,31 @@ mod tests {
         assert!(!standard_with_tracy.tracy_enabled());
         let debug_without_tracy = settings(GameBuild::Debug, &[]);
         assert!(!debug_without_tracy.tracy_enabled());
+    }
+
+    #[test]
+    fn launcher_launch_tracy_headless_requires_debug_and_tracy() {
+        let headless_only = settings(
+            GameBuild::Debug,
+            &[("--tracy-headless", FlagValue::Enabled(true))],
+        );
+        assert!(!headless_only.tracy_headless_enabled());
+        let standard = settings(
+            GameBuild::Standard,
+            &[
+                ("--tracy", FlagValue::Enabled(true)),
+                ("--tracy-headless", FlagValue::Enabled(true)),
+            ],
+        );
+        assert!(!standard.tracy_headless_enabled());
+        let enabled = settings(
+            GameBuild::Debug,
+            &[
+                ("--tracy", FlagValue::Enabled(true)),
+                ("--tracy-headless", FlagValue::Enabled(true)),
+            ],
+        );
+        assert!(enabled.tracy_headless_enabled());
     }
 
     #[test]

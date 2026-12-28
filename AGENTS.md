@@ -71,7 +71,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 - **Estado do trabalho entre ferramentas**: `python tools/agent_sync/status.py`.
 - **Comando único `vox`** (`vox.bat` → `tools/vox_cli/`, Python): no `cmd`, `vox <comando>`; no PowerShell, `.\vox <comando>`; em outros shells, `python tools/vox_cli <comando>`. Argumentos extras de `run`, `tracy`, `studio`, `perf` e `test` são repassados ao programa executado.
   - `vox run [args do vox.exe]`: compila só o que mudou (shaders Slang em paralelo → `bin/*.spv`, `core.wasm`, ferramentas Odin, `bin/game.vpack`, engine Rust), atualiza `bin/vox.exe` e abre em `bin/`.
-  - `vox tracy [args do vox.exe]`: abre `tools/tracy/tracy-profiler.exe`, compila com a feature `tracy` e executa.
+  - `vox tracy [--headless] [args do vox.exe]`: compila com a feature `tracy` e executa; sem `--headless` abre `tools/tracy/tracy-profiler.exe`, e com `--headless` captura sem janela salvando periodicamente e ao fechar.
   - `vox build [--tracy] [--output <nome>]`: só compila.
   - `vox studio`: compila e abre o Vox Mod Studio.
   - `vox launcher`: compila tudo e abre o launcher (perfis, configurações e mods). Publica também `bin/vox-debug.exe`, a build de debug (compilada com a feature `tracy`) que o perfil pode escolher; com `--release`, `vox.exe` sai otimizado e `vox-debug.exe` continua de debug.

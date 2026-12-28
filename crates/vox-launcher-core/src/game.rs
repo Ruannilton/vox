@@ -69,7 +69,7 @@ impl GameSession {
                 folder: world.clone(),
             });
         }
-        if options.launch.tracy_enabled() {
+        if options.launch.tracy_enabled() && !options.launch.tracy_headless_enabled() {
             open_tracy_profiler(paths);
         }
         let started = SystemTime::now();
@@ -351,6 +351,18 @@ mod tests {
         let local = root.join(format!("tracy-profiler{}", std::env::consts::EXE_SUFFIX));
         fs::write(&local, b"").expect("gravar local");
         assert_eq!(paths.tracy_profiler(), Some(local));
+
+        assert_eq!(paths.tracy_capture(), None);
+        let capture_fallback = directory
+            .path()
+            .join("tools")
+            .join("tracy")
+            .join(format!("tracy-capture{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&capture_fallback, b"").expect("gravar fallback capture");
+        assert_eq!(paths.tracy_capture(), Some(capture_fallback));
+        let capture_local = root.join(format!("tracy-capture{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&capture_local, b"").expect("gravar local capture");
+        assert_eq!(paths.tracy_capture(), Some(capture_local));
     }
 
     #[test]
