@@ -8694,8 +8694,38 @@ fn options_with_current(names: &[&str], current: &str) -> Vec<SearchableOption> 
 }
 
 fn layout_prefs_path() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata)
+    #[cfg(windows)]
+    {
+        resolve_layout_prefs_path(std::env::var("APPDATA").ok().as_deref(), None, None)
+    }
+    #[cfg(not(windows))]
+    {
+        resolve_layout_prefs_path(
+            None,
+            std::env::var("XDG_CONFIG_HOME").ok().as_deref(),
+            std::env::var("HOME").ok().as_deref(),
+        )
+    }
+}
+
+fn resolve_layout_prefs_path(
+    appdata: Option<&str>,
+    xdg_config_home: Option<&str>,
+    home: Option<&str>,
+) -> PathBuf {
+    if let Some(value) = appdata.filter(|value| !value.is_empty()) {
+        return PathBuf::from(value)
+            .join("vox-mod-studio")
+            .join("layout.json");
+    }
+    if let Some(value) = xdg_config_home.filter(|value| !value.is_empty()) {
+        return PathBuf::from(value)
+            .join("vox-mod-studio")
+            .join("layout.json");
+    }
+    if let Some(value) = home.filter(|value| !value.is_empty()) {
+        return PathBuf::from(value)
+            .join(".config")
             .join("vox-mod-studio")
             .join("layout.json");
     }

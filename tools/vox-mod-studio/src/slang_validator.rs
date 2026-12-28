@@ -345,18 +345,21 @@ fn unqualified_type_name(canonical: &str) -> &str {
 }
 
 fn resolve_slangc_path() -> Option<PathBuf> {
+    let executable_name = format!("slangc{}", std::env::consts::EXE_SUFFIX);
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        let local = dir.join("slangc.exe");
+        let local = dir.join(&executable_name);
         if local.is_file() {
             return Some(local);
         }
     }
     if let Ok(vulkan_sdk) = env::var("VULKAN_SDK") {
-        let sdk_bin = Path::new(&vulkan_sdk).join("Bin").join("slangc.exe");
-        if sdk_bin.is_file() {
-            return Some(sdk_bin);
+        for bin_dir in ["bin", "Bin"] {
+            let sdk_bin = Path::new(&vulkan_sdk).join(bin_dir).join(&executable_name);
+            if sdk_bin.is_file() {
+                return Some(sdk_bin);
+            }
         }
     }
     if Command::new("slangc").arg("-v").output().is_ok() {

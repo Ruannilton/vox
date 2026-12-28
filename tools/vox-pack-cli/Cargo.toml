@@ -1,0 +1,16 @@
+[package]
+name = "vox-pack-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "vox-pack"
+path = "src/main.rs"
+
+[dependencies]
+bytemuck.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+vox-vpack.workspace = true

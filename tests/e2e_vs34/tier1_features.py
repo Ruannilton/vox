@@ -19,6 +19,8 @@ from common import (
     SRC_DIR,
     TOOLS_SIM_DIR,
     VPACK_DIR,
+    VOX_BIN,
+    VOX_TRACY_BIN,
     TestCase,
     build_cargo_vox,
     build_odin,
@@ -650,7 +652,7 @@ def t1_fa5_06_odin_test_framegraph() -> tuple[bool, str]:
 
 def t1_fa6_01_vox_smoke_replay_clean_log() -> tuple[bool, str]:
     res = run_vox_replay(
-        BIN_DIR / "vox.exe",
+        VOX_BIN,
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_smoke.jsonl",
     )
@@ -659,7 +661,7 @@ def t1_fa6_01_vox_smoke_replay_clean_log() -> tuple[bool, str]:
 
 def t1_fa6_02_vox_tracy_full_teardown_zero_leaks() -> tuple[bool, str]:
     res = run_vox_replay(
-        BIN_DIR / "vox_tracy.exe",
+        VOX_TRACY_BIN,
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_smoke.jsonl",
         full_teardown=True,
@@ -671,7 +673,7 @@ def t1_fa6_02_vox_tracy_full_teardown_zero_leaks() -> tuple[bool, str]:
 def t1_fa6_03_telemetry_snapshot_valid_json() -> tuple[bool, str]:
     before = snapshot_all_telemetry_jsons()
     res = run_vox_replay(
-        BIN_DIR / "vox.exe",
+        VOX_BIN,
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_s2_crystal_telemetry.jsonl",
     )
@@ -711,7 +713,7 @@ def t1_fa6_04_add_remove_block_replay_flushes_cleanly() -> tuple[bool, str]:
         ]
         replay.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
         res = run_vox_replay(
-            BIN_DIR / "vox.exe",
+            VOX_BIN,
             FIXTURES_DIR / "e2e_base.ini",
             replay,
         )
@@ -726,7 +728,7 @@ def t1_fa6_04_add_remove_block_replay_flushes_cleanly() -> tuple[bool, str]:
 
 def t1_fa6_05_teleport_replay_streams_cleanly() -> tuple[bool, str]:
     res = run_vox_replay(
-        BIN_DIR / "vox.exe",
+        VOX_BIN,
         FIXTURES_DIR / "e2e_profiling.ini",
         FIXTURES_DIR / "e2e_replay_s4_lod_teleport.jsonl",
     )
@@ -746,7 +748,7 @@ def t1_fa6_06_replay_vpack_v2_loaded_log() -> tuple[bool, str]:
     if hdr["version"] != 2 or hdr["section_count"] != 27:
         return False, f"bin/game.vpack is not v2/27 sections: {hdr}"
     res = run_vox_replay(
-        BIN_DIR / "vox.exe",
+        VOX_BIN,
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_smoke.jsonl",
         pack_path=vpack_path,

@@ -2,14 +2,15 @@ import filecmp
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 
 from project import BIN_DIRECTORY, REPOSITORY_ROOT, TARGET_DIRECTORY, BuildError, find_tool, report, run_checked
 
 EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
-PROFILER_PATH = REPOSITORY_ROOT / "tools" / "tracy" / "tracy-profiler.exe"
+PROFILER_PATH = REPOSITORY_ROOT / "tools" / "tracy" / f"tracy-profiler{EXECUTABLE_SUFFIX}"
 CAPTURE_SCRIPT = (
-    REPOSITORY_ROOT / ".agents" / "skills" / "vox-performance-analysis" / "scripts" / "run_perf_capture.ps1"
+    REPOSITORY_ROOT / ".agents" / "skills" / "vox-performance-analysis" / "scripts" / "run_perf_capture.py"
 )
 
 
@@ -49,6 +50,8 @@ def launch_launcher(arguments: list[str]) -> int:
 def open_profiler() -> None:
     if PROFILER_PATH.exists():
         subprocess.Popen([str(PROFILER_PATH)], cwd=REPOSITORY_ROOT)
+    elif (in_path := shutil.which("tracy-profiler")):
+        subprocess.Popen([in_path], cwd=REPOSITORY_ROOT)
     else:
         report(f"profiler ausente em {PROFILER_PATH.relative_to(REPOSITORY_ROOT)}; abra a interface do Tracy manualmente")
 
@@ -73,7 +76,7 @@ def run_tests(tracy: bool, arguments: list[str]) -> int:
 
 
 def run_capture(arguments: list[str]) -> int:
-    command = ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(CAPTURE_SCRIPT), *arguments]
+    command = [sys.executable, str(CAPTURE_SCRIPT), *arguments]
     return subprocess.run(command, cwd=REPOSITORY_ROOT).returncode
 
 

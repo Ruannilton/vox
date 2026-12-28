@@ -18,6 +18,7 @@ from common import (
     SHADERS_DIR,
     SRC_DIR,
     VPACK_DIR,
+    VOX_BIN,
     TestCase,
     _RUNTIME_LOCK,
     _scan_odin_comments_and_strings,
@@ -916,7 +917,7 @@ def t2_fa5_05_negative_world_coords_multiblock_chunk_split() -> tuple[bool, str]
 
 
 def t2_fa6_01_vox_invalid_ini_syntax_exits_nonzero() -> tuple[bool, str]:
-    exe = BIN_DIR / "vox.exe"
+    exe = VOX_BIN
     if not exe.is_file():
         return False, f"missing {exe}"
     with tempfile.TemporaryDirectory(prefix="vox_e2e_bad_ini_") as tmp:
@@ -938,7 +939,7 @@ def t2_fa6_01_vox_invalid_ini_syntax_exits_nonzero() -> tuple[bool, str]:
 
 
 def t2_fa6_02_vox_invalid_ini_rule_exits_nonzero() -> tuple[bool, str]:
-    exe = BIN_DIR / "vox.exe"
+    exe = VOX_BIN
     if not exe.is_file():
         return False, f"missing {exe}"
     base_text = (FIXTURES_DIR / "e2e_base.ini").read_text(encoding="utf-8")
@@ -962,7 +963,7 @@ def t2_fa6_02_vox_invalid_ini_rule_exits_nonzero() -> tuple[bool, str]:
 
 
 def t2_fa6_03_vox_malformed_replay_first_line_exits_nonzero() -> tuple[bool, str]:
-    exe = BIN_DIR / "vox.exe"
+    exe = VOX_BIN
     if not exe.is_file():
         return False, f"missing {exe}"
     with tempfile.TemporaryDirectory(prefix="vox_e2e_bad_jsonl_") as tmp:
@@ -984,7 +985,7 @@ def t2_fa6_03_vox_malformed_replay_first_line_exits_nonzero() -> tuple[bool, str
 
 
 def t2_fa6_04_vox_missing_vpack_exits_nonzero() -> tuple[bool, str]:
-    exe = BIN_DIR / "vox.exe"
+    exe = VOX_BIN
     if not exe.is_file():
         return False, f"missing {exe}"
     with tempfile.TemporaryDirectory(prefix="vox_e2e_no_vpack_") as tmp:
@@ -1006,7 +1007,7 @@ def t2_fa6_04_vox_missing_vpack_exits_nonzero() -> tuple[bool, str]:
 
 
 def t2_fa6_05_vox_missing_flag_arg_exits_nonzero() -> tuple[bool, str]:
-    exe = BIN_DIR / "vox.exe"
+    exe = VOX_BIN
     if not exe.is_file():
         return False, f"missing {exe}"
     with _RUNTIME_LOCK:
@@ -1036,7 +1037,7 @@ def t2_fa6_06_vox_negative_world_teleport_and_edit_boundary() -> tuple[bool, str
         ]
         replay.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
         res = run_vox_replay(
-            BIN_DIR / "vox.exe",
+            VOX_BIN,
             FIXTURES_DIR / "e2e_base.ini",
             replay,
         )

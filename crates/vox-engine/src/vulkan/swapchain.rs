@@ -95,6 +95,7 @@ impl SwapchainState {
                     | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR,
             );
 
+        let composite_alpha = select_composite_alpha(capabilities.supported_composite_alpha);
         let create_info = vk::SwapchainCreateInfoKHR::default()
             .surface(context.surface)
             .min_image_count(image_count)
@@ -105,7 +106,7 @@ impl SwapchainState {
             .image_usage(image_usage)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
             .pre_transform(capabilities.current_transform)
-            .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
+            .composite_alpha(composite_alpha)
             .present_mode(present_mode)
             .clipped(true);
 
@@ -320,6 +321,22 @@ impl SwapchainState {
     }
 }
 
+fn select_composite_alpha(
+    supported: vk::CompositeAlphaFlagsKHR,
+) -> vk::CompositeAlphaFlagsKHR {
+    for candidate in [
+        vk::CompositeAlphaFlagsKHR::OPAQUE,
+        vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED,
+        vk::CompositeAlphaFlagsKHR::POST_MULTIPLIED,
+        vk::CompositeAlphaFlagsKHR::INHERIT,
+    ] {
+        if supported.contains(candidate) {
+            return candidate;
+        }
+    }
+    vk::CompositeAlphaFlagsKHR::OPAQUE
+}
+
 fn compute_render_extent(
     output_extent: vk::Extent2D,
     render_scale_percent: u32,
@@ -356,5 +373,27 @@ mod tests {
         assert_eq!(size(1366, 767, 50, true), (682, 384));
         assert_eq!(size(3, 1, 50, true), (2, 2));
         assert_eq!(size(1280, 720, 50, false), (1280, 720));
+    }
+
+    #[test]
+    fn select_composite_alpha_prefers_opaque_with_fallbacks() {
+        assert_eq!(
+            select_composite_alpha(
+                vk::CompositeAlphaFlagsKHR::OPAQUE | vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED
+            ),
+            vk::CompositeAlphaFlagsKHR::OPAQUE
+        );
+        assert_eq!(
+            select_composite_alpha(vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED),
+            vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED
+        );
+        assert_eq!(
+            select_composite_alpha(vk::CompositeAlphaFlagsKHR::INHERIT),
+            vk::CompositeAlphaFlagsKHR::INHERIT
+        );
+        assert_eq!(
+            select_composite_alpha(vk::CompositeAlphaFlagsKHR::empty()),
+            vk::CompositeAlphaFlagsKHR::OPAQUE
+        );
     }
 }

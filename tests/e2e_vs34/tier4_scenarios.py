@@ -9,6 +9,8 @@ from common import (
     BIN_DIR,
     FIXTURES_DIR,
     MODS_CORE_DIR,
+    VOX_BIN,
+    VOX_TRACY_BIN,
     TestCase,
     build_vox_tools_into,
     create_synthetic_mod,
@@ -38,7 +40,7 @@ def t4_s1_plains_monolith_explore() -> tuple[bool, str]:
         return False, f"bin/game.vpack is not v2 with structures: {hdr}"
 
     res = run_vox_replay(
-        BIN_DIR / "vox.exe",
+        VOX_BIN,
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_s1_monolith_explore.jsonl",
     )
@@ -51,7 +53,7 @@ def t4_s2_crystal_lighting_telemetry() -> tuple[bool, str]:
         return False, f"missing {mono}"
     before = snapshot_all_telemetry_jsons()
     res = run_vox_replay(
-        BIN_DIR / "vox.exe",
+        VOX_BIN,
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_s2_crystal_telemetry.jsonl",
     )
@@ -93,7 +95,7 @@ def t4_s3_player_structure_edits() -> tuple[bool, str]:
         return False, "bin/voxel.spv missing stamp_chunk_voxels"
 
     res = run_vox_replay(
-        BIN_DIR / "vox.exe",
+        VOX_BIN,
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_s3_structure_edits.jsonl",
     )
@@ -125,7 +127,7 @@ def t4_s4_coarse_to_full_lod_teleport() -> tuple[bool, str]:
         return False, "bin/lod.spv missing lod_stamp_cells"
 
     res = run_vox_replay(
-        BIN_DIR / "vox.exe",
+        VOX_BIN,
         FIXTURES_DIR / "e2e_profiling.ini",
         FIXTURES_DIR / "e2e_replay_s4_lod_teleport.jsonl",
     )
@@ -187,7 +189,7 @@ def t4_s5_custom_mod_vpack_v2_workload() -> tuple[bool, str]:
             return False, f"custom_e2e.vpack is not v2/27 sections: {hdr}"
 
         res = run_vox_replay(
-            BIN_DIR / "vox.exe",
+            VOX_BIN,
             FIXTURES_DIR / "e2e_base.ini",
             FIXTURES_DIR / "e2e_replay_s5_custom_mod.jsonl",
             pack_path=custom_vpack,
@@ -212,7 +214,7 @@ def t4_s6_full_teardown_zero_vuid_zero_leaks() -> tuple[bool, str]:
 
     before = snapshot_all_telemetry_jsons()
     res = run_vox_replay(
-        BIN_DIR / "vox_tracy.exe",
+        VOX_TRACY_BIN,
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_s6_full_teardown.jsonl",
         full_teardown=True,

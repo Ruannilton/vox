@@ -8475,9 +8475,12 @@ version = "5.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e1720ba5e47e99caccf9c4ffa27fff6721ef3739be724bca9f1cff22e6a4e79"
 dependencies = [
+ "jiff",
+ "libc",
  "log",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
+ "urlencoding",
  "windows 0.62.2",
 ]
 
@@ -8670,6 +8673,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "urlencoding"
+version = "2.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
+
+[[package]]
 name = "usvg"
 version = "0.49.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8776,6 +8785,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vmesh-inspect"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "serde",
+ "serde_json",
+ "vox-vpack",
+]
+
+[[package]]
 name = "vox-config"
 version = "0.1.0"
 dependencies = [
@@ -8851,6 +8870,7 @@ dependencies = [
 name = "vox-launcher"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "gpui-kit",
  "image",
  "rfd",
@@ -8884,6 +8904,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vox-mod-cli"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde",
+ "serde_json",
+ "vox-vpack",
+]
+
+[[package]]
 name = "vox-mod-macros"
 version = "0.1.0"
 dependencies = [
@@ -8911,6 +8941,7 @@ dependencies = [
  "glow 0.18.0",
  "gpui-kit",
  "image",
+ "libloading",
  "proc-macro2",
  "quote",
  "rfd",
@@ -8926,6 +8957,17 @@ dependencies = [
  "vox-vpack",
  "wasmtime",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "vox-pack-cli"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "serde",
+ "serde_json",
+ "vox-vpack",
 ]
 
 [[package]]
@@ -8995,7 +9037,7 @@ dependencies = [
 
 [[package]]
 name = "vulkan-engine"
-version = "0.1.189"
+version = "0.1.190"
 dependencies = [
  "ash",
  "egui",
@@ -9006,7 +9048,6 @@ dependencies = [
  "vox-tracy",
  "vox-ui",
  "vox-vpack",
- "windows-sys 0.59.0",
  "winit",
 ]
 

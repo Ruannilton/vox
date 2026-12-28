@@ -13,7 +13,9 @@ from common import (
     REPO_ROOT,
     SHADERS_DIR,
     TOOLS_SIM_DIR,
+    EXECUTABLE_SUFFIX,
     VPACK_DIR,
+    VOX_BIN,
     TestCase,
     build_cargo_vox,
     build_odin,
@@ -81,7 +83,7 @@ def t3_01_override_vpack_v2_and_vox_replay() -> tuple[bool, str]:
             return False, f"expected v2/27 sections, got {hdr}"
 
         res = run_vox_replay(
-            BIN_DIR / "vox.exe",
+            VOX_BIN,
             FIXTURES_DIR / "e2e_base.ini",
             FIXTURES_DIR / "e2e_replay_smoke.jsonl",
             pack_path=merged_vpack,
@@ -117,7 +119,7 @@ def t3_02_stone_monolith_lighting_and_telemetry() -> tuple[bool, str]:
             return False, f"core_monolith.vpack missing structures or v2 header: {hdr}"
 
         res = run_vox_replay(
-            BIN_DIR / "vox.exe",
+            VOX_BIN,
             FIXTURES_DIR / "e2e_base.ini",
             FIXTURES_DIR / "e2e_replay_s2_crystal_telemetry.jsonl",
             pack_path=core_vpack,
@@ -172,7 +174,7 @@ def t3_03_full_stamp_mirror_and_coarse_lod_transition() -> tuple[bool, str]:
         ]
         replay.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
         res = run_vox_replay(
-            BIN_DIR / "vox.exe",
+            VOX_BIN,
             FIXTURES_DIR / "e2e_profiling.ini",
             replay,
         )
@@ -194,7 +196,7 @@ def t3_04_external_edits_unload_and_reload() -> tuple[bool, str]:
         return False, f"cargo test -p vox-engine failed: {ut.stderr.strip() or ut.stdout.strip()}"
 
     res = run_vox_replay(
-        BIN_DIR / "vox.exe",
+        VOX_BIN,
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_unload_reload.jsonl",
     )
@@ -251,7 +253,7 @@ def t3_06_tracy_build_unit_tests_and_full_teardown() -> tuple[bool, str]:
     bld = build_cargo_vox(tracy=True)
     if bld.timed_out or bld.returncode != 0:
         return False, f"Rust tracy build failed: {bld.stderr.strip() or bld.stdout.strip()}"
-    tracy_exe = REPO_ROOT / "target" / "debug" / "vox.exe"
+    tracy_exe = REPO_ROOT / "target" / "debug" / f"vox{EXECUTABLE_SUFFIX}"
     if not tracy_exe.is_file():
         return False, f"missing built binary {tracy_exe}"
     res = run_vox_replay(

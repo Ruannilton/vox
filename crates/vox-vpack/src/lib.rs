@@ -2,10 +2,12 @@ pub mod atmosphere;
 pub mod bbmodel;
 pub mod format;
 pub mod hydrology;
+pub mod mesh_builtins;
 pub mod mob_spawn_rules;
 pub mod noise_graph;
 pub mod particles;
 pub mod terrain_fit;
+pub mod texture_mips;
 pub mod types;
 pub mod vegetation;
 pub mod vmesh;
@@ -15,19 +17,20 @@ pub mod wfc;
 pub mod worldgen;
 
 pub use format::{
-    VpackBiomeProperties, VpackBlockRule, VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEcsWasmModule,
-    VpackEntityPrefab, VpackError, VpackHeader, VpackMobRig, VpackMobSpecies, VpackMobTag,
-    VpackModInfo, VpackParticleEffect, VpackSection, VpackSectionId, VpackStructureProperties,
-    VpackStructureTag, VpackVegetationRule,
-    VpackWasmModule, VpackWfcRules, VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph,
-    VpackWorldgenModule, decode_vpack, decode_vpack_header, fnv1a_64, structure_key_equals, structure_palette_lookup,
-    structure_param_lookup,
+    VpackBiomeProperties, VpackBlockRule, VpackBlockTag, VpackBlockbenchModel, VpackData,
+    VpackEcsWasmModule, VpackEntityPrefab, VpackError, VpackHeader, VpackMobRig, VpackMobSpecies,
+    VpackMobTag, VpackModInfo, VpackParticleEffect, VpackSection, VpackSectionId,
+    VpackStructureProperties, VpackStructureTag, VpackVegetationRule, VpackWasmModule,
+    VpackWfcRules, VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph,
+    VpackWorldgenModule, decode_vpack, decode_vpack_header, encode_vpack, fnv1a_64,
+    structure_key_equals, structure_palette_lookup, structure_param_lookup,
 };
 pub use noise_graph::*;
 pub use types::*;
 pub use wfc::{
-    DEFAULT_WFC_ATTEMPTS, WfcFaces, WfcGroundCell, WfcPiece, WfcPlacement, WfcRules, WfcRulesError, WfcSolution,
-    WfcSolveError, WfcSolver, WfcTerrain, WfcUnmatchedFace, assemble_wfc_voxels,
+    DEFAULT_WFC_ATTEMPTS, WfcFaces, WfcGroundCell, WfcPiece, WfcPlacement, WfcRules,
+    WfcRulesError, WfcSolution, WfcSolveError, WfcSolver, WfcTerrain, WfcUnmatchedFace,
+    assemble_wfc_voxels,
 };
 pub use worldgen::{
     FNL_CELLULAR_DISTANCE_EUCLIDEAN, FNL_CELLULAR_DISTANCE_EUCLIDEANSQ,
