@@ -473,8 +473,8 @@ impl VoxelFluidGpu {
         frame_slot: u32,
         camera_fluid_state: [f32; 4],
         _macro_chunk_count: u32,
-        macro_grid_origin_chunk: [i32; 2],
-        macro_grid_side: u32,
+        _macro_grid_origin_chunk: [i32; 2],
+        _macro_grid_side: u32,
     ) -> u64 {
         let slot = (frame_slot % self.frames_in_flight) as u64;
         let wq_slot_bytes = self.work_queue_slot_bytes();
@@ -538,7 +538,7 @@ impl VoxelFluidGpu {
     ) -> u32 {
         let _zone = vox_tracy::zone_span("fluid_gpu_sync");
         self.collect_retired_slots(completed_graphics_timeline);
-        let mut needs_barrier = self.store_settled_surfaces(
+        let _ = self.store_settled_surfaces(
             gpu,
             command_buffer,
             camera_chunk,
@@ -633,23 +633,6 @@ impl VoxelFluidGpu {
             }
         }
 
-        if upload_count > 0 {
-            let barrier = [vk::MemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
-                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .dst_stage_mask(
-                    vk::PipelineStageFlags2::COMPUTE_SHADER
-                        | vk::PipelineStageFlags2::MESH_SHADER_EXT,
-                )
-                .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)];
-            unsafe {
-                gpu.device.cmd_pipeline_barrier2(
-                    command_buffer,
-                    &vk::DependencyInfo::default().memory_barriers(&barrier),
-                );
-            }
-        }
-
         let desc_base_index = slot_in_ring * self.chunk_descriptor_capacity() as usize;
         let desc_byte_offset = desc_base_index * size_of::<MacroWaterChunkDesc>();
         let described_count = self.described_chunk_count() as usize;
@@ -709,7 +692,6 @@ impl VoxelFluidGpu {
                     &region,
                 );
             }
-            needs_barrier = true;
         }
         let macro_origin = [
             camera_chunk[0] - self.macro_grid_radius,
@@ -753,22 +735,19 @@ impl VoxelFluidGpu {
                 &layer_region,
             );
         }
-        needs_barrier = true;
-        if needs_barrier && upload_count == 0 {
-            let barrier = [vk::MemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
-                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .dst_stage_mask(
-                    vk::PipelineStageFlags2::COMPUTE_SHADER
-                        | vk::PipelineStageFlags2::MESH_SHADER_EXT,
-                )
-                .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)];
-            unsafe {
-                gpu.device.cmd_pipeline_barrier2(
-                    command_buffer,
-                    &vk::DependencyInfo::default().memory_barriers(&barrier),
-                );
-            }
+        let barrier = [vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .dst_stage_mask(
+                vk::PipelineStageFlags2::COMPUTE_SHADER
+                    | vk::PipelineStageFlags2::MESH_SHADER_EXT,
+            )
+            .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)];
+        unsafe {
+            gpu.device.cmd_pipeline_barrier2(
+                command_buffer,
+                &vk::DependencyInfo::default().memory_barriers(&barrier),
+            );
         }
 
         vox_tracy::plot_f64("fluid_active_gpu_slots", self.active_slots.len() as f64);
