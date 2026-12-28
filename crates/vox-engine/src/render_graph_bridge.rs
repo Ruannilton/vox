@@ -136,6 +136,7 @@ pub struct WorldFrameInput<'a> {
     pub sky_exposure: &'a mut VoxelSkyExposure,
     pub render_targets: &'a RenderTargets,
     pub transient_pool: &'a mut TransientResourcePool,
+    pub frame_graph: &'a mut FrameGraph,
     pub config: &'a Config,
     pub command_buffer: vk::CommandBuffer,
     pub frame_index: u32,
@@ -536,7 +537,8 @@ where
     let rejected_frame = &input.voxel_hiz.rejected_frames[frame_slot as usize];
     let entity_frame = input.entity_light.frame_buffers.get(frame_slot as usize);
 
-    let mut graph = FrameGraph::begin_frame(false);
+    input.frame_graph.reset_for_frame(false);
+    let graph = &mut *input.frame_graph;
     let mut occupancy_pool = graph.import_buffer(
         "occupancy_pool",
         input.voxel_gpu.occupancy_pool.handle,
@@ -4864,11 +4866,11 @@ where
             let import = |graph: &mut FrameGraph, name, (buffer, size)| {
                 graph.import_buffer(name, buffer, size, vk::PipelineStageFlags2::ALL_COMMANDS)
             };
-            let mut particle_pool = import(&mut graph, "particles", particles.particles);
+            let mut particle_pool = import(graph, "particles", particles.particles);
             let mut visible_particles =
-                import(&mut graph, "particles_visible", particles.visible);
+                import(graph, "particles_visible", particles.visible);
             let mut particle_indirect =
-                import(&mut graph, "particles_indirect", particles.indirect);
+                import(graph, "particles_indirect", particles.indirect);
             let particles_update = graph.add_pass(
                 "particles_update",
                 QueueType::Graphics,
@@ -5202,34 +5204,34 @@ where
 
     let (wf_addresses, gi_reservoirs_temp_address, sc_globals_addr) =
         if has_world && gi_wavefront_active {
-            let ray_addr = get_buffer_address(&input.gpu.device, &graph, wf_ray_handle_bda);
-            let hit_addr = get_buffer_address(&input.gpu.device, &graph, wf_hit_handle_bda);
+            let ray_addr = get_buffer_address(&input.gpu.device, graph, wf_ray_handle_bda);
+            let hit_addr = get_buffer_address(&input.gpu.device, graph, wf_hit_handle_bda);
             let shadow_addr =
-                get_buffer_address(&input.gpu.device, &graph, wf_shadow_handle_bda);
+                get_buffer_address(&input.gpu.device, graph, wf_shadow_handle_bda);
             let counters_addr =
-                get_buffer_address(&input.gpu.device, &graph, wf_counters_handle_bda);
-            let temp_addr = get_buffer_address(&input.gpu.device, &graph, gi_temp_handle_bda);
+                get_buffer_address(&input.gpu.device, graph, wf_counters_handle_bda);
+            let temp_addr = get_buffer_address(&input.gpu.device, graph, gi_temp_handle_bda);
             (
                 [ray_addr, hit_addr, shadow_addr, counters_addr],
                 temp_addr,
                 0u64,
             )
         } else if has_world && sc_stage_ready {
-            let ray_addr = get_buffer_address(&input.gpu.device, &graph, wf_ray_handle_bda);
-            let hit_addr = get_buffer_address(&input.gpu.device, &graph, wf_hit_handle_bda);
+            let ray_addr = get_buffer_address(&input.gpu.device, graph, wf_ray_handle_bda);
+            let hit_addr = get_buffer_address(&input.gpu.device, graph, wf_hit_handle_bda);
             let shadow_addr = if gi_bounce_shadows_active {
-                get_buffer_address(&input.gpu.device, &graph, wf_shadow_handle_bda)
+                get_buffer_address(&input.gpu.device, graph, wf_shadow_handle_bda)
             } else {
                 0u64
             };
             let sc_active_addr =
-                get_buffer_address(&input.gpu.device, &graph, sc_active_handle_bda);
+                get_buffer_address(&input.gpu.device, graph, sc_active_handle_bda);
             let sc_counters_addr =
-                get_buffer_address(&input.gpu.device, &graph, sc_counters_handle_bda);
+                get_buffer_address(&input.gpu.device, graph, sc_counters_handle_bda);
             let sc_targets_addr =
-                get_buffer_address(&input.gpu.device, &graph, sc_targets_handle_bda);
+                get_buffer_address(&input.gpu.device, graph, sc_targets_handle_bda);
             let sc_radiance_addr =
-                get_buffer_address(&input.gpu.device, &graph, sc_radiance_handle_bda);
+                get_buffer_address(&input.gpu.device, graph, sc_radiance_handle_bda);
             let globals_addr = input.surface_cache.update_globals(
                 input.gpu,
                 frame_slot,
@@ -5247,7 +5249,7 @@ where
             ([0u64; 4], 0u64, 0u64)
         };
     let di_tile_activity_address = if has_world && lighting_direct_restir {
-        get_buffer_address(&input.gpu.device, &graph, di_tile_activity_handle_bda)
+        get_buffer_address(&input.gpu.device, graph, di_tile_activity_handle_bda)
     } else {
         0
     };

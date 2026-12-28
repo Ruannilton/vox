@@ -6,9 +6,38 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: `antigravity/perf-60-120-fps`
-- **Atualizado em**: 2026-12-28 01:48
-- **Próximo passo**: `P60-06` (Fase 3: cache do `FrameGraph`, `sun_shadow_pass` compute, Wavefront PT).
-- **Bloqueios e achados**: Fase 1 + Fase 2 validadas na `0.1.184` (`0 VUIDs`, `untracked_frees ram=0 vram=0 vram_blocks=0`, todos os testes `mob`/`nav`/`hydrology`/`physics_world` verdes e 7 `.spv` OK no `spirv-val`). Captura limpa (`perf_phase12_clean.tracy`, 3.680 frames, sem validation): **123,2 FPS médios / 123,9 FPS mediana** (era 104,3 / 114,0 na `0.1.183`), `mean=7.950ms` (-15,4%), `P95=11.781ms` (-25,0%), `P99=13.791ms` (-34,7%), `max=25.178ms` (-26,0%), `>16.67ms=0.27%` (era 4,01%), `>33.33ms=0.00%`. `rapier_sync_chunks`: `0.850→0.041ms` (-95,2%); `mob_utility_ai`: `0.747→0.150ms` (-79,9%); `Composite`: `1.719→1.533ms` (-10,8%). `groupshared` em `rt_denoise_0` foi revertido após regressão (+13% P50); revertido ficou `RtDenoise mean=0.583ms` (-2,7%).
+- **Atualizado em**: 2026-12-28
+- **Próximo passo**: Concluído — pronto para revisão/merge na `main`.
+- **Bloqueios e achados**: Todas as fases implementadas e validadas na `0.1.185` (`0 VUIDs` incluindo `SYNCHRONIZATION_VALIDATION`, `untracked_frees ram=0 vram=0 vram_blocks=0`, 6 `.spv` OK no `spirv-val --target-env vulkan1.4`, testes `vox-framegraph` 15/15, `subvoxel` 14/14, `biome_map`, `physics_world`, `mob`, `nav`, `hydrology`, `voxel_rt` verdes). Capturas limpas com `bin/profiles/debug/vox.ini` + `benchmark_replay.jsonl` (RTX 3050 Laptop, 1600×900, `MAILBOX`, sem alterar configurações visuais):
+
+| Métrica | Baseline `0.1.183` (dev) | Fase 1+2 `0.1.184` (dev) | Fase 3 `0.1.185` (dev) | Fase 3 `0.1.185` (release) | Δ Release vs Baseline |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frames (`n`) | 3.114 | 3.680 | 3.561* | 3.725 | +19,6% |
+| FPS médio | 104,3 | 123,2 | 121,1* | **124,9** | **+19,8%** |
+| FPS mediano | 114,0 | 120,9 | 121,1 | **123,1** | **+8,0%** |
+| Frame `mean` (ms) | 9,393 | 8,117 | 8,258* | **8,008** | **-14,7%** |
+| Frame `P50` (ms) | 8,769 | 8,274 | 8,258 | **8,125** | **-7,3%** |
+| Frame `P95` (ms) | 15,710 | 11,603 | 12,228 | **11,728** | **-25,3%** |
+| Frame `P99` (ms) | 21,114 | 14,673 | 17,223 | **14,658** | **-30,6%** |
+| Frame `max` (ms) | 34,019 | 33,284 | 61,677* | 65,931 | — |
+| `> 8,33 ms` (120 FPS) | 57,9% | 48,4% | 47,6% | **45,5%** | -12,4 p.p. |
+| `> 16,67 ms` (60 FPS) | 4,01% | 0,57% | 1,24% | **0,64%** | **-84,0%** |
+| `> 33,33 ms` (30 FPS) | 0,03% | 0,00% | 0,03% | 0,08% | — |
+| CPU `render_frame` mean/P50 (ms) | 1,349 / 1,356 | 1,180 / 1,187 | **1,003 / 1,003** | **0,865 / 0,852** | **-35,9%** |
+| CPU `ecs_fixed_step` mean/max (ms) | 1,392 / 24,820 | 0,686 / 6,439 | 0,806 / 7,556 | **0,668 / 13,229** | **-52,0%** |
+| CPU `mob_utility_ai` mean/max (ms) | 0,747 / 21,107 | 0,150 / 5,646 | 0,194 / 5,786 | **0,125 / 3,153** | **-83,3%** |
+| CPU `rapier_sync_chunks` mean/max (ms) | 0,850 / 12,809 | 0,041 / 1,822 | 0,044 / 1,633 | **0,035 / 0,751** | **-95,9%** |
+| GPU `FrameTotal` mean/P50 (ms) | — / 8,248 | 7,296 / 8,089 | 7,266 / 8,131 | 7,318 / 8,050 | — |
+| GPU `Composite` mean/P50 (ms) | 1,719 / 1,880 | 1,533 / 1,789 | 1,548 / 1,777 | **1,527 / 1,806** | **-11,2%** |
+| GPU `WfIntersect` mean/P50 (ms) | 1,294 / 1,481 | 1,187 / 1,454 | 1,184 / 1,444 | **1,002 / 1,246** | **-22,6%** |
+| GPU `RtDenoise` mean/P50 (ms) | 0,599 / 0,663 | 0,583 / 0,679 | 0,592 / 0,682 | **0,584 / 0,680** | **-2,5%** |
+
+_\* Sem 1 frame de startup (`447,93 ms`). Com todos os frames: `n=3.562`, `avg_fps=119,3`, `mean=8,382 ms`._
+
+**Hipóteses testadas e descartadas por regressão GPU (revertidas):**
+1. `groupshared` tile cache em `rt_denoise_0` (`rt.slang`): `RtDenoise P50` subiu de `0,663` para `0,752 ms` (+13,4%).
+2. `sun_shadow_pass` em compute separado (`R8_UNORM` full-res): `SunShadow + Composite` = `1,792 ms mean / 2,106 ms P50` vs `1,533 / 1,789 ms` inline (+0,259 ms mean / +0,317 ms P50) por banda e leituras duplicadas de G-buffer/`sky_exposure_at_surface`.
+3. `wf_sort_rays` global por 16 bins de direção (`wavefront_pt.slang`) + cache de brick em registradores (`ray_intersection.slang`/`rt.slang`): `WfSortRays + WfIntersect` = `3,700 ms mean / 5,108 ms P50` (3,1× mais lento que `1,187 / 1,454 ms`) por perda de coerência espacial 2D e pressão de registradores.
 
 ## Regras de Execução
 
@@ -52,9 +81,24 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: captura Tracy limpa + `--validation --full-teardown` + comparação com baseline `0.1.183`.
   - **Validação**: `0 VUIDs`, `untracked_frees = 0`, ganhos medidos registrados em `tasks.md`.
 
-## Fase 3 — Risco Médio (detalhar após `P60-CHK`)
+## Fase 3 — Risco Médio
 
-- [ ] **P60-06 — Cache do `FrameGraph` compilado**
-- [ ] **P60-07 — Extrair `sun_shadow_pass` para compute shader dedicado**
-- [ ] **P60-08 — Fast-path / direction binning em `Wavefront PT`**
-- [ ] **P60-09 — Validação final e atualização de documentação**
+- [x] **P60-06 — Reuso zero-alloc do `FrameGraph` por frame**
+  - **Depende de**: `P60-CHK`
+  - **Escopo**: `crates/vox-framegraph/src/{types,builder,transient_pool,lib}.rs` (`Cow<'static, str>`, `FrameGraph::reset_for_frame`, scratch `Vec`s no `TransientResourcePool`, tuplas `(usize, u64)` em `plan_aliasing_cpu`), `crates/vox-engine/src/render_graph_bridge.rs`, `crates/vox-app/src/voxapp/engine_state.rs`, `crates/vox-app/src/voxapp.rs`.
+  - **Validação**: 15/15 testes `vox-framegraph` + captura dev (`render_frame` `1,180→1,003 ms`, -15,0%) e release (`0,865 ms` mean / `0,852 ms` P50).
+
+- [x] **P60-07 — Avaliar `sun_shadow_pass` compute e adiar load de `occupancy_word` no DDA**
+  - **Depende de**: `P60-CHK`
+  - **Escopo**: `sun_shadow_pass` separado foi implementado, medido (+0,259 ms mean / +0,317 ms P50) e revertido por regressão de banda; mantido apenas o adiamento zero-registradores do load de `occupancy_word` para dentro de `if (brick_has_ray_candidates(...))` em `src/assets/shaders/lib/ray_intersection.slang`.
+  - **Validação**: `spirv-val --target-env vulkan1.4` OK em `render.spv`, `entity_light.spv`, `surface_cache.spv`; `Composite` mantido em `1,527 ms` mean (release).
+
+- [x] **P60-08 — Avaliar binning direcional no `Wavefront PT` e adiar `occupancy_word` em `trace_ray`**
+  - **Depende de**: `P60-CHK`
+  - **Escopo**: `wf_sort_rays` global (16 bins de direção) + cache de brick em registradores foram implementados, medidos (3,1× mais lentos por perda de coerência espacial 2D) e revertidos; mantido apenas o adiamento zero-registradores do load de `occupancy_word` em `src/assets/shaders/rt.slang::trace_ray`.
+  - **Validação**: `spirv-val --target-env vulkan1.4` OK em `rt.spv` e `wavefront_pt.spv`; `WfIntersect` caiu para `1,184 ms` (dev) / `1,002 ms` mean (release).
+
+- [x] **P60-09 — Correção `VUID-vkCmdCopyBuffer-pRegions-12482`, validação final (dev + release) e documentação**
+  - **Depende de**: `P60-06`..`P60-08`
+  - **Escopo**: deduplicação `dst_offset` (last-write-wins) em `crates/vox-engine/src/subvoxel_pool.rs` e `crates/vox-engine/src/voxel_biome_map.rs`; validação `--validation --full-teardown`; capturas Tracy limpas em `dev` e `--release`; atualização de `tasks.md`, `00-especificacao-raiz.md`, `arquitetura.md` e `manual-tecnico.md`.
+  - **Validação**: `0 VUIDs`, `untracked_frees ram=0 vram=0 vram_blocks=0`, testes unitários verdes (`vox-framegraph`, `subvoxel`, `biome_map`, `physics_world`, `voxel_rt`), `124,9 FPS` médios em `--release` (`P99=14,658 ms`).

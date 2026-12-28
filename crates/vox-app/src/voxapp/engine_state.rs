@@ -20,7 +20,7 @@ use vox_engine::voxel_rt::VoxelRt;
 use vox_engine::voxel_sky_exposure::VoxelSkyExposure;
 use vox_engine::voxel_surface_cache::VoxelSurfaceCache;
 use vox_engine::vulkan::{GpuContext, SwapchainState};
-use vox_framegraph::{TransientPoolConfig, TransientResourcePool};
+use vox_framegraph::{FrameGraph, TransientPoolConfig, TransientResourcePool};
 use vox_ui::{DEFAULT_MAX_ELEMENTS, UiSetup, UiSystem};
 use winit::dpi::LogicalSize;
 use winit::event_loop::ActiveEventLoop;
@@ -47,6 +47,7 @@ pub(crate) struct EngineState {
     pub(crate) voxel_engine: VoxelEngine,
     pub(crate) render_targets: RenderTargets,
     pub(crate) transient_pool: TransientResourcePool,
+    pub(crate) frame_graph: FrameGraph,
     pub(crate) ui_system: UiSystem,
     #[cfg(debug_assertions)]
     pub(crate) vram_capture: Option<VramCapture>,
@@ -203,6 +204,7 @@ impl EngineState {
             voxel_engine,
             render_targets,
             transient_pool,
+            frame_graph: FrameGraph::begin_frame(false),
             ui_system,
             #[cfg(debug_assertions)]
             vram_capture,

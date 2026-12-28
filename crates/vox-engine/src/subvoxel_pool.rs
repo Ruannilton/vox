@@ -444,7 +444,7 @@ impl SubvoxelGpu {
         let slot_bytes = size_of::<SubvoxelSlotGpu>();
         let frame_slot = (frame_index % self.frames_in_flight) as usize;
         let staging_base_offset = frame_slot * SUBVOXEL_MAX_UPLOADS_PER_FRAME * slot_bytes;
-        let mut copies = Vec::with_capacity(dirty_slots.len());
+        let mut copies: Vec<vk::BufferCopy> = Vec::with_capacity(dirty_slots.len());
 
         for (upload_index, &shape_slot) in dirty_slots.iter().enumerate() {
             if shape_slot >= self.max_shapes {
@@ -462,11 +462,19 @@ impl SubvoxelGpu {
                     slot_bytes,
                 );
             }
-            copies.push(vk::BufferCopy {
+            let copy_region = vk::BufferCopy {
                 src_offset: src_offset as vk::DeviceSize,
                 dst_offset: dst_offset as vk::DeviceSize,
                 size: slot_bytes as vk::DeviceSize,
-            });
+            };
+            if let Some(existing) = copies
+                .iter_mut()
+                .find(|region| region.dst_offset == copy_region.dst_offset)
+            {
+                existing.src_offset = copy_region.src_offset;
+            } else {
+                copies.push(copy_region);
+            }
         }
 
         if copies.is_empty() {
