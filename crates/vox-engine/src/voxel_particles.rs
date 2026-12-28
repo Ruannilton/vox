@@ -10,7 +10,7 @@ use crate::particle_emitters::{PARTICLE_SPAWNS_PER_FRAME, ParticleSpawn};
 use crate::voxel_gpu_pipelines::{
     create_compute_pipeline, create_wboit_mesh_pipeline, load_shader_module,
 };
-use crate::vulkan::{GpuBuffer, GpuContext, upload_bytes_to_device_buffer};
+use crate::vulkan::{GpuBuffer, GpuContext, upload_bytes_to_device_buffer_graphics};
 
 pub(crate) const PARTICLE_INDIRECT_BYTES: vk::DeviceSize = 16;
 const PARTICLE_BYTES: vk::DeviceSize = 32;
@@ -289,7 +289,7 @@ impl ParticlePool {
             effect_bytes.len() as vk::DeviceSize,
             storage | vk::BufferUsageFlags::TRANSFER_DST,
         )?;
-        upload_bytes_to_device_buffer(gpu, one_time_cmd, effect_bytes, effects_buffer.handle)?;
+        upload_bytes_to_device_buffer_graphics(gpu, one_time_cmd, effect_bytes, effects_buffer.handle)?;
         let frame_data = GpuBuffer::create_host_sequential(
             gpu,
             u64::from(frames_in_flight) * FRAME_SLOT_BYTES,

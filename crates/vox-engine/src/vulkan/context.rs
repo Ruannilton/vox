@@ -297,9 +297,12 @@ impl GpuContext {
             .shader_draw_parameters(true)
             .storage_buffer16_bit_access(true)
             .uniform_and_storage_buffer16_bit_access(true);
+        let (_, device_v12_features) = query_optional_features(&instance, physical_device);
+        let device_shader_float16_supported = device_v12_features.shader_float16 == vk::TRUE;
         let mut enabled_v12 = vk::PhysicalDeviceVulkan12Features::default()
             .timeline_semaphore(true)
             .scalar_block_layout(true)
+            .shader_float16(device_shader_float16_supported)
             .sampler_filter_minmax(device_sampler_filter_minmax_supported)
             .buffer_device_address(device_buffer_device_address_supported);
         let mut enabled_v13 = vk::PhysicalDeviceVulkan13Features::default()
@@ -668,7 +671,7 @@ fn create_voxel_layouts(
         .binding(25)
         .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
         .descriptor_count(1)
-        .stage_flags(vk::ShaderStageFlags::COMPUTE | vk::ShaderStageFlags::FRAGMENT);
+        .stage_flags(shader_stages);
 
     let set_layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
     let voxel_set_layout = unsafe { device.create_descriptor_set_layout(&set_layout_info, None)? };

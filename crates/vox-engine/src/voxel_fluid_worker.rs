@@ -314,8 +314,12 @@ impl FluidBridge {
         receiver
     }
 
+    pub(crate) fn snapshot(&self) -> Arc<FluidReadSnapshot> {
+        Arc::clone(&self.read_snapshot.lock())
+    }
+
     pub fn sample_at(&self, world_voxel: [i32; 3]) -> FluidSample {
-        let snap = Arc::clone(&self.read_snapshot.lock());
+        let snap = self.snapshot();
         snap.fluid_sample_at(world_voxel)
     }
 
