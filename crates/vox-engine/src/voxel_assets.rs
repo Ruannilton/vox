@@ -121,6 +121,7 @@ pub struct VoxelAssets {
     pub compiled_noise_graphs: CompiledNoiseGraphs,
     pub can_use_cpu_worldgen_parity: bool,
     pub biomes: VoxelBiomes,
+    pub ui_bundle: vox_ui::UiBundle,
     pub stats_load_ms: f64,
     pub stats_file_bytes: u64,
 }
@@ -313,6 +314,42 @@ impl VoxelAssets {
             }
         }
 
+        let ui_bundle = vox_ui::UiBundle {
+            screens: decoded
+                .ui_screens
+                .into_iter()
+                .map(|entry| (entry.name, entry.json_source))
+                .collect(),
+            styles: decoded
+                .ui_styles
+                .into_iter()
+                .map(|entry| (entry.name, entry.json_source))
+                .collect(),
+            patches: decoded
+                .ui_patches
+                .into_iter()
+                .map(|entry| (entry.name, entry.json_source))
+                .collect(),
+            textures: decoded
+                .ui_textures
+                .into_iter()
+                .map(|entry| (entry.name, entry.png_bytes))
+                .collect(),
+            fonts: decoded
+                .ui_fonts
+                .into_iter()
+                .map(|entry| (entry.name, entry.font_bytes))
+                .collect(),
+        };
+        let composed_ui =
+            vox_ui::compose_ui_bundle(&ui_bundle).map_err(|error| AssetsError::Validation {
+                path: target_path.clone(),
+                message: format!("UI invalida: {error}"),
+            })?;
+        for warning in &composed_ui.warnings {
+            tracing::warn!("UI aviso em '{}': {}", target_path, warning);
+        }
+
         let assets = Self {
             loaded: true,
             pack_path: target_path.clone(),
@@ -377,6 +414,7 @@ impl VoxelAssets {
             compiled_noise_graphs,
             can_use_cpu_worldgen_parity,
             biomes,
+            ui_bundle,
             stats_load_ms,
             stats_file_bytes,
         };

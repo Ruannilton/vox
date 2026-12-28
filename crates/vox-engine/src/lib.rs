@@ -53,6 +53,7 @@ pub mod subvoxel_render;
 pub mod telemetry;
 pub mod texture_mips;
 pub mod tick_schedule;
+pub mod ui_bridge;
 pub mod ui_hud;
 pub mod voxel_assets;
 mod voxel_cave_life;

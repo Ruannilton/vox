@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 52
+VPACK_SECTION_COUNT :: 57
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -61,6 +61,11 @@ VpackSectionId :: enum u32 {
 	BIOME_PROPERTIES          = 49,
 	PARTICLE_EFFECTS          = 50,
 	STRUCTURE_PROPERTIES      = 51,
+	UI_SCREENS                = 52,
+	UI_STYLES                 = 53,
+	UI_PATCHES                = 54,
+	UI_TEXTURES               = 55,
+	UI_FONTS                  = 56,
 }
 
 VpackSection :: struct #packed {
@@ -110,6 +115,11 @@ VpackHeader :: struct #packed {
 	wfc_rules_count:            u32,
 	vegetation_rule_count:      u32,
 	particle_effect_count:      u32,
+	ui_screen_count:            u32,
+	ui_style_count:             u32,
+	ui_patch_count:             u32,
+	ui_texture_count:           u32,
+	ui_font_count:              u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -127,6 +137,11 @@ VpackModInfo :: struct {
 VpackStringPair :: struct {
 	key:   string,
 	value: string,
+}
+
+VpackBinaryEntry :: struct {
+	name: string,
+	data: []u8,
 }
 
 VpackData :: struct {
@@ -182,10 +197,15 @@ VpackData :: struct {
 	biome_properties:          []VpackStringPair,
 	particle_effects:          []VpackStringPair,
 	structure_properties:      []VpackStringPair,
+	ui_screens:                []VpackStringPair,
+	ui_styles:                 []VpackStringPair,
+	ui_patches:                []VpackStringPair,
+	ui_textures:               []VpackBinaryEntry,
+	ui_fonts:                  []VpackBinaryEntry,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 1240)
+#assert(size_of(VpackHeader) == 1340)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -310,6 +330,11 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		structure_properties = make([]VpackStringPair, len(data.structure_definitions), context.temp_allocator)
 	}
 	section_payloads[VpackSectionId.STRUCTURE_PROPERTIES] = encode_string_pairs(structure_properties, context.temp_allocator)
+	section_payloads[VpackSectionId.UI_SCREENS] = encode_string_pairs(data.ui_screens, context.temp_allocator)
+	section_payloads[VpackSectionId.UI_STYLES] = encode_string_pairs(data.ui_styles, context.temp_allocator)
+	section_payloads[VpackSectionId.UI_PATCHES] = encode_string_pairs(data.ui_patches, context.temp_allocator)
+	section_payloads[VpackSectionId.UI_TEXTURES] = encode_binary_entries(data.ui_textures, context.temp_allocator)
+	section_payloads[VpackSectionId.UI_FONTS] = encode_binary_entries(data.ui_fonts, context.temp_allocator)
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -352,6 +377,11 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		wfc_rules_count           = u32(len(data.wfc_rules)),
 		vegetation_rule_count     = u32(len(data.vegetation_rules)),
 		particle_effect_count     = u32(len(data.particle_effects)),
+		ui_screen_count           = u32(len(data.ui_screens)),
+		ui_style_count            = u32(len(data.ui_styles)),
+		ui_patch_count            = u32(len(data.ui_patches)),
+		ui_texture_count          = u32(len(data.ui_textures)),
+		ui_font_count             = u32(len(data.ui_fonts)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -613,6 +643,26 @@ vpack_decode :: proc(
 	if structure_properties_err != "" {
 		return {}, structure_properties_err
 	}
+	ui_screens, ui_screens_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .UI_SCREENS), int(header.ui_screen_count), allocator)
+	if ui_screens_err != "" {
+		return {}, ui_screens_err
+	}
+	ui_styles, ui_styles_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .UI_STYLES), int(header.ui_style_count), allocator)
+	if ui_styles_err != "" {
+		return {}, ui_styles_err
+	}
+	ui_patches, ui_patches_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .UI_PATCHES), int(header.ui_patch_count), allocator)
+	if ui_patches_err != "" {
+		return {}, ui_patches_err
+	}
+	ui_textures, ui_textures_err := decode_binary_entries(section_bytes(raw_data_bytes, &header, .UI_TEXTURES), int(header.ui_texture_count), allocator)
+	if ui_textures_err != "" {
+		return {}, ui_textures_err
+	}
+	ui_fonts, ui_fonts_err := decode_binary_entries(section_bytes(raw_data_bytes, &header, .UI_FONTS), int(header.ui_font_count), allocator)
+	if ui_fonts_err != "" {
+		return {}, ui_fonts_err
+	}
 	fluid_names, fluid_names_err := decode_string_table(section_bytes(raw_data_bytes, &header, .FLUID_NAMES), int(header.fluid_count), allocator)
 	if fluid_names_err != "" {
 		return {}, fluid_names_err
@@ -675,6 +725,11 @@ vpack_decode :: proc(
 		biome_properties          = biome_properties,
 		particle_effects          = particle_effects,
 		structure_properties      = structure_properties,
+		ui_screens                = ui_screens,
+		ui_styles                 = ui_styles,
+		ui_patches                = ui_patches,
+		ui_textures               = ui_textures,
+		ui_fonts                  = ui_fonts,
 		fluid_names               = fluid_names,
 		fluid_definitions         = fluid_definitions,
 		texture_mip_chain         = Texture_Mip_Chain {
@@ -776,6 +831,11 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 	destroy_string_pairs(data.biome_properties, allocator)
 	destroy_string_pairs(data.particle_effects, allocator)
 	destroy_string_pairs(data.structure_properties, allocator)
+	destroy_string_pairs(data.ui_screens, allocator)
+	destroy_string_pairs(data.ui_styles, allocator)
+	destroy_string_pairs(data.ui_patches, allocator)
+	destroy_binary_entries(data.ui_textures, allocator)
+	destroy_binary_entries(data.ui_fonts, allocator)
 	for name in data.fluid_names {
 		if name != "" do delete(name, allocator)
 	}
@@ -1146,6 +1206,82 @@ destroy_string_pairs :: proc(pairs: []VpackStringPair, allocator := context.allo
 		if pair.value != "" do delete(pair.value, allocator)
 	}
 	if pairs != nil do delete(pairs, allocator)
+}
+
+encode_binary_entries :: proc(entries: []VpackBinaryEntry, allocator := context.allocator) -> []u8 {
+	if len(entries) == 0 {
+		return nil
+	}
+	total_bytes := 0
+	for entry in entries {
+		total_bytes += 4 + len(entry.name) + 4 + len(entry.data)
+	}
+	output := make([]u8, total_bytes, allocator)
+	offset := 0
+	for entry in entries {
+		name_len := u32(len(entry.name))
+		data_len := u32(len(entry.data))
+		mem.copy(raw_data(output[offset:]), &name_len, 4)
+		offset += 4
+		if len(entry.name) > 0 {
+			mem.copy(raw_data(output[offset:]), raw_data(entry.name), len(entry.name))
+			offset += len(entry.name)
+		}
+		mem.copy(raw_data(output[offset:]), &data_len, 4)
+		offset += 4
+		if len(entry.data) > 0 {
+			mem.copy(raw_data(output[offset:]), raw_data(entry.data), len(entry.data))
+			offset += len(entry.data)
+		}
+	}
+	return output
+}
+
+decode_binary_entries :: proc(raw_bytes: []u8, count: int, allocator := context.allocator) -> ([]VpackBinaryEntry, string) {
+	if count == 0 {
+		return nil, ""
+	}
+	output := make([]VpackBinaryEntry, count, allocator)
+	offset := 0
+	for index in 0 ..< count {
+		if offset + 4 > len(raw_bytes) {
+			delete(output, allocator)
+			return nil, "seção binária truncada (name_len)"
+		}
+		name_len: u32
+		mem.copy(&name_len, raw_data(raw_bytes[offset:]), 4)
+		offset += 4
+		if offset + int(name_len) + 4 > len(raw_bytes) {
+			delete(output, allocator)
+			return nil, "seção binária truncada (name)"
+		}
+		entry_name := strings.clone(string(raw_bytes[offset : offset + int(name_len)]), allocator)
+		offset += int(name_len)
+		data_len: u32
+		mem.copy(&data_len, raw_data(raw_bytes[offset:]), 4)
+		offset += 4
+		if offset + int(data_len) > len(raw_bytes) {
+			delete(entry_name, allocator)
+			delete(output, allocator)
+			return nil, "seção binária truncada (data)"
+		}
+		data_copy := slice.clone(raw_bytes[offset : offset + int(data_len)], allocator)
+		offset += int(data_len)
+		output[index] = VpackBinaryEntry {
+			name = entry_name,
+			data = data_copy,
+		}
+	}
+	return output, ""
+}
+
+@(private="file")
+destroy_binary_entries :: proc(entries: []VpackBinaryEntry, allocator := context.allocator) {
+	for entry in entries {
+		if entry.name != "" do delete(entry.name, allocator)
+		if entry.data != nil do delete(entry.data, allocator)
+	}
+	if entries != nil do delete(entries, allocator)
 }
 
 encode_entity_prefabs :: proc(prefabs: []VpackEntityPrefab, allocator := context.allocator) -> []u8 {

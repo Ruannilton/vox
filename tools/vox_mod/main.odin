@@ -172,6 +172,12 @@ compile_mod_directory :: proc(source_directory: string, output_path: string) {
 	collect_category(source_directory, "mobs/rigs", ".rig.json", .MOB_RIG_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "mobs/models", ".bbmodel", .BLOCKBENCH_MODEL, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "models", ".bbmodel", .BLOCKBENCH_MODEL, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ui/screens", ".json", .UI_SCREEN_JSON, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ui/styles", ".json", .UI_STYLE_JSON, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ui/patches", ".json", .UI_PATCH_JSON, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ui/textures", ".png", .UI_TEXTURE_PNG, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ui/fonts", ".ttf", .UI_FONT, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ui/fonts", ".otf", .UI_FONT, &entries, &owned_buffers, &owned_paths)
 
 	encoded_bytes, encode_error := vpack.vmod_encode(manifest.id, manifest.version, entries[:])
 	if encode_error != "" {

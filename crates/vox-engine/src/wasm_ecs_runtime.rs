@@ -118,6 +118,233 @@ pub struct RegisteredComponent {
 }
 
 #[derive(Resource, Default, Debug)]
+pub struct ComponentReflectionCatalog {
+    by_name: HashMap<String, vox_vpack::wasm_reflect::ReflectedComponentSchema>,
+}
+
+impl ComponentReflectionCatalog {
+    pub fn with_native_schemas() -> Self {
+        use vox_vpack::wasm_reflect::{
+            ReflectFieldKind, ReflectedComponentSchema, ReflectedFieldSchema,
+        };
+
+        let mut catalog = Self::default();
+        catalog.register_schema(ReflectedComponentSchema {
+            name: COMPONENT_TRANSFORM.to_owned(),
+            size: size_of::<Transform>() as u32,
+            align: align_of::<Transform>() as u32,
+            fields: vec![
+                ReflectedFieldSchema {
+                    name: "position".to_owned(),
+                    kind: ReflectFieldKind::Vec3F32,
+                    offset: core::mem::offset_of!(Transform, position) as u16,
+                    size: 12,
+                },
+                ReflectedFieldSchema {
+                    name: "rotation".to_owned(),
+                    kind: ReflectFieldKind::Vec3F32,
+                    offset: core::mem::offset_of!(Transform, rotation) as u16,
+                    size: 12,
+                },
+            ],
+        });
+        catalog.register_schema(ReflectedComponentSchema {
+            name: COMPONENT_VELOCITY.to_owned(),
+            size: size_of::<Velocity>() as u32,
+            align: align_of::<Velocity>() as u32,
+            fields: vec![ReflectedFieldSchema {
+                name: "linear".to_owned(),
+                kind: ReflectFieldKind::Vec3F32,
+                offset: 0,
+                size: 12,
+            }],
+        });
+        catalog.register_schema(ReflectedComponentSchema {
+            name: COMPONENT_VOXEL_POSITION.to_owned(),
+            size: size_of::<VoxelPosition>() as u32,
+            align: align_of::<VoxelPosition>() as u32,
+            fields: vec![ReflectedFieldSchema {
+                name: "coord".to_owned(),
+                kind: ReflectFieldKind::Vec3I32,
+                offset: 0,
+                size: 12,
+            }],
+        });
+        catalog.register_schema(ReflectedComponentSchema {
+            name: COMPONENT_VOXEL_BLOCK_ID.to_owned(),
+            size: size_of::<VoxelBlockId>() as u32,
+            align: align_of::<VoxelBlockId>() as u32,
+            fields: vec![ReflectedFieldSchema {
+                name: "block_id".to_owned(),
+                kind: ReflectFieldKind::U32,
+                offset: 0,
+                size: 4,
+            }],
+        });
+        catalog.register_schema(ReflectedComponentSchema {
+            name: vox_mod_abi::COMPONENT_MOB_VITALS.to_owned(),
+            size: size_of::<crate::mob::MobVitals>() as u32,
+            align: align_of::<crate::mob::MobVitals>() as u32,
+            fields: vec![
+                ReflectedFieldSchema {
+                    name: "health".to_owned(),
+                    kind: ReflectFieldKind::F32,
+                    offset: core::mem::offset_of!(crate::mob::MobVitals, health) as u16,
+                    size: 4,
+                },
+                ReflectedFieldSchema {
+                    name: "hunger".to_owned(),
+                    kind: ReflectFieldKind::F32,
+                    offset: core::mem::offset_of!(crate::mob::MobVitals, hunger) as u16,
+                    size: 4,
+                },
+            ],
+        });
+        catalog
+    }
+
+    pub fn register_schema(&mut self, schema: vox_vpack::wasm_reflect::ReflectedComponentSchema) {
+        self.by_name.insert(schema.name.clone(), schema);
+    }
+
+    pub fn register_from_wasm(&mut self, wasm_bytes: &[u8]) {
+        for schema in vox_vpack::wasm_reflect::parse_wasm_reflection(wasm_bytes) {
+            self.register_schema(schema);
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&vox_vpack::wasm_reflect::ReflectedComponentSchema> {
+        self.by_name.get(name)
+    }
+}
+
+pub fn read_reflected_component_field(
+    world: &World,
+    entity: Entity,
+    component_name: &str,
+    field_path: &str,
+) -> Option<vox_ui::UiValue> {
+    use vox_vpack::wasm_reflect::ReflectFieldKind;
+
+    let registry = world.get_resource::<ComponentRegistry>()?;
+    let registered = registry.get_by_name(component_name)?;
+    let catalog = world.get_resource::<ComponentReflectionCatalog>()?;
+    let schema = catalog.get(component_name)?;
+
+    let (field_name, sub_component) = match field_path.split_once('.') {
+        Some((head, tail)) => (head, Some(tail)),
+        None => (field_path, None),
+    };
+    let field = schema.fields.iter().find(|item| item.name == field_name)?;
+    let ptr = world.get_by_id(entity, registered.component_id)?;
+    let base = field.offset as usize;
+    let size = field.size as usize;
+    if base.saturating_add(size) > schema.size as usize {
+        return None;
+    }
+    let raw = unsafe { core::slice::from_raw_parts(ptr.as_ptr(), schema.size as usize) };
+    let slice = &raw[base..base + size];
+
+    match field.kind {
+        ReflectFieldKind::U8 => slice
+            .first()
+            .map(|&value| vox_ui::UiValue::Int(i64::from(value))),
+        ReflectFieldKind::I8 => slice
+            .first()
+            .map(|&value| vox_ui::UiValue::Int(i64::from(value as i8))),
+        ReflectFieldKind::U16 => slice
+            .get(0..2)
+            .map(|b| vox_ui::UiValue::Int(i64::from(u16::from_le_bytes([b[0], b[1]])))),
+        ReflectFieldKind::I16 => slice
+            .get(0..2)
+            .map(|b| vox_ui::UiValue::Int(i64::from(i16::from_le_bytes([b[0], b[1]])))),
+        ReflectFieldKind::U32 => slice.get(0..4).map(|b| {
+            vox_ui::UiValue::Int(i64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]])))
+        }),
+        ReflectFieldKind::I32 => slice.get(0..4).map(|b| {
+            vox_ui::UiValue::Int(i64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])))
+        }),
+        ReflectFieldKind::U64 => slice.get(0..8).map(|b| {
+            let arr: [u8; 8] = b.try_into().unwrap();
+            vox_ui::UiValue::Int(u64::from_le_bytes(arr) as i64)
+        }),
+        ReflectFieldKind::I64 => slice.get(0..8).map(|b| {
+            let arr: [u8; 8] = b.try_into().unwrap();
+            vox_ui::UiValue::Int(i64::from_le_bytes(arr))
+        }),
+        ReflectFieldKind::F32 => slice.get(0..4).map(|b| {
+            let arr: [u8; 4] = b.try_into().unwrap();
+            vox_ui::UiValue::Float(f64::from(f32::from_le_bytes(arr)))
+        }),
+        ReflectFieldKind::F64 => slice.get(0..8).map(|b| {
+            let arr: [u8; 8] = b.try_into().unwrap();
+            vox_ui::UiValue::Float(f64::from_le_bytes(arr))
+        }),
+        ReflectFieldKind::Bool => slice
+            .first()
+            .map(|&value| vox_ui::UiValue::Bool(value != 0)),
+        ReflectFieldKind::Vec2F32 => {
+            if slice.len() < 8 {
+                return None;
+            }
+            let x = f32::from_le_bytes(slice[0..4].try_into().unwrap());
+            let y = f32::from_le_bytes(slice[4..8].try_into().unwrap());
+            match sub_component {
+                Some("x") => Some(vox_ui::UiValue::Float(f64::from(x))),
+                Some("y") => Some(vox_ui::UiValue::Float(f64::from(y))),
+                _ => Some(vox_ui::UiValue::Text(format!("{x:.2}, {y:.2}"))),
+            }
+        }
+        ReflectFieldKind::Vec3F32 => {
+            if slice.len() < 12 {
+                return None;
+            }
+            let x = f32::from_le_bytes(slice[0..4].try_into().unwrap());
+            let y = f32::from_le_bytes(slice[4..8].try_into().unwrap());
+            let z = f32::from_le_bytes(slice[8..12].try_into().unwrap());
+            match sub_component {
+                Some("x") => Some(vox_ui::UiValue::Float(f64::from(x))),
+                Some("y") => Some(vox_ui::UiValue::Float(f64::from(y))),
+                Some("z") => Some(vox_ui::UiValue::Float(f64::from(z))),
+                _ => Some(vox_ui::UiValue::Text(format!("{x:.2}, {y:.2}, {z:.2}"))),
+            }
+        }
+        ReflectFieldKind::Vec4F32 => {
+            if slice.len() < 16 {
+                return None;
+            }
+            let x = f32::from_le_bytes(slice[0..4].try_into().unwrap());
+            let y = f32::from_le_bytes(slice[4..8].try_into().unwrap());
+            let z = f32::from_le_bytes(slice[8..12].try_into().unwrap());
+            let w = f32::from_le_bytes(slice[12..16].try_into().unwrap());
+            match sub_component {
+                Some("x") => Some(vox_ui::UiValue::Float(f64::from(x))),
+                Some("y") => Some(vox_ui::UiValue::Float(f64::from(y))),
+                Some("z") => Some(vox_ui::UiValue::Float(f64::from(z))),
+                Some("w") => Some(vox_ui::UiValue::Float(f64::from(w))),
+                _ => Some(vox_ui::UiValue::Text(format!(
+                    "{x:.2}, {y:.2}, {z:.2}, {w:.2}"
+                ))),
+            }
+        }
+        ReflectFieldKind::Vec3I32 => {
+            if slice.len() < 12 {
+                return None;
+            }
+            let x = i32::from_le_bytes(slice[0..4].try_into().unwrap());
+            let y = i32::from_le_bytes(slice[4..8].try_into().unwrap());
+            let z = i32::from_le_bytes(slice[8..12].try_into().unwrap());
+            match sub_component {
+                Some("x") => Some(vox_ui::UiValue::Int(i64::from(x))),
+                Some("y") => Some(vox_ui::UiValue::Int(i64::from(y))),
+                Some("z") => Some(vox_ui::UiValue::Int(i64::from(z))),
+                _ => Some(vox_ui::UiValue::Text(format!("{x}, {y}, {z}"))),
+            }
+        }
+    }
+}
+
+#[derive(Resource, Default, Debug)]
 pub struct ComponentRegistry {
     by_name: HashMap<String, RegisteredComponent>,
     by_id: HashMap<ComponentId, RegisteredComponent>,
@@ -518,6 +745,11 @@ impl Default for DynamicMessageBus {
             8,
         );
         let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_DAY_PHASE_CHANGED, 16, 8);
+        let _ = bus.register_or_resolve(
+            vox_mod_abi::MESSAGE_UI_ACTION,
+            size_of::<vox_mod_abi::UiActionMessage>(),
+            align_of::<vox_mod_abi::UiActionMessage>(),
+        );
         let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_WIND_CHANGED, 16, 4);
         bus
     }
@@ -1617,6 +1849,9 @@ impl WasmEcsManager {
         if world.get_resource::<ComponentRegistry>().is_none() {
             let registry = ComponentRegistry::with_native_components(world);
             world.insert_resource(registry);
+        }
+        if world.get_resource::<ComponentReflectionCatalog>().is_none() {
+            world.insert_resource(ComponentReflectionCatalog::with_native_schemas());
         }
         if world.get_resource::<DynamicMessageBus>().is_none() {
             world.insert_resource(DynamicMessageBus::default());

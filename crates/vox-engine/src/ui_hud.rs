@@ -42,10 +42,21 @@ pub struct SelectorMobEntry<'a> {
     pub display_name: &'a str,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct UiSelectorActions {
     pub selected_block: Option<u32>,
     pub selected_mob_species: Option<u16>,
+    pub dropped_block: Option<(u32, [f32; 2])>,
+    pub dragging_pointer: Option<[f32; 2]>,
+    pub clicked_outside_point: Option<[f32; 2]>,
+    pub right_clicked_outside_point: Option<[f32; 2]>,
+}
+
+#[derive(Clone, Debug)]
+struct DraggedBlock {
+    block_id: u32,
+    icon_texture_id: egui::TextureId,
+    display_name: String,
 }
 
 pub struct UiHudMetrics<'a> {
@@ -74,6 +85,7 @@ pub struct UiHudState {
     selector_just_opened: bool,
     selector_tab: SelectorTab,
     selector_search: String,
+    dragging_block: Option<DraggedBlock>,
     metrics_visible: bool,
     save_status: Option<String>,
     world_save_status: Option<WorldSaveStatus>,
@@ -96,6 +108,7 @@ impl UiHudState {
             selector_just_opened: false,
             selector_tab: SelectorTab::Blocks,
             selector_search: String::new(),
+            dragging_block: None,
             metrics_visible: false,
             save_status: None,
             world_save_status: None,
@@ -124,6 +137,9 @@ impl UiHudState {
 
     pub fn set_mode_active(&mut self, active: bool) {
         self.mode_active = active;
+        if active {
+            self.dragging_block = None;
+        }
     }
 
     pub fn set_save_status(&mut self, message: String) {
@@ -147,6 +163,8 @@ impl UiHudState {
         if open {
             self.mode_active = false;
             self.selector_just_opened = true;
+        } else {
+            self.dragging_block = None;
         }
     }
 
@@ -155,6 +173,8 @@ impl UiHudState {
         if self.selector_open {
             self.mode_active = false;
             self.selector_just_opened = true;
+        } else {
+            self.dragging_block = None;
         }
         info!(
             "Modal seletor {}",
@@ -170,6 +190,7 @@ impl UiHudState {
     pub fn toggle_mode(&mut self) -> bool {
         if self.selector_open {
             self.selector_open = false;
+            self.dragging_block = None;
             info!("Modal seletor fechado");
             return self.ui_blocking_input();
         }
@@ -283,7 +304,7 @@ impl UiHudState {
 
         let screen_size = egui_ctx.screen_rect().size();
         let modal_width = (screen_size.x - 64.0).clamp(520.0, SELECTOR_MAX_WIDTH);
-        let modal_height = (screen_size.y - 80.0).clamp(320.0, SELECTOR_MAX_HEIGHT);
+        let modal_height = (screen_size.y - 160.0).clamp(280.0, SELECTOR_MAX_HEIGHT);
         let query_lower = self.selector_search.trim().to_lowercase();
 
         let filtered_blocks: Vec<SelectorBlockEntry<'_>> = blocks
@@ -320,10 +341,10 @@ impl UiHudState {
             .find(|entry| entry.species_id == selected_mob_species)
             .map(|entry| entry.display_name);
 
-        egui::Window::new("Catalogo")
+        let window_response = egui::Window::new("Catalogo")
             .id(egui::Id::new("tab_selector_modal"))
             .title_bar(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -44.0))
             .fixed_size(egui::vec2(modal_width, modal_height))
             .collapsible(false)
             .resizable(false)
@@ -387,6 +408,7 @@ impl UiHudState {
                             egui::ScrollArea::vertical()
                                 .id_salt(SelectorTab::Blocks)
                                 .auto_shrink([false, false])
+                                .drag_to_scroll(false)
                                 .max_height(scroll_height)
                                 .show_rows(ui, SELECTOR_ROW_HEIGHT, total_rows, |ui, row_range| {
                                     let tile_width = compute_selector_tile_width(ui.available_width());
@@ -397,7 +419,7 @@ impl UiHudState {
                                             ui.spacing_mut().item_spacing.x = SELECTOR_TILE_SPACING;
                                             for entry in &filtered_blocks[start..end] {
                                                 let is_selected = entry.block_id == selected_block;
-                                                if draw_selector_tile(
+                                                let (clicked, drag_started) = draw_selector_tile(
                                                     ui,
                                                     tile_width,
                                                     entry.display_name,
@@ -405,7 +427,14 @@ impl UiHudState {
                                                     entry.block_id,
                                                     is_selected,
                                                     Some(entry.icon_texture_id),
-                                                ) {
+                                                );
+                                                if drag_started {
+                                                    self.dragging_block = Some(DraggedBlock {
+                                                        block_id: entry.block_id,
+                                                        icon_texture_id: entry.icon_texture_id,
+                                                        display_name: entry.display_name.to_owned(),
+                                                    });
+                                                } else if clicked {
                                                     actions.selected_block = Some(entry.block_id);
                                                 }
                                             }
@@ -434,7 +463,7 @@ impl UiHudState {
                                             for entry in &filtered_mobs[start..end] {
                                                 let is_selected =
                                                     entry.species_id == selected_mob_species;
-                                                if draw_selector_tile(
+                                                let (clicked, _) = draw_selector_tile(
                                                     ui,
                                                     tile_width,
                                                     entry.display_name,
@@ -442,7 +471,8 @@ impl UiHudState {
                                                     u32::from(entry.species_id),
                                                     is_selected,
                                                     None,
-                                                ) {
+                                                );
+                                                if clicked {
                                                     actions.selected_mob_species =
                                                         Some(entry.species_id);
                                                 }
@@ -470,8 +500,84 @@ impl UiHudState {
                     ui.label(format!("Bloco: {}", block_summary));
                     ui.separator();
                     ui.label(format!("[E] Mob: {}", mob_summary));
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new("Arraste para a hotbar | Botao direito limpa")
+                            .small()
+                            .color(egui::Color32::from_rgb(170, 176, 186)),
+                    );
                 });
             });
+
+        if let Some(dragged) = self.dragging_block.clone() {
+            let (pointer_pos, primary_down) = egui_ctx.input(|input| {
+                (
+                    input.pointer.latest_pos(),
+                    input.pointer.primary_down(),
+                )
+            });
+            if primary_down {
+                if let Some(pos) = pointer_pos {
+                    actions.dragging_pointer = Some([pos.x, pos.y]);
+                    egui::Area::new(egui::Id::new("dragged_block_ghost"))
+                        .order(egui::Order::Tooltip)
+                        .interactable(false)
+                        .fixed_pos(pos - egui::vec2(26.0, 26.0))
+                        .show(egui_ctx, |ui| {
+                            egui::Frame::window(ui.style())
+                                .inner_margin(egui::Margin::same(4))
+                                .show(ui, |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        let rect = egui::Rect::from_min_size(
+                                            ui.cursor().min,
+                                            egui::vec2(44.0, 44.0),
+                                        );
+                                        ui.allocate_space(egui::vec2(44.0, 44.0));
+                                        ui.painter().image(
+                                            dragged.icon_texture_id,
+                                            rect,
+                                            egui::Rect::from_min_max(
+                                                egui::pos2(0.0, 0.0),
+                                                egui::pos2(1.0, 1.0),
+                                            ),
+                                            egui::Color32::WHITE,
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(truncate_tile_label(
+                                                &dragged.display_name,
+                                                12,
+                                            ))
+                                            .small(),
+                                        );
+                                    });
+                                });
+                        });
+                }
+            } else {
+                if let Some(pos) = pointer_pos {
+                    actions.dropped_block = Some((dragged.block_id, [pos.x, pos.y]));
+                }
+                self.dragging_block = None;
+            }
+        } else if let Some(inner_response) = window_response {
+            let modal_rect = inner_response.response.rect;
+            let (primary_clicked, secondary_clicked, press_pos) = egui_ctx.input(|input| {
+                (
+                    input.pointer.primary_clicked(),
+                    input.pointer.secondary_clicked(),
+                    input.pointer.interact_pos(),
+                )
+            });
+            if let Some(pos) = press_pos
+                && !modal_rect.contains(pos)
+            {
+                if primary_clicked {
+                    actions.clicked_outside_point = Some([pos.x, pos.y]);
+                } else if secondary_clicked {
+                    actions.right_clicked_outside_point = Some([pos.x, pos.y]);
+                }
+            }
+        }
 
         actions
     }
@@ -715,6 +821,10 @@ impl UiHudState {
         actions
     }
 
+    pub fn average_frame_delta_seconds(&self) -> f64 {
+        self.fps_average()
+    }
+
     fn fps_average(&self) -> f64 {
         if self.fps_sample_count < UI_HUD_FPS_SAMPLE_COUNT {
             return 0.0;
@@ -861,10 +971,10 @@ fn draw_selector_tile(
     id: u32,
     is_selected: bool,
     icon_texture_id: Option<egui::TextureId>,
-) -> bool {
+) -> (bool, bool) {
     let (tile_rect, response) = ui.allocate_exact_size(
         egui::vec2(tile_width, SELECTOR_TILE_HEIGHT),
-        egui::Sense::click(),
+        egui::Sense::click_and_drag(),
     );
     let background_color = if is_selected {
         egui::Color32::from_rgb(56, 78, 108)
@@ -911,8 +1021,9 @@ fn draw_selector_tile(
     );
 
     let clicked = response.clicked();
+    let drag_started = response.drag_started();
     response.on_hover_text(format!("{} (ID {})", full_name, id));
-    clicked
+    (clicked, drag_started)
 }
 
 fn draw_solid_border(

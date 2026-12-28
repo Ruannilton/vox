@@ -1,0 +1,369 @@
+{
+  "id": "core:hud",
+  "layer": "hud",
+  "z_index": 0,
+  "blocks_input": false,
+  "default_open": true,
+  "root": {
+    "id": "core:hud/root",
+    "type": "box",
+    "style": {
+      "width": "100%",
+      "height": "100%"
+    },
+    "children": [
+      {
+        "id": "core:hud/top_left",
+        "slot": "hud.top_left",
+        "type": "column",
+        "style": {
+          "position": "absolute",
+          "left": 10.0,
+          "top": 10.0,
+          "gap": 6.0
+        },
+        "children": [
+          {
+            "id": "core:hud/stats",
+            "type": "column",
+            "classes": ["core:hud_card"],
+            "visible_when": "ui.metrics_visible",
+            "children": [
+              {
+                "id": "core:hud/stats_fps",
+                "type": "text",
+                "classes": ["core:hud_label"],
+                "text": "FPS: {perf.fps_text}"
+              },
+              {
+                "id": "core:hud/stats_cpu",
+                "type": "text",
+                "classes": ["core:hud_label"],
+                "text": "CPU: {perf.cpu_text}"
+              },
+              {
+                "id": "core:hud/stats_gpu",
+                "type": "text",
+                "classes": ["core:hud_label"],
+                "text": "GPU: {perf.gpu_text}"
+              },
+              {
+                "id": "core:hud/stats_loaded",
+                "type": "text",
+                "classes": ["core:hud_label"],
+                "text": "Chunks carregados: {perf.loaded_chunks}"
+              },
+              {
+                "id": "core:hud/stats_visible",
+                "type": "text",
+                "classes": ["core:hud_label"],
+                "text": "Chunks renderizados: {perf.visible_chunks}"
+              },
+              {
+                "id": "core:hud/stats_block",
+                "type": "text",
+                "classes": ["core:hud_label"],
+                "text": "Bloco selecionado: {player.selected_block_text}"
+              },
+              {
+                "id": "core:hud/stats_mob",
+                "type": "text",
+                "classes": ["core:hud_label"],
+                "visible_when": "player.selected_mob_name != ''",
+                "text": "Mob selecionado: {player.selected_mob_name}"
+              },
+              {
+                "id": "core:hud/stats_overflow",
+                "type": "text",
+                "classes": ["core:hud_alert"],
+                "visible_when": "perf.ui_overflowed",
+                "text": "OVERFLOW de elementos"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "core:hud/top_right",
+        "slot": "hud.top_right",
+        "type": "column",
+        "style": {
+          "position": "absolute",
+          "right": 12.0,
+          "top": 12.0,
+          "gap": 6.0,
+          "align_items": "end"
+        },
+        "children": [
+          {
+            "id": "core:hud/target_info",
+            "type": "column",
+            "classes": ["core:hud_card"],
+            "visible_when": "!ui.blocking_input && target.has_block",
+            "children": [
+              {
+                "id": "core:hud/target_name",
+                "type": "text",
+                "classes": ["core:hud_label"],
+                "text": "{target.block_name}"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "core:hud/center",
+        "slot": "hud.center",
+        "type": "box",
+        "style": {
+          "position": "absolute",
+          "left": "50%",
+          "top": "50%"
+        },
+        "children": [
+          {
+            "id": "core:hud/crosshair",
+            "type": "box",
+            "visible_when": "!ui.blocking_input",
+            "children": [
+              {
+                "type": "box",
+                "classes": ["core:crosshair_bar_h"]
+              },
+              {
+                "type": "box",
+                "classes": ["core:crosshair_bar_v"]
+              },
+              {
+                "type": "box",
+                "style": {
+                  "position": "absolute",
+                  "left": -7.0,
+                  "top": -1.0,
+                  "width": 14.0,
+                  "height": 2.0,
+                  "background": "$crosshair_fill"
+                }
+              },
+              {
+                "type": "box",
+                "style": {
+                  "position": "absolute",
+                  "left": -1.0,
+                  "top": -7.0,
+                  "width": 2.0,
+                  "height": 14.0,
+                  "background": "$crosshair_fill"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "core:hud/bottom_left",
+        "slot": "hud.bottom_left",
+        "type": "row",
+        "style": {
+          "position": "absolute",
+          "left": 16.0,
+          "bottom": 16.0,
+          "gap": 8.0,
+          "align_items": "end"
+        },
+        "children": [
+          {
+            "id": "core:hud/selected_block",
+            "type": "row",
+            "visible_when": "!ui.blocking_input && player.selected_block != 0",
+            "style": {
+              "gap": 8.0,
+              "align_items": "center"
+            },
+            "children": [
+              {
+                "id": "core:hud/selected_block_frame",
+                "type": "box",
+                "style": {
+                  "width": 72.0,
+                  "height": 72.0,
+                  "padding": 8.0,
+                  "background": "$bg_card",
+                  "border_color": "$border_soft",
+                  "border_width": 1.0,
+                  "corner_radius": 6.0,
+                  "align_items": "center",
+                  "justify_content": "center"
+                },
+                "children": [
+                  {
+                    "id": "core:hud/selected_block_icon",
+                    "type": "image",
+                    "icon_binding": "player.selected_block_icon",
+                    "style": {
+                      "width": 56.0,
+                      "height": 56.0
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "core:hud/selected_block_card",
+                "type": "column",
+                "classes": ["core:hud_card"],
+                "children": [
+                  {
+                    "id": "core:hud/selected_block_label",
+                    "type": "text",
+                    "classes": ["core:hud_label"],
+                    "text": "{player.selected_block_text}"
+                  },
+                  {
+                    "id": "core:hud/selected_mob_label",
+                    "type": "text",
+                    "classes": ["core:hud_muted"],
+                    "visible_when": "player.selected_mob_name != ''",
+                    "text": "[E] Mob: {player.selected_mob_name}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "core:hud/bottom_center",
+        "slot": "hud.bottom_center",
+        "type": "column",
+        "style": {
+          "position": "absolute",
+          "left": 0.0,
+          "right": 0.0,
+          "bottom": 16.0,
+          "gap": 6.0,
+          "align_items": "center"
+        },
+        "children": [
+          {
+            "id": "core:hud/hotbar",
+            "type": "row",
+            "classes": ["core:hotbar_bar"],
+            "visible_when": "!ui.menu_open",
+            "children": [
+              {
+                "id": "core:hud/hotbar_slot_0",
+                "type": "box",
+                "classes": ["core:hotbar_slot"],
+                "children": [
+                  { "type": "image", "visible_when": "player.hotbar_slot_0_block != 0", "icon_binding": "player.hotbar_slot_0_icon", "style": { "width": 40.0, "height": 40.0 } },
+                  { "type": "box", "classes": ["core:hotbar_slot_active"], "visible_when": "player.hotbar_active_slot == 0" },
+                  { "type": "box", "classes": ["core:hotbar_slot_drop"], "visible_when": "player.hotbar_drop_slot == 0" },
+                  { "type": "text", "classes": ["core:hotbar_slot_key"], "text": "1" }
+                ]
+              },
+              {
+                "id": "core:hud/hotbar_slot_1",
+                "type": "box",
+                "classes": ["core:hotbar_slot"],
+                "children": [
+                  { "type": "image", "visible_when": "player.hotbar_slot_1_block != 0", "icon_binding": "player.hotbar_slot_1_icon", "style": { "width": 40.0, "height": 40.0 } },
+                  { "type": "box", "classes": ["core:hotbar_slot_active"], "visible_when": "player.hotbar_active_slot == 1" },
+                  { "type": "box", "classes": ["core:hotbar_slot_drop"], "visible_when": "player.hotbar_drop_slot == 1" },
+                  { "type": "text", "classes": ["core:hotbar_slot_key"], "text": "2" }
+                ]
+              },
+              {
+                "id": "core:hud/hotbar_slot_2",
+                "type": "box",
+                "classes": ["core:hotbar_slot"],
+                "children": [
+                  { "type": "image", "visible_when": "player.hotbar_slot_2_block != 0", "icon_binding": "player.hotbar_slot_2_icon", "style": { "width": 40.0, "height": 40.0 } },
+                  { "type": "box", "classes": ["core:hotbar_slot_active"], "visible_when": "player.hotbar_active_slot == 2" },
+                  { "type": "box", "classes": ["core:hotbar_slot_drop"], "visible_when": "player.hotbar_drop_slot == 2" },
+                  { "type": "text", "classes": ["core:hotbar_slot_key"], "text": "3" }
+                ]
+              },
+              {
+                "id": "core:hud/hotbar_slot_3",
+                "type": "box",
+                "classes": ["core:hotbar_slot"],
+                "children": [
+                  { "type": "image", "visible_when": "player.hotbar_slot_3_block != 0", "icon_binding": "player.hotbar_slot_3_icon", "style": { "width": 40.0, "height": 40.0 } },
+                  { "type": "box", "classes": ["core:hotbar_slot_active"], "visible_when": "player.hotbar_active_slot == 3" },
+                  { "type": "box", "classes": ["core:hotbar_slot_drop"], "visible_when": "player.hotbar_drop_slot == 3" },
+                  { "type": "text", "classes": ["core:hotbar_slot_key"], "text": "4" }
+                ]
+              },
+              {
+                "id": "core:hud/hotbar_slot_4",
+                "type": "box",
+                "classes": ["core:hotbar_slot"],
+                "children": [
+                  { "type": "image", "visible_when": "player.hotbar_slot_4_block != 0", "icon_binding": "player.hotbar_slot_4_icon", "style": { "width": 40.0, "height": 40.0 } },
+                  { "type": "box", "classes": ["core:hotbar_slot_active"], "visible_when": "player.hotbar_active_slot == 4" },
+                  { "type": "box", "classes": ["core:hotbar_slot_drop"], "visible_when": "player.hotbar_drop_slot == 4" },
+                  { "type": "text", "classes": ["core:hotbar_slot_key"], "text": "5" }
+                ]
+              },
+              {
+                "id": "core:hud/hotbar_slot_5",
+                "type": "box",
+                "classes": ["core:hotbar_slot"],
+                "children": [
+                  { "type": "image", "visible_when": "player.hotbar_slot_5_block != 0", "icon_binding": "player.hotbar_slot_5_icon", "style": { "width": 40.0, "height": 40.0 } },
+                  { "type": "box", "classes": ["core:hotbar_slot_active"], "visible_when": "player.hotbar_active_slot == 5" },
+                  { "type": "box", "classes": ["core:hotbar_slot_drop"], "visible_when": "player.hotbar_drop_slot == 5" },
+                  { "type": "text", "classes": ["core:hotbar_slot_key"], "text": "6" }
+                ]
+              },
+              {
+                "id": "core:hud/hotbar_slot_6",
+                "type": "box",
+                "classes": ["core:hotbar_slot"],
+                "children": [
+                  { "type": "image", "visible_when": "player.hotbar_slot_6_block != 0", "icon_binding": "player.hotbar_slot_6_icon", "style": { "width": 40.0, "height": 40.0 } },
+                  { "type": "box", "classes": ["core:hotbar_slot_active"], "visible_when": "player.hotbar_active_slot == 6" },
+                  { "type": "box", "classes": ["core:hotbar_slot_drop"], "visible_when": "player.hotbar_drop_slot == 6" },
+                  { "type": "text", "classes": ["core:hotbar_slot_key"], "text": "7" }
+                ]
+              },
+              {
+                "id": "core:hud/hotbar_slot_7",
+                "type": "box",
+                "classes": ["core:hotbar_slot"],
+                "children": [
+                  { "type": "image", "visible_when": "player.hotbar_slot_7_block != 0", "icon_binding": "player.hotbar_slot_7_icon", "style": { "width": 40.0, "height": 40.0 } },
+                  { "type": "box", "classes": ["core:hotbar_slot_active"], "visible_when": "player.hotbar_active_slot == 7" },
+                  { "type": "box", "classes": ["core:hotbar_slot_drop"], "visible_when": "player.hotbar_drop_slot == 7" },
+                  { "type": "text", "classes": ["core:hotbar_slot_key"], "text": "8" }
+                ]
+              },
+              {
+                "id": "core:hud/hotbar_slot_8",
+                "type": "box",
+                "classes": ["core:hotbar_slot"],
+                "children": [
+                  { "type": "image", "visible_when": "player.hotbar_slot_8_block != 0", "icon_binding": "player.hotbar_slot_8_icon", "style": { "width": 40.0, "height": 40.0 } },
+                  { "type": "box", "classes": ["core:hotbar_slot_active"], "visible_when": "player.hotbar_active_slot == 8" },
+                  { "type": "box", "classes": ["core:hotbar_slot_drop"], "visible_when": "player.hotbar_drop_slot == 8" },
+                  { "type": "text", "classes": ["core:hotbar_slot_key"], "text": "9" }
+                ]
+              },
+              {
+                "id": "core:hud/hotbar_slot_9",
+                "type": "box",
+                "classes": ["core:hotbar_slot"],
+                "children": [
+                  { "type": "image", "visible_when": "player.hotbar_slot_9_block != 0", "icon_binding": "player.hotbar_slot_9_icon", "style": { "width": 40.0, "height": 40.0 } },
+                  { "type": "box", "classes": ["core:hotbar_slot_active"], "visible_when": "player.hotbar_active_slot == 9" },
+                  { "type": "box", "classes": ["core:hotbar_slot_drop"], "visible_when": "player.hotbar_drop_slot == 9" },
+                  { "type": "text", "classes": ["core:hotbar_slot_key"], "text": "0" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

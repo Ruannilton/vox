@@ -48,16 +48,17 @@ use vox_engine::render_graph_bridge::{
 };
 use vox_engine::performance_recorder::{FrameSample, PerformanceRecorder};
 use vox_engine::telemetry::Telemetry;
+use vox_engine::ui_bridge::{UiFrameSnapshot, dispatch_ui_actions, sync_ui_data_store};
 use vox_engine::ui_hud::{
-    SelectorBlockEntry, SelectorMobEntry, UiHudMetrics, UiHudState, UiMenuActions,
-    UiSelectorActions, display_item_name,
+    SelectorBlockEntry, SelectorMobEntry, UiHudState, UiMenuActions, UiSelectorActions,
+    display_item_name,
 };
 use vox_engine::voxel_engine::{VoxelEngine, WorldSnapshotMeta, chunk_coordinate_from_world};
 use vox_engine::voxel_types::{EditChunkJob, VisibleChunk, VisibleCoarseChunk};
 use vox_engine::vulkan::GpuContext;
 use vox_engine::world_save::{LoadedWorld, RestoredState, WorldSaveController};
 use vox_framegraph::ExecutorHooks;
-use vox_ui::{UiRenderInfo, UiSystem, icon_array_texture_id, make_icon_rect, make_solid_rect};
+use vox_ui::{UiRenderInfo, UiSystem, icon_array_texture_id};
 
 use crate::voxapp::engine_state::{EngineState, recreate_render_resources, resolve_render_extent};
 use crate::voxapp::tracy_capture::TracyCaptureSession;
@@ -83,6 +84,7 @@ pub struct VoxApp {
     last_applied_edits: u64,
     debug_light_mode: u32,
     torch_enabled: bool,
+    last_hotbar_drop_slot: i32,
     active_feature_signature: u32,
     active_streaming_signature: StreamingPoolSignature,
     pending_streaming_reconfig: bool,
@@ -135,6 +137,7 @@ impl VoxApp {
             last_applied_edits: 0,
             debug_light_mode: 0,
             torch_enabled: true,
+            last_hotbar_drop_slot: -1,
             active_feature_signature,
             active_streaming_signature,
             pending_streaming_reconfig: false,
@@ -596,19 +599,53 @@ impl VoxApp {
                 });
             }
         }
-        let hud_metrics = UiHudMetrics {
-            loaded_count: snapshot.loaded_count,
-            visible_count: snapshot.visible_count + snapshot.coarse_visible_count,
-            selected_block,
-            selected_block_name,
-            selected_mob_name,
-            gpu_milliseconds: telemetry.last_frame_total_ms(),
-            ui_overflowed: ui_system.overflowed(),
-            heavy_queue_overflowed: false,
-        };
         self.ui_hud
             .set_world_save_status(self.world_save.as_ref().map(WorldSaveController::status));
         let day_fraction = self.ecs.current_sky_state().day_fraction;
+        let ui_blocking_input =
+            self.ui_hud.ui_blocking_input() || ui_system.runtime_blocks_input();
+        let target_block_id = self
+            .ecs
+            .targeted_voxel()
+            .map(|(_, block_id)| block_id)
+            .unwrap_or(0);
+        let target_entity_bits = self.ecs.targeted_voxel_entity_bits();
+        let ui_snapshot = UiFrameSnapshot {
+            loaded_chunks: snapshot.loaded_count,
+            visible_chunks: snapshot.visible_count + snapshot.coarse_visible_count,
+            gpu_milliseconds: telemetry.last_frame_total_ms(),
+            average_frame_delta_seconds: self.ui_hud.average_frame_delta_seconds(),
+            ui_overflowed: ui_system.overflowed(),
+            heavy_queue_overflowed: false,
+            blocking_input: ui_blocking_input,
+            metrics_visible: self.ui_hud.metrics_visible(),
+            selector_open: self.ui_hud.selector_open(),
+            menu_open: self.ui_hud.mode_active(),
+            target_block_id,
+            target_entity_bits,
+            selected_block,
+            selected_block_name,
+            selected_mob_species,
+            selected_mob_name,
+            hotbar_slots: self.ecs.hotbar_slots(),
+            active_hotbar_slot: self.ecs.active_hotbar_slot(),
+            hotbar_drop_slot: self.last_hotbar_drop_slot,
+        };
+        let active_paths = ui_system.active_data_paths().clone();
+        let context_entities = ui_system.context_entities();
+        sync_ui_data_store(
+            ui_system.data_store_mut(),
+            &active_paths,
+            &self.ecs,
+            voxel_assets,
+            &ui_snapshot,
+            &context_entities,
+        );
+        ui_system.update_runtime(
+            [swapchain.extent.width, swapchain.extent.height],
+            window.scale_factor() as f32,
+            delta_seconds as f32,
+        );
         let mut menu_actions = UiMenuActions::default();
         let mut selector_actions = UiSelectorActions::default();
         let allocator_guard = gpu.allocator.lock();
@@ -616,15 +653,6 @@ impl VoxApp {
             let ui_hud = &mut self.ui_hud;
             let config = &mut self.config;
             let _ = ui_system.begin_and_build(window, allocator, self.cursor_captured, |ctx| {
-                ui_hud.build_window(ctx, &hud_metrics);
-                if !ui_hud.ui_blocking_input() {
-                    ui_hud.build_selected_block_label(
-                        ctx,
-                        selected_block,
-                        selected_block_name,
-                        selected_mob_name,
-                    );
-                }
                 menu_actions = ui_hud.build_menu_window(ctx, config, day_fraction);
                 selector_actions = ui_hud.build_selector_modal(
                     ctx,
@@ -636,90 +664,55 @@ impl VoxApp {
             });
         }
         drop(allocator_guard);
-        let ui_blocking_input = self.ui_hud.ui_blocking_input();
 
-        let full_clip = [
-            0.0f32,
-            0.0f32,
-            swapchain.extent.width as f32,
-            swapchain.extent.height as f32,
-        ];
-        let mut extra_elements = Vec::with_capacity(8);
-        if !ui_blocking_input
-            && selected_block != 0
-            && let Some(block_definition) = voxel_assets.registry.get(selected_block as usize)
+        if let Some(pointer) = selector_actions.dragging_pointer {
+            self.last_hotbar_drop_slot = hotbar_slot_index_at_point(ui_system, pointer)
+                .map(|slot_index| slot_index as i32)
+                .unwrap_or(-1);
+        } else {
+            self.last_hotbar_drop_slot = -1;
+        }
+        if let Some((block_id, pointer)) = selector_actions.dropped_block
+            && let Some(slot_index) = hotbar_slot_index_at_point(ui_system, pointer)
         {
-            let front_face_layer = block_definition.albedo_faces[4];
-            let frame_x = 16.0f32;
-            let frame_y = (swapchain.extent.height as f32 - 88.0).max(0.0);
-            extra_elements.push(make_solid_rect(
-                frame_x,
-                frame_y,
-                72.0,
-                72.0,
-                0xC820_2020,
-                6.0,
-                full_clip,
-            ));
-            extra_elements.push(make_solid_rect(
-                frame_x + 3.0,
-                frame_y + 3.0,
-                66.0,
-                66.0,
-                0xE036_3636,
-                4.0,
-                full_clip,
-            ));
-            extra_elements.push(make_icon_rect(
-                frame_x + 8.0,
-                frame_y + 8.0,
-                56.0,
-                56.0,
-                front_face_layer,
-                full_clip,
-            ));
+            self.ecs.set_hotbar_slot(slot_index, block_id);
         }
-        if !ui_blocking_input {
-            let center_x = (swapchain.extent.width as f32) * 0.5;
-            let center_y = (swapchain.extent.height as f32) * 0.5;
-            extra_elements.push(make_solid_rect(
-                center_x - 8.0,
-                center_y - 2.0,
-                16.0,
-                4.0,
-                0xB400_0000,
-                0.0,
-                full_clip,
-            ));
-            extra_elements.push(make_solid_rect(
-                center_x - 2.0,
-                center_y - 8.0,
-                4.0,
-                16.0,
-                0xB400_0000,
-                0.0,
-                full_clip,
-            ));
-            extra_elements.push(make_solid_rect(
-                center_x - 7.0,
-                center_y - 1.0,
-                14.0,
-                2.0,
-                0xEBFF_FFFF,
-                0.0,
-                full_clip,
-            ));
-            extra_elements.push(make_solid_rect(
-                center_x - 1.0,
-                center_y - 7.0,
-                2.0,
-                14.0,
-                0xEBFF_FFFF,
-                0.0,
-                full_clip,
-            ));
+        if let Some(pointer) = selector_actions.clicked_outside_point
+            && let Some(slot_index) = hotbar_slot_index_at_point(ui_system, pointer)
+        {
+            self.ecs.select_hotbar_slot(slot_index);
         }
-        ui_system.append_elements(&extra_elements);
+        if let Some(pointer) = selector_actions.right_clicked_outside_point
+            && let Some(slot_index) = hotbar_slot_index_at_point(ui_system, pointer)
+        {
+            self.ecs.set_hotbar_slot(slot_index, 0);
+        }
+
+        let ui_actions = ui_system.take_actions();
+        let bridge_outcome = dispatch_ui_actions(&ui_actions, &mut self.ecs);
+        if let Some(block_id) = bridge_outcome.select_block {
+            self.ecs.set_selected_block(block_id);
+        }
+        if let Some(species_id) = bridge_outcome.select_mob_species {
+            self.ecs.set_selected_mob_species(species_id);
+        }
+        if let Some(slot_index) = bridge_outcome.select_hotbar_slot {
+            self.ecs.select_hotbar_slot(slot_index);
+        }
+        if let Some(fraction) = bridge_outcome.set_time_of_day {
+            self.ecs.set_time_of_day(fraction);
+        }
+        if bridge_outcome.world_save_requested
+            && let Some(world_save) = self.world_save.as_mut()
+        {
+            world_save.request_save();
+        }
+        if bridge_outcome.resume_requested {
+            self.ui_hud.set_mode_active(false);
+        }
+        if bridge_outcome.exit_requested {
+            self.exit_requested = true;
+        }
 
         if let Some(block_id) = selector_actions.selected_block {
             self.ecs.set_selected_block(block_id);
@@ -1652,6 +1645,7 @@ impl VoxApp {
             sky_state: self.ecs.current_sky_state(),
         };
 
+        ui_system.record_uploads(frame.command_buffer, self.frame_index);
         let recorded =
             record_world_and_ui_frame(&mut world_input, &mut hooks, move |_device, cmd| {
                 let ui_ref = unsafe { &*(ui_ptr as *const UiSystem) };
@@ -1801,5 +1795,17 @@ impl VoxApp {
 
         drop(frame_zone);
         vox_tracy::frame_mark();
+    }
+}
+
+fn hotbar_slot_index_at_point(ui_system: &UiSystem, logical_point: [f32; 2]) -> Option<usize> {
+    let prefix = "core:hud/hotbar_slot_";
+    let node_id = ui_system.node_id_at_point(logical_point, prefix)?;
+    let suffix = node_id.strip_prefix(prefix)?;
+    let slot_index = suffix.parse::<usize>().ok()?;
+    if slot_index < vox_engine::gameplay::HOTBAR_SLOT_COUNT {
+        Some(slot_index)
+    } else {
+        None
     }
 }

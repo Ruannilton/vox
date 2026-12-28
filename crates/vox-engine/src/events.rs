@@ -524,6 +524,16 @@ pub fn winit_key_to_glfw(key: KeyCode) -> Option<i32> {
         KeyCode::Digit7 => Some(55),
         KeyCode::Digit8 => Some(56),
         KeyCode::Digit9 => Some(57),
+        KeyCode::Numpad0 => Some(320),
+        KeyCode::Numpad1 => Some(321),
+        KeyCode::Numpad2 => Some(322),
+        KeyCode::Numpad3 => Some(323),
+        KeyCode::Numpad4 => Some(324),
+        KeyCode::Numpad5 => Some(325),
+        KeyCode::Numpad6 => Some(326),
+        KeyCode::Numpad7 => Some(327),
+        KeyCode::Numpad8 => Some(328),
+        KeyCode::Numpad9 => Some(329),
         KeyCode::KeyA => Some(65),
         KeyCode::KeyB => Some(66),
         KeyCode::KeyC => Some(67),
@@ -790,6 +800,10 @@ mod tests {
         assert_eq!(winit_key_to_glfw(KeyCode::KeyW), Some(87));
         assert_eq!(winit_key_to_glfw(KeyCode::Space), Some(32));
         assert_eq!(winit_key_to_glfw(KeyCode::F1), Some(290));
+        assert_eq!(winit_key_to_glfw(KeyCode::Digit0), Some(48));
+        assert_eq!(winit_key_to_glfw(KeyCode::Digit1), Some(49));
+        assert_eq!(winit_key_to_glfw(KeyCode::Numpad0), Some(320));
+        assert_eq!(winit_key_to_glfw(KeyCode::Numpad9), Some(329));
         assert_eq!(winit_mouse_button_to_glfw(MouseButton::Left), Some(0));
 
         let temp_file = std::env::temp_dir().join("vox_events_roundtrip_test.jsonl");
