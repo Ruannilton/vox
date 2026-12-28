@@ -18,6 +18,9 @@ from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BIN_DIR = REPO_ROOT / "bin"
+EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
+VOX_BIN = BIN_DIR / f"vox{EXECUTABLE_SUFFIX}"
+VOX_TRACY_BIN = BIN_DIR / f"vox_tracy{EXECUTABLE_SUFFIX}"
 SRC_DIR = REPO_ROOT / "src"
 VPACK_DIR = REPO_ROOT / "tools" / "vpack"
 CRATES_DIR = REPO_ROOT / "crates"

@@ -758,7 +758,7 @@ impl VoxApp {
             if self.cli.replay_path.is_none() {
                 self.cursor_capture_desired = true;
                 self.pending_mouse_delta = (0.0, 0.0);
-                self.cursor_captured =
+                (self.cursor_captured, self.cursor_grab_locked) =
                     events::apply_cursor_capture_pub(window, self.window_focused);
             }
         }

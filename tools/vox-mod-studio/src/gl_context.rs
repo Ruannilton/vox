@@ -535,9 +535,9 @@ mod platform {
                     }
                     if let Some(ref library) = gl_library
                         && let Ok(symbol) =
-                            library.get::<*const c_void>(cname.to_bytes_with_nul())
+                            library.get::<unsafe extern "C" fn()>(cname.to_bytes_with_nul())
                     {
-                        return *symbol;
+                        return *symbol as *const c_void;
                     }
                     null()
                 })
