@@ -6,9 +6,13 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: `antigravity/linux-compatibility`
-- **Atualizado em**: 2026-12-28 16:00
-- **Próximo passo**: `RPK-01` (`encode_vpack`, `texture_mips.rs` e `mesh_builtins.rs` em `crates/vox-vpack`)
-- **Bloqueios e achados**: —
+- **Atualizado em**: 2026-12-28 16:12
+- **Próximo passo**: `RPK-04` (`tools/vox-pack-cli` — CLI e `resolver.rs`)
+- **Bloqueios e achados**: Etapa A validada com paridade byte a byte contra os artefatos Odin:
+  - `encode_vpack_round_trips_real_game_vpack_byte_exact`: OK
+  - `texture_mip_chain_generate_matches_game_vpack_byte_exact`: OK
+  - `vox_mod_cli_matches_core_vmod_byte_exact`: OK
+  - `vmesh_inspect_decodes_real_core_vmesh`: OK
 
 ## Regras de Execução
 
@@ -20,17 +24,17 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Base em `vox-vpack` e ferramentas menores
 
-- [ ] **RPK-01 — Adicionar `encode_vpack`, `texture_mips.rs` e `mesh_builtins.rs` em `crates/vox-vpack`**
+- [x] **RPK-01 — Adicionar `encode_vpack`, `texture_mips.rs` e `mesh_builtins.rs` em `crates/vox-vpack`**
   - **Depende de**: —
   - **Escopo**: `crates/vox-vpack/src/texture_mips.rs`, `crates/vox-vpack/src/mesh_builtins.rs`, `encode_vpack` em `crates/vox-vpack/src/format.rs` e exports em `lib.rs`.
   - **Validação**: testes unitários de round-trip byte a byte contra `bin/game.vpack` e paridade dos mipmaps.
 
-- [ ] **RPK-02 — Criar `tools/vox-mod-cli` (`vox-mod`)**
+- [x] **RPK-02 — Criar `tools/vox-mod-cli` (`vox-mod`)**
   - **Depende de**: `RPK-01`
   - **Escopo**: `Cargo.toml`, `tools/vox-mod-cli/Cargo.toml` e `tools/vox-mod-cli/src/main.rs`.
   - **Validação**: `vox-mod mods/core -o target/test_core.vmod` idêntico byte a byte a `bin/mods/core.vmod`.
 
-- [ ] **RPK-03 — Criar `tools/vmesh-inspect` (`vmesh-inspect`)**
+- [x] **RPK-03 — Criar `tools/vmesh-inspect` (`vmesh-inspect`)**
   - **Depende de**: `RPK-01`
   - **Escopo**: `Cargo.toml`, `tools/vmesh-inspect/Cargo.toml` e `tools/vmesh-inspect/src/main.rs`.
   - **Validação**: inspeção texto e `--json` de um `.vmesh` real em `mods/core/meshes/`.

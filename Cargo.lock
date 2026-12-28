@@ -8785,6 +8785,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vmesh-inspect"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "serde",
+ "serde_json",
+ "vox-vpack",
+]
+
+[[package]]
 name = "vox-config"
 version = "0.1.0"
 dependencies = [
@@ -8891,6 +8901,16 @@ name = "vox-mod-abi"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "vox-mod-cli"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde",
+ "serde_json",
+ "vox-vpack",
 ]
 
 [[package]]

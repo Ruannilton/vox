@@ -17,6 +17,8 @@ members = [
     "tools/vox-desktop-ui",
     "tools/vox-launcher",
     "tools/vox-mod-studio",
+    "tools/vox-mod-cli",
+    "tools/vmesh-inspect",
 ]
 
 [workspace.package]
