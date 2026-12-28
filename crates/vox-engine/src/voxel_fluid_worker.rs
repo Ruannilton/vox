@@ -365,6 +365,7 @@ pub(crate) fn spawn_fluid_worker(
     thread::Builder::new()
         .name("vox-fluid-sim".to_owned())
         .spawn(move || {
+            crate::voxel_hydrology_stream::lower_background_thread_priority();
             let mut fluid = FluidManager::new(max_dense_pages, active_brick_budget);
             let mut bodies = WaterBodyRegistry::new();
             let mut equilibrium_runner = EquilibriumPlanRunner::default();

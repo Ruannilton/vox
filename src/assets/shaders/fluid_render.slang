@@ -646,7 +646,16 @@ void build_macro_fluid_mesh(
             region_z
         );
         shared_settled_tile_index = settled_surface_tile(header, region_x, region_z);
-        shared_simulated_layers = 0u;
+        uint simulated_layers = 0u;
+        if (fg.fluid_chunk_slots_address != 0ull
+            && all(chunk_xz >= grid_min)
+            && all(chunk_xz < grid_min + int(grid_side))) {
+            uint* simulated_layer_masks = (uint*)fg.fluid_chunk_slots_address;
+            uint column_index = uint(chunk_xz.x - grid_min.x)
+                + uint(chunk_xz.y - grid_min.y) * grid_side;
+            simulated_layers = simulated_layer_masks[column_index];
+        }
+        shared_simulated_layers = simulated_layers;
         shared_ocean_cells = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -655,13 +664,6 @@ void build_macro_fluid_mesh(
         return;
     }
 
-    MacroWaterChunkDesc* simulated_chunks = (MacroWaterChunkDesc*)fg.macro_water_chunks_address;
-    for (uint index = local_id.x; index < fg.reserved.w; index += 32u) {
-        int3 origin = simulated_chunks[index].chunk_world_origin;
-        if (origin.x == chunk_origin.x && origin.z == chunk_origin.y) {
-            InterlockedOr(shared_simulated_layers, chunk_layer_bit(origin.y / CHUNK_SIZE));
-        }
-    }
     HydroTileSample* tiles = (HydroTileSample*)header.tiles_address;
     int texel_size = region_size / int(header.tile_res);
     for (uint cell = local_id.x; cell < MACRO_CELL_COUNT; cell += 32u) {

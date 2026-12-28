@@ -92,10 +92,42 @@ def test_deep_lake_chunk():
     print(f"OK deep_lake_chunk: {total_quarters} -> {kept_quarters} workgroups (-{reduction:.1f}%)")
 
 
+def test_macro_simulated_layers():
+    grid_origin = (-8, -8)
+    grid_side = 17
+    coords = [
+        (0, 0, 0),
+        (0, 3, 0),
+        (0, 40, 0),
+        (-8, -5, 8),
+        (8, 31, -8),
+        (9, 2, 0),
+        (-9, 2, 0),
+    ]
+    masks = [0] * (grid_side * grid_side)
+    for cx, cy, cz in coords:
+        dx = cx - grid_origin[0]
+        dz = cz - grid_origin[1]
+        if 0 <= dx < grid_side and 0 <= dz < grid_side:
+            bit = max(0, min(31, cy))
+            masks[dx + dz * grid_side] |= 1 << bit
+
+    for gz in range(grid_origin[1], grid_origin[1] + grid_side):
+        for gx in range(grid_origin[0], grid_origin[0] + grid_side):
+            expected = 0
+            for cx, cy, cz in coords:
+                if cx == gx and cz == gz:
+                    expected |= 1 << max(0, min(31, cy))
+            got = masks[(gx - grid_origin[0]) + (gz - grid_origin[1]) * grid_side]
+            assert got == expected, (gx, gz, got, expected)
+    print("OK macro_simulated_layers (O(1) == O(N))")
+
+
 def main():
     test_random_equivalence()
     test_edge_cases()
     test_deep_lake_chunk()
+    test_macro_simulated_layers()
 
 
 if __name__ == "__main__":

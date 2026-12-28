@@ -99,7 +99,10 @@ impl VoxelBiomeMap {
         let builds_tiles = map.buffer.is_some();
         map.worker = std::thread::Builder::new()
             .name("vox-biome-map".to_owned())
-            .spawn(move || run_worker(&shared, builder, builds_tiles))
+            .spawn(move || {
+                crate::voxel_hydrology_stream::lower_background_thread_priority();
+                run_worker(&shared, builder, builds_tiles);
+            })
             .map_err(|error| {
                 tracing::error!("Falha ao criar a thread do mapa de biomas: {}", error);
                 vk::Result::ERROR_INITIALIZATION_FAILED

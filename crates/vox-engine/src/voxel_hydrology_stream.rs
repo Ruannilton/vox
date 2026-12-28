@@ -140,6 +140,7 @@ pub(crate) fn build_carved_tiles(
             .chunks(BLOCK_REGIONS as usize)
             .map(|row| {
                 scope.spawn(move || {
+                    lower_background_thread_priority();
                     row.iter()
                         .map(|&region| {
                             Arc::new(build_hydro_tile_with_sampler(
@@ -170,7 +171,7 @@ pub(crate) fn settle_carved_tiles(
     settle_generated_water(tiles, terrain.sea_level, &terrain.sample_height)
 }
 
-fn lower_background_thread_priority() {
+pub(crate) fn lower_background_thread_priority() {
     #[cfg(windows)]
     unsafe {
         let thread = windows_sys::Win32::System::Threading::GetCurrentThread();

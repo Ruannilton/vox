@@ -138,7 +138,7 @@ impl VoxelColliderBuilderWorker {
         let thread_handle = thread::Builder::new()
             .name("vox-rapier-build".to_owned())
             .spawn(move || {
-                lower_collider_worker_priority();
+                crate::voxel_hydrology_stream::lower_background_thread_priority();
                 vox_tracy::set_thread_name("vox-rapier-build");
                 while let Ok(request) = request_receiver.recv() {
                     let collider = build_voxel_collider_from_bits(request.coord, &request.solid_bits);
@@ -1096,17 +1096,6 @@ fn is_within_any_focus(
         let dz = (coord[2] - focus[2]) as i64;
         dx * dx + dy * dy + dz * dz <= radius_sq
     })
-}
-
-fn lower_collider_worker_priority() {
-    #[cfg(windows)]
-    unsafe {
-        let thread = windows_sys::Win32::System::Threading::GetCurrentThread();
-        let _ = windows_sys::Win32::System::Threading::SetThreadPriority(
-            thread,
-            windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
-        );
-    }
 }
 
 #[cfg(test)]

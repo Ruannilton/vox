@@ -41,7 +41,8 @@ pub struct VoxelFluidGpu {
     pub fluid_definitions: GpuBuffer,
     pub fluid_occupancy_pool: GpuBuffer,
     pub fluid_cell_pool: GpuBuffer,
-    pub fluid_chunk_slots: GpuBuffer,
+    pub macro_simulated_layers: GpuBuffer,
+    macro_simulated_layers_staging: GpuBuffer,
     pub fluid_work_queue: GpuBuffer,
     pub macro_water_chunks: GpuBuffer,
     macro_water_chunks_staging: GpuBuffer,
@@ -58,6 +59,10 @@ pub struct VoxelFluidGpu {
     settled_surfaces_initialized: bool,
     settled_hydrology_side: u32,
     settled_entries_bytes: usize,
+    macro_grid_radius: i32,
+    macro_grid_side: u32,
+    macro_grid_cells: u32,
+    last_macro_grid_origin: [i32; 2],
     pub max_slots: u32,
     pub frames_in_flight: u32,
     pub upload_chunks_per_frame: u32,
@@ -122,10 +127,18 @@ impl VoxelFluidGpu {
             (max_slots as u64) * (CHUNK_VOXEL_COUNT as u64) * 4,
             bda_usage,
         )?;
-        let fluid_chunk_slots = GpuBuffer::create_host_sequential(
+        let macro_grid_radius = config
+            .radius_generation
+            .max(config.radius_vision)
+            .clamp(8, 24) as i32;
+        let macro_grid_side = (macro_grid_radius * 2 + 1) as u32;
+        let macro_grid_cells = (macro_grid_side * macro_grid_side).max(1);
+        let macro_layers_bytes = (frames_in_flight as u64) * (macro_grid_cells as u64) * 4;
+        let macro_simulated_layers = GpuBuffer::create(gpu, macro_layers_bytes, bda_usage)?;
+        let macro_simulated_layers_staging = GpuBuffer::create_host_sequential(
             gpu,
-            (frames_in_flight as u64) * (visible_cap as u64) * 4,
-            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+            macro_layers_bytes,
+            vk::BufferUsageFlags::TRANSFER_SRC,
         )?;
         let fluid_work_queue = GpuBuffer::create(
             gpu,
@@ -213,7 +226,8 @@ impl VoxelFluidGpu {
             fluid_definitions,
             fluid_occupancy_pool,
             fluid_cell_pool,
-            fluid_chunk_slots,
+            macro_simulated_layers,
+            macro_simulated_layers_staging,
             fluid_work_queue,
             macro_water_chunks,
             macro_water_chunks_staging,
@@ -230,6 +244,10 @@ impl VoxelFluidGpu {
             settled_surfaces_initialized: false,
             settled_hydrology_side: hydrology_side,
             settled_entries_bytes,
+            macro_grid_radius,
+            macro_grid_side,
+            macro_grid_cells,
+            last_macro_grid_origin: [0, 0],
             max_slots,
             frames_in_flight,
             upload_chunks_per_frame,
@@ -248,7 +266,7 @@ impl VoxelFluidGpu {
             fluid_definitions,
             fluid_occupancy_pool,
             fluid_cell_pool,
-            fluid_chunk_slots,
+            macro_simulated_layers,
             fluid_work_queue,
             macro_water_chunks,
             micro_particles,
@@ -337,7 +355,8 @@ impl VoxelFluidGpu {
         self.macro_water_chunks_staging.destroy(gpu);
         self.macro_water_chunks.destroy(gpu);
         self.fluid_work_queue.destroy(gpu);
-        self.fluid_chunk_slots.destroy(gpu);
+        self.macro_simulated_layers_staging.destroy(gpu);
+        self.macro_simulated_layers.destroy(gpu);
         self.fluid_cell_pool.destroy(gpu);
         self.fluid_occupancy_pool.destroy(gpu);
         self.fluid_definitions.destroy(gpu);
@@ -458,8 +477,6 @@ impl VoxelFluidGpu {
         macro_grid_side: u32,
     ) -> u64 {
         let slot = (frame_slot % self.frames_in_flight) as u64;
-        let visible_cap = (self.fluid_chunk_slots.size / ((self.frames_in_flight as u64) * 4))
-            .max(1) as u32;
         let wq_slot_bytes = self.work_queue_slot_bytes();
         let addr = |buf: &GpuBuffer| unsafe {
             gpu.device.get_buffer_device_address(
@@ -470,8 +487,8 @@ impl VoxelFluidGpu {
             fluid_definitions_address: addr(&self.fluid_definitions),
             fluid_occupancy_pool_address: addr(&self.fluid_occupancy_pool),
             fluid_cell_pool_address: addr(&self.fluid_cell_pool),
-            fluid_chunk_slots_address: addr(&self.fluid_chunk_slots)
-                + slot * (visible_cap as u64) * 4,
+            fluid_chunk_slots_address: addr(&self.macro_simulated_layers)
+                + slot * (self.macro_grid_cells as u64) * 4,
             fluid_work_queue_address: addr(&self.fluid_work_queue) + slot * wq_slot_bytes,
             macro_water_chunks_address: addr(&self.macro_water_chunks)
                 + slot
@@ -495,9 +512,9 @@ impl VoxelFluidGpu {
                 self.fluid_def_count,
             ],
             reserved: [
-                macro_grid_origin_chunk[0] as u32,
-                macro_grid_origin_chunk[1] as u32,
-                macro_grid_side,
+                self.last_macro_grid_origin[0] as u32,
+                self.last_macro_grid_origin[1] as u32,
+                self.macro_grid_side,
                 self.described_chunk_count(),
             ],
         };
@@ -694,6 +711,49 @@ impl VoxelFluidGpu {
             }
             needs_barrier = true;
         }
+        let macro_origin = [
+            camera_chunk[0] - self.macro_grid_radius,
+            camera_chunk[2] - self.macro_grid_radius,
+        ];
+        self.last_macro_grid_origin = macro_origin;
+        let layer_slice_bytes = (self.macro_grid_cells as usize) * size_of::<u32>();
+        let layer_byte_offset = slot_in_ring * layer_slice_bytes;
+        unsafe {
+            let layer_masks = std::slice::from_raw_parts_mut(
+                self.macro_simulated_layers_staging
+                    .mapped_ptr
+                    .add(layer_byte_offset) as *mut u32,
+                self.macro_grid_cells as usize,
+            );
+            layer_masks.fill(0);
+            let grid_side = self.macro_grid_side as i32;
+            for coord in self.active_slots.keys().chain(self.suppressed_coords.iter()) {
+                let offset_x = coord[0] - macro_origin[0];
+                let offset_z = coord[2] - macro_origin[1];
+                if offset_x >= 0
+                    && offset_x < grid_side
+                    && offset_z >= 0
+                    && offset_z < grid_side
+                {
+                    let column_index = (offset_x + offset_z * grid_side) as usize;
+                    layer_masks[column_index] |= 1u32 << (coord[1].clamp(0, 31) as u32);
+                }
+            }
+        }
+        let _ = self.macro_simulated_layers_staging.flush_allocation(gpu);
+        let layer_region = [vk::BufferCopy::default()
+            .src_offset(layer_byte_offset as u64)
+            .dst_offset(layer_byte_offset as u64)
+            .size(layer_slice_bytes as u64)];
+        unsafe {
+            gpu.device.cmd_copy_buffer(
+                command_buffer,
+                self.macro_simulated_layers_staging.handle,
+                self.macro_simulated_layers.handle,
+                &layer_region,
+            );
+        }
+        needs_barrier = true;
         if needs_barrier && upload_count == 0 {
             let barrier = [vk::MemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
