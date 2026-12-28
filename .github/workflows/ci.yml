@@ -102,10 +102,14 @@ jobs:
             pkg-config \
             build-essential \
             libxkbcommon-dev \
+            libxkbcommon-x11-dev \
             libxcb1-dev \
             libxcb-shape0-dev \
             libxcb-xfixes0-dev \
+            libxcb-xkb-dev \
             libwayland-dev \
+            libfontconfig1-dev \
+            libfreetype-dev \
             libvulkan-dev \
             libegl1 \
             libgl1 \
@@ -113,7 +117,9 @@ jobs:
             libegl-mesa0 \
             mesa-vulkan-drivers \
             spirv-tools \
-            vulkan-tools
+            vulkan-tools \
+            clang \
+            lld
 
       - name: Instalar slangc e Odin
         env:
@@ -126,8 +132,14 @@ jobs:
           tar -xzf "$tools/slang.tar.gz" -C "$tools/slang"
           tar -xzf "$tools/odin.tar.gz" -C "$tools/odin"
           odin_executable="$(find "$tools/odin" -type f -name odin | head -n 1)"
+          odin_dir="$(dirname "$odin_executable")"
+          if [ -f "$odin_dir/vendor/stb/src/build_stb.sh" ]; then
+            (cd "$odin_dir/vendor/stb/src" && bash ./build_stb.sh)
+          elif [ -f "$odin_dir/vendor/stb/src/Makefile" ]; then
+            make -C "$odin_dir/vendor/stb/src"
+          fi
           echo "$tools/slang/bin" >> "$GITHUB_PATH"
-          echo "$(dirname "$odin_executable")" >> "$GITHUB_PATH"
+          echo "$odin_dir" >> "$GITHUB_PATH"
 
       - name: Compilar vox2vmesh
         run: bash tools/vox2vmesh/build.sh

@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 from incremental import BuildState, BuildStep
-from project import BIN_DIRECTORY, REPOSITORY_ROOT, find_tool, report, run_checked
+from project import BIN_DIRECTORY, REPOSITORY_ROOT, BuildError, find_tool, report, run_checked
 
 EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
 CORE_MOD_DIRECTORY = REPOSITORY_ROOT / "mods" / "core"
@@ -19,8 +19,26 @@ SHARED_PACK_PACKAGE = "vpack"
 def build_content(state: BuildState) -> None:
     (BIN_DIRECTORY / "mods").mkdir(parents=True, exist_ok=True)
     build_core_wasm()
-    for step in (*pack_tool_steps(find_tool("odin")), *pack_steps()):
+    odin_compiler = find_tool("odin")
+    ensure_odin_stb_libraries(odin_compiler)
+    for step in (*pack_tool_steps(odin_compiler), *pack_steps()):
         run_step(state, step)
+
+
+def ensure_odin_stb_libraries(compiler: str) -> None:
+    if os.name == "nt":
+        return
+    odin_directory = Path(compiler).resolve().parent
+    stb_lib_directory = odin_directory / "vendor" / "stb" / "lib"
+    build_script = odin_directory / "vendor" / "stb" / "src" / "build_stb.sh"
+    if not build_script.is_file():
+        return
+    if stb_lib_directory.is_dir() and any(stb_lib_directory.glob("stb_image*.a")):
+        return
+    if not os.access(build_script.parent, os.W_OK):
+        raise BuildError(f"bibliotecas STB do Odin ausentes; execute: bash {build_script}")
+    report("compilando bibliotecas STB do Odin...")
+    run_checked(["bash", str(build_script)], directory=build_script.parent)
 
 
 def pack_tool_steps(compiler: str) -> list[BuildStep]:
