@@ -332,7 +332,7 @@ pub struct AtmosphereGlobals {
     pub biome_tint_address: u64,
     pub cloud_map_address: u64,
     pub particle_globals_address: u64,
-    pub reserved_address: u64,
+    pub wind_globals_address: u64,
 }
 
 #[repr(C)]

@@ -49,6 +49,9 @@ EXISTING_TAGS = {
     "flammable": ["hay_block", "oak_planks", "birch_planks", "cherry_planks", "dark_oak_planks", "spruce_planks", "bookshelf"],
     "ruin_stone": ["mossy_cobblestone", "mossy_stone_bricks", "cracked_stone_bricks", "stone_bricks", "cobblestone", "chiseled_stone_bricks"],
 }
+EXISTING_WINDS = {
+    "blade": ["dead_bush", "red_shrub", "crimson_roots", "warped_roots", "nether_sprouts", "golden_dandelion", "closed_eyeblossom", "wither_rose", "torchflower_crop", "bamboo_sapling", "sweet_berry_bush", "bush", "taboa", "flor_murcha"],
+}
 OLD_FLOWER_SPREAD_SECONDS = 900.0
 OLD_FLOWER_LIFE_SECONDS = 3900.0
 
@@ -388,6 +391,9 @@ def retag_existing_blocks() -> None:
             changes |= needs({"any": [SOLID_BELOW]})
             changes["random_tickers"] = [spread(900.0, 3, 3), stage("flor_murcha", 1800.0)]
         merge_into_block(name, changes)
+    for style, names in EXISTING_WINDS.items():
+        for name in names:
+            merge_into_block(name, {"wind": {"style": style}})
 
 
 def append_block_order(names: list[str], previous_names: set[str]) -> None:

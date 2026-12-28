@@ -357,6 +357,14 @@ A vegetação é um detalhe aplicado depois do terreno. A GPU marca, em paralelo
 - Ordem no composite: terreno, neblina baixa, neblina de distância, nuvens e translúcidos (água e partículas), tonemap. A nuvem fica antes ou depois dos translúcidos conforme a câmera está acima ou abaixo da camada.
 - `clouds.slang` roda só com as nuvens ligadas e `particles.slang` só com partículas ligadas; desligados, os buffers não são criados.
 
+## Vento (`wind-simulation`)
+
+- **Um valor regional por tick**: `WindState` (recurso do ECS) calcula o vento na posição do jogador em cada passo fixo e deriva dele o empurrão, a leitura dos mods e o envio à GPU. As nuvens usam `cloud_drift`, uma função analítica cuja derivada é o vento delas, e por isso mudam de direção sem salto.
+- **Campo local relativo**: o campo guarda o vento como fração do vento livre, em 32 setores de direção. Mudar a força não recalcula nada. O recálculo ocorre quando muda o setor, a janela ou um bloco sólido dentro dela, no máximo 2 vezes por segundo.
+- **Thread própria**: a thread principal copia as páginas de sólidos do mirror sob o lock de leitura já existente, até 8 por tick, e envia o pedido. A thread `vox-wind-field` calcula abrigo e correção de pressão e devolve um campo imutável. O campo novo entra 30 ticks depois do pedido, com mistura de 30 ticks. Em replay, a troca espera o resultado, para o tick ser sempre o mesmo.
+- **GPU**: `voxel_wind.rs` envia os valores globais a cada quadro e o campo só quando ele muda. O endereço fica em `AtmosphereGlobals.wind_globals_address`.
+- **Balanço**: só a posição projetada do vértice se desloca. A posição de mundo usada por textura, normal e iluminação continua a do bloco parado, e as sombras por raios também. As caixas de descarte ganham folga igual ao maior deslocamento.
+
 ## Água em Todo o Mundo (`water-streaming`)
 
 - **Dono**: a thread `vox-hydrology` calcula rios, lagos e mar em blocos de 2048 × 2048 colunas, do mais próximo ao mais distante da câmera, e publica retratos imutáveis com uma revisão. Primeiro sai o relevo escavado, depois a água assentada.

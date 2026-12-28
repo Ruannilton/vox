@@ -243,6 +243,16 @@ impl ComponentRegistry {
             vox_mod_abi::COMPONENT_LIGHT_ANIMATOR,
             false,
         );
+        registry.register_native::<crate::wind::WindSource>(
+            world,
+            vox_mod_abi::COMPONENT_WIND_SOURCE,
+            false,
+        );
+        registry.register_native::<crate::wind::WindResistance>(
+            world,
+            vox_mod_abi::COMPONENT_WIND_RESISTANCE,
+            false,
+        );
         registry.register_native::<StructureInstance>(
             world,
             vox_mod_abi::COMPONENT_STRUCTURE_INSTANCE,
@@ -508,6 +518,7 @@ impl Default for DynamicMessageBus {
             8,
         );
         let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_DAY_PHASE_CHANGED, 16, 8);
+        let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_WIND_CHANGED, 16, 4);
         bus
     }
 }
@@ -1241,6 +1252,7 @@ struct WasmEcsHostState {
     provenance_snapshot: Option<Arc<crate::block_provenance::BlockProvenanceSnapshot>>,
     structure_protection: Option<Arc<crate::voxel_engine::VoxelEngineShared>>,
     world_day_fraction: f32,
+    wind: crate::wind::WindSampler,
     init_error: Option<String>,
 }
 
@@ -1475,6 +1487,7 @@ impl WasmEcsManager {
             provenance_snapshot: None,
             structure_protection: None,
             world_day_fraction: crate::world_clock::DEFAULT_START_DAY_FRACTION,
+            wind: crate::wind::WindSampler::default(),
             init_error: None,
         };
 
@@ -1847,6 +1860,7 @@ fn schedule_dynamic_system(
             Option<Res<'static, ProvenanceSnapshotHandle>>,
             Option<Res<'static, StructureProtectionHandle>>,
             Option<Res<'static, crate::world_clock::WorldClock>>,
+            Option<Res<'static, crate::wind::WindState>>,
             Local<'static, HostBatchScratch>,
         );
         let state: SystemState<DynamicSystemParams> = (
@@ -1883,6 +1897,7 @@ fn schedule_dynamic_system(
             ParamBuilder,
             ParamBuilder,
             ParamBuilder,
+            ParamBuilder,
         )
             .build_state(world);
         let built = state.build_system(
@@ -1900,6 +1915,7 @@ fn schedule_dynamic_system(
                   provenance_handle: Option<Res<ProvenanceSnapshotHandle>>,
                   structure_protection: Option<Res<StructureProtectionHandle>>,
                   world_clock: Option<Res<crate::world_clock::WorldClock>>,
+                  wind_state: Option<Res<crate::wind::WindState>>,
                   mut scratch: Local<HostBatchScratch>| {
                 if let Some((route_id, reactive_only)) = route_info {
                     event_router.ensure_routed_from_bus(&message_bus);
@@ -1980,6 +1996,10 @@ fn schedule_dynamic_system(
                         .copied()
                         .unwrap_or_default()
                         .day_fraction(frame_ctx.tick);
+                    instance.store.data_mut().wind = wind_state
+                        .as_deref()
+                        .map(|wind| wind.sampler().clone())
+                        .unwrap_or_default();
 
                     let _ = instance.store.set_fuel(fuel_per_tick);
                     let run_result = {
@@ -2044,7 +2064,8 @@ fn schedule_dynamic_system(
                   world_conditions: Option<Res<crate::world_conditions::WorldConditionCatalog>>,
                   provenance_handle: Option<Res<ProvenanceSnapshotHandle>>,
                   structure_protection: Option<Res<StructureProtectionHandle>>,
-                  world_clock: Option<Res<crate::world_clock::WorldClock>>| {
+                  world_clock: Option<Res<crate::world_clock::WorldClock>>,
+                  wind_state: Option<Res<crate::wind::WindState>>| {
                 if let Some((route_id, reactive_only)) = route_info {
                     event_router.ensure_routed_from_bus(&message_bus);
                     if reactive_only && !event_router.has_pending(route_id) {
@@ -2106,6 +2127,10 @@ fn schedule_dynamic_system(
                     .copied()
                     .unwrap_or_default()
                     .day_fraction(frame_ctx.tick);
+                instance.store.data_mut().wind = wind_state
+                    .as_deref()
+                    .map(|wind| wind.sampler().clone())
+                    .unwrap_or_default();
 
                 let _ = instance.store.set_fuel(fuel_per_tick);
                 let run_result = {
@@ -3109,6 +3134,38 @@ fn register_ecs_host_functions(
                 )
             };
             dst.copy_from_slice(src);
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "world_wind_sample",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         x: f32,
+         y: f32,
+         z: f32,
+         out_ptr: u32|
+         -> u32 {
+            let position = Vec3::new(x, y, z);
+            if !position.is_finite() {
+                return 0;
+            }
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let wind = caller.data().wind.wind_at(position);
+            let sample = vox_mod_abi::AbiWindSample {
+                velocity: wind.velocity.to_array(),
+                free_speed: wind.free_speed,
+            };
+            let bytes = bytemuck::bytes_of(&sample);
+            let start = out_ptr as usize;
+            let end = start.saturating_add(bytes.len());
+            let Some(target) = memory.data_mut(&mut caller).get_mut(start..end) else {
+                return 0;
+            };
+            target.copy_from_slice(bytes);
             1
         },
     )?;
@@ -5322,6 +5379,52 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         let event_bytes_len = u32::from_le_bytes(mem[16452..16456].try_into().unwrap());
         assert!((tod - 0.75).abs() < 1e-6, "got tod={tod}");
         assert!(event_bytes_len >= 24, "expected routed event bytes, got {event_bytes_len}");
+    }
+
+    #[test]
+    fn wasm_wind_sample_reads_an_active_wind_source() {
+        let wat = r#"
+            (module
+              (import "engine" "register_system" (func $reg_sys (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+              (import "engine" "world_wind_sample"
+                (func $wind (param f32 f32 f32 i32) (result i32)))
+              (memory (export "memory") 1)
+              (func (export "mod_abi_version") (result i32) (i32.const 1))
+              (func (export "mod_scratch_ptr") (result i32) (i32.const 0))
+              (func (export "mod_scratch_cap") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_ptr") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_cap") (result i32) (i32.const 4096))
+              (func (export "mod_event_ptr") (result i32) (i32.const 8192))
+              (func (export "mod_event_cap") (result i32) (i32.const 4096))
+              (func (export "mod_frame_ptr") (result i32) (i32.const 12288))
+              (func (export "mod_init")
+                (call $reg_sys (i32.const 0) (i32.const 6) (i32.const 1) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0))
+              )
+              (func (export "mod_run_system") (param i32 i32) (result i32)
+                (i32.store (i32.const 16400) (call $wind (f32.const 5.5) (f32.const 4.5) (f32.const 4.5) (i32.const 16384)))
+                (i32.store (i32.const 16404) (call $wind (f32.const nan) (f32.const 4.5) (f32.const 4.5) (i32.const 16384)))
+                (i32.const 0)
+              )
+            )
+        "#;
+        let bytes = wat::parse_str(wat).unwrap();
+        let (mut world, mut fixed, mut post) = make_test_world();
+        world.insert_resource(crate::wind::tests::storm_source(20.0));
+
+        let mut manager = WasmEcsManager::default();
+        manager
+            .load_and_schedule_module(&mut world, &mut fixed, &mut post, "test", "wind", &bytes)
+            .unwrap();
+        post.run(&mut world);
+
+        let mod_arc = Arc::clone(&manager.mods[0]);
+        let instance = mod_arc.lock();
+        let mem = instance.memory.data(&instance.store);
+        let velocity_x = f32::from_le_bytes(mem[16384..16388].try_into().unwrap());
+        let valid = u32::from_le_bytes(mem[16400..16404].try_into().unwrap());
+        let invalid = u32::from_le_bytes(mem[16404..16408].try_into().unwrap());
+        assert!(velocity_x > 10.0);
+        assert_eq!([valid, invalid], [1, 0]);
     }
 
     #[test]

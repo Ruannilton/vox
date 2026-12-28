@@ -114,8 +114,14 @@ pub const COMPONENT_MOB_AQUATIC_LOCOMOTION: &str = "vox:mob_aquatic_locomotion";
 pub const COMPONENT_EXPLOSIVE_FUSE: &str = "vox:explosive_fuse";
 pub const COMPONENT_FUEL_BURNER: &str = "vox:fuel_burner";
 pub const COMPONENT_LIGHT_ANIMATOR: &str = "vox:light_animator";
+pub const COMPONENT_WIND_SOURCE: &str = "vox:wind_source";
+pub const COMPONENT_WIND_RESISTANCE: &str = "vox:wind_resistance";
 pub const COMPONENT_STRUCTURE_INSTANCE: &str = "vox:structure_instance";
 pub const COMPONENT_SUBVOXEL_RECIPE: &str = "vox:subvoxel_recipe";
+
+// bit 0 = desligada | bit 1 = atravessa blocos
+pub const WIND_SOURCE_FLAG_DISABLED: u32 = 1 << 0;
+pub const WIND_SOURCE_FLAG_IGNORES_BLOCKS: u32 = 1 << 1;
 
 pub const MOB_LOCOMOTION_MODE_GROUND: u8 = 0;
 pub const MOB_LOCOMOTION_MODE_AERIAL: u8 = 1;
@@ -223,6 +229,7 @@ pub const MESSAGE_MOB_GREW_UP: &str = "vox:mob_grew_up";
 pub const MESSAGE_MOB_DIED: &str = "vox:mob_died";
 pub const MESSAGE_MOB_ATTACKED: &str = "vox:mob_attacked";
 pub const MESSAGE_MOB_ALERTED: &str = "vox:mob_alerted";
+pub const MESSAGE_WIND_CHANGED: &str = "vox:wind_changed";
 pub const MESSAGE_DAY_PHASE_CHANGED: &str = "vox:day_phase_changed";
 
 pub const DAY_PHASE_NIGHT: u8 = 0;
@@ -388,6 +395,18 @@ pub struct DayPhaseChangedMessage {
 
 const _: () = assert!(size_of::<DayPhaseChangedMessage>() == 16);
 const _: () = assert!(align_of::<DayPhaseChangedMessage>() == 8);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct WindChangedMessage {
+    pub velocity_x: f32,
+    pub velocity_z: f32,
+    pub speed: f32,
+    pub sector: u32,
+}
+
+const _: () = assert!(size_of::<WindChangedMessage>() == 16);
+const _: () = assert!(align_of::<WindChangedMessage>() == 4);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -1095,6 +1114,23 @@ pub struct AbiLightAnimator {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiWindSource {
+    pub direction: [f32; 3],
+    pub range: f32,
+    pub radius: f32,
+    pub strength: f32,
+    // bit 0 = desligada | bit 1 = atravessa blocos
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiWindResistance {
+    pub resistance: f32,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
 pub struct AbiStructureInstance {
     pub structure_id: u32,
@@ -1216,6 +1252,9 @@ const _: () = assert!(size_of::<AbiFuelBurner>() == 24);
 const _: () = assert!(align_of::<AbiFuelBurner>() == 4);
 const _: () = assert!(size_of::<AbiLightAnimator>() == 24);
 const _: () = assert!(align_of::<AbiLightAnimator>() == 4);
+const _: () = assert!(size_of::<AbiWindSource>() == 28);
+const _: () = assert!(align_of::<AbiWindSource>() == 4);
+const _: () = assert!(size_of::<AbiWindResistance>() == 4);
 const _: () = assert!(size_of::<AbiStructureInstance>() == 28);
 const _: () = assert!(align_of::<AbiStructureInstance>() == 4);
 
@@ -1324,3 +1363,12 @@ pub struct AbiFluidSample {
 }
 
 const _: () = assert!(core::mem::size_of::<AbiFluidSample>() == 16);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiWindSample {
+    pub velocity: [f32; 3],
+    pub free_speed: f32,
+}
+
+const _: () = assert!(size_of::<AbiWindSample>() == 16);

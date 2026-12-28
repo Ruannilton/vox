@@ -3,7 +3,7 @@ use crate::config::{
     CLOUD_SPEED_MIN, CLOUD_THICKNESS_MAX, CLOUD_THICKNESS_MIN, Config, ConfigError,
     RENDER_QUALITY_PRESETS, RenderQualityPreset, ao_mode_name, cloud_mode_name,
     derive_and_validate, direct_light_mode_name, gi_mode_name, gi_quality_name,
-    ground_fog_name, lighting_mode_name, parse_ini, particle_mode_name, shadow_mode_name,
+    ground_fog_name, lighting_mode_name, parse_ini, particle_mode_name, shadow_mode_name, wind_push_name,
     surface_cache_filter_name, texture_filter_name,
 };
 
@@ -84,6 +84,8 @@ const CLOUD_MODES: &[SettingChoice] = &[
 ];
 
 const GROUND_FOG_MODES: &[SettingChoice] = &[choice("off", "Desligada"), choice("on", "Ligada")];
+
+const WIND_PUSH_MODES: &[SettingChoice] = &[choice("off", "Desligado"), choice("on", "Ligado")];
 
 const PARTICLE_MODES: &[SettingChoice] = &[
     choice("off", "Desligadas"),
@@ -518,6 +520,13 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         SettingGroup::World,
         integer(CLOUD_SPEED_MIN, CLOUD_SPEED_MAX, 12),
     ),
+    basic(
+        "world",
+        "wind_push",
+        "Vento forte empurra jogador e criaturas",
+        SettingGroup::World,
+        SettingKind::Choice(WIND_PUSH_MODES),
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -709,6 +718,7 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("world", "cloud_thickness") => SettingValue::Integer(configuration.cloud_thickness),
         ("world", "cloud_coverage") => SettingValue::Integer(configuration.cloud_coverage),
         ("world", "cloud_speed") => SettingValue::Integer(configuration.cloud_speed),
+        ("world", "wind_push") => choice_value(wind_push_name(configuration.wind_push)),
         ("world", "day_length_minutes") => {
             SettingValue::Integer(configuration.world_day_length_minutes)
         }

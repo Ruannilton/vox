@@ -42,6 +42,7 @@ use crate::stateful_voxel::{
     scan_chunk_block_prefabs, spawn_block_prefab_entity, spawn_or_hydrate_structure_entity,
 };
 use crate::tick_schedule::{FixedTickSet, SimulationClock, configure_fixed_tick_sets};
+use crate::wind::{WindSource, WindSourceCandidate, WindState, WindTick};
 use crate::world_clock::{SkyState, WorldClock};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::{
@@ -409,6 +410,7 @@ impl EcsWorld {
         world.insert_resource(crate::subvoxel_render::SubvoxelWorldIndex::default());
         world.insert_resource(crate::subvoxel_render::SubvoxelRenderBuffer::default());
         world.insert_resource(crate::physics_world::SubvoxelColliderCache::default());
+        world.insert_resource(WindState::default());
         let component_registry = ComponentRegistry::with_native_components(&mut world);
         world.insert_resource(component_registry);
 
@@ -896,6 +898,9 @@ impl EcsWorld {
     }
 
     pub fn prepare_for_streaming_reload(&mut self) {
+        self.world
+            .resource_mut::<WindState>()
+            .forget_world();
         let _ = self.world.remove_resource::<MirrorHandle>();
         let _ = self.world.remove_resource::<FluidHandle>();
         self.world
@@ -1347,6 +1352,7 @@ impl EcsWorld {
                 }
                 #[cfg(debug_assertions)]
                 crate::debug::journal::set_current_tick(current_tick);
+                self.advance_wind(current_tick, fixed_dt);
                 {
                     let mut frame_ctx = self.world.resource_mut::<WasmFrameContext>();
                     frame_ctx.dt = frame_delta_seconds;
@@ -1606,6 +1612,9 @@ impl EcsWorld {
                 &assets.mob_spawn_rules,
             )));
         self.world.insert_resource(catalog);
+        self.world
+            .resource_mut::<WindState>()
+            .configure_content(assets);
         if !self
             .world
             .contains_resource::<crate::biome_lookup::BiomeLookup>()
@@ -1683,6 +1692,9 @@ impl EcsWorld {
         let tick = self.world.resource::<SimulationClock>().tick;
         let day_fraction = clock.day_fraction(tick);
         self.world.insert_resource(clock);
+        self.world
+            .resource_mut::<WindState>()
+            .configure_runtime(config.wind_push, cli.replay_path.is_some());
         if let Some(mut conditions) = self
             .world
             .get_resource_mut::<crate::world_conditions::WorldConditionCatalog>()
@@ -1789,6 +1801,67 @@ impl EcsWorld {
         }
         if let Some(mut transform) = self.world.get_mut::<Transform>(entity) {
             transform.position = eye;
+        }
+    }
+
+    fn advance_wind(&mut self, current_tick: u64, fixed_delta_seconds: f32) {
+        let Some(focus) = self
+            .player_entity
+            .and_then(|entity| self.world.get::<Transform>(entity))
+            .map(|transform| transform.position)
+        else {
+            return;
+        };
+        let total_ticks = self.world.resource::<WorldClock>().total_ticks(current_tick);
+        let sources: Vec<WindSourceCandidate> = self
+            .world
+            .query::<(
+                Entity,
+                &WindSource,
+                Option<&Transform>,
+                Option<&VoxelPosition>,
+            )>()
+            .iter(&self.world)
+            .filter_map(|(entity, source, transform, voxel)| {
+                let position = transform.map(|transform| transform.position).or_else(|| {
+                    voxel.map(|voxel| glam::IVec3::from_array(voxel.0).as_vec3() + 0.5)
+                })?;
+                Some(WindSourceCandidate {
+                    entity_bits: entity.to_bits(),
+                    position,
+                    source: *source,
+                })
+            })
+            .collect();
+        let mirror_handle = self
+            .world
+            .get_resource::<MirrorHandle>()
+            .map(|handle| Arc::clone(&handle.0));
+        let change = self.world.resource_scope(|world, mut wind: Mut<WindState>| {
+            let mut biomes = world.get_resource_mut::<crate::biome_lookup::BiomeLookup>();
+            let mirror = mirror_handle.as_ref().map(|handle| handle.read());
+            wind.advance(WindTick {
+                tick: current_tick,
+                total_ticks,
+                focus,
+                delta_seconds: fixed_delta_seconds,
+                biomes: biomes.as_deref_mut(),
+                mirror: mirror.as_deref(),
+                sources,
+            })
+        });
+        let Some(change) = change else {
+            return;
+        };
+        let payload = vox_mod_abi::WindChangedMessage {
+            velocity_x: change.velocity.x,
+            velocity_z: change.velocity.y,
+            speed: change.velocity.length(),
+            sector: change.sector,
+        };
+        let mut bus = self.world.resource_mut::<DynamicMessageBus>();
+        if let Some(handle) = bus.handle_by_name(vox_mod_abi::MESSAGE_WIND_CHANGED) {
+            bus.push_current(handle, bytemuck::bytes_of(&payload));
         }
     }
 
@@ -1911,8 +1984,12 @@ impl EcsWorld {
                     .max(PHYSICS_TERMINAL_VELOCITY_Y * 0.35);
             }
         } else {
-            controller.velocity.x = desired_x;
-            controller.velocity.z = desired_z;
+            let push = self
+                .world
+                .resource::<WindState>()
+                .player_push(controller.body_min + half_extents);
+            controller.velocity.x = desired_x + push.x;
+            controller.velocity.z = desired_z + push.y;
             controller.velocity.y =
                 (controller.velocity.y + PHYSICS_GRAVITY_Y * dt).max(PHYSICS_TERMINAL_VELOCITY_Y);
         }

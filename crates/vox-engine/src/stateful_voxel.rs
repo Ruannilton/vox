@@ -839,6 +839,7 @@ fn capture_voxel_record(world: &World, entity: Entity) -> Option<DormantVoxelRec
             vox_mod_abi::COMPONENT_FUEL_BURNER,
             vox_mod_abi::COMPONENT_LIGHT_ANIMATOR,
             vox_mod_abi::COMPONENT_EXPLOSIVE_FUSE,
+            vox_mod_abi::COMPONENT_WIND_SOURCE,
             vox_mod_abi::COMPONENT_SUBVOXEL_RECIPE,
         ],
     );

@@ -13,6 +13,7 @@ use vox_mod_abi::{
     COMPONENT_EXPLOSIVE_FUSE, COMPONENT_FUEL_BURNER, COMPONENT_LIGHT_ANIMATOR,
     COMPONENT_MOB_AERIAL_LOCOMOTION, COMPONENT_MOB_BRAIN_OVERRIDE, COMPONENT_MOB_DIET,
     COMPONENT_MOB_FEAR, COMPONENT_MOB_GROUND_LOCOMOTION, COMPONENT_MOB_PERCEPTION,
+    COMPONENT_WIND_RESISTANCE, COMPONENT_WIND_SOURCE,
     ColumnAccess, CommandHeader,
     EVENT_MATCH_ANY, EVENT_MATCH_BLOCK_TAG_AT_U32, EVENT_MATCH_FIELD_U32, EVENT_MATCH_FIELD_U64,
     EVENT_ROUTE_FLAG_REACTIVE_ONLY, EntityId, EventRecordHeader, EventRouteRule, FrameHeader,
@@ -1257,6 +1258,7 @@ fn register_sim_ecs_host_functions(
 
     linker.func_wrap("engine", "voxel_get_provenance", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32| -> u32 { vox_mod_abi::VOXEL_PROVENANCE_NATURAL })?;
     linker.func_wrap("engine", "world_time_of_day", |_c: Caller<'_, SimEcsHostState>| -> f32 { SIMULATED_TIME_OF_DAY })?;
+    linker.func_wrap("engine", "world_wind_sample", |_c: Caller<'_, SimEcsHostState>, _x: f32, _y: f32, _z: f32, _out: u32| -> u32 { 0 })?;
     linker.func_wrap("engine", "world_fluid_get", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32, _out: u32| -> u32 { 0 })?;
     linker.func_wrap("engine", "world_fluid_add_mass", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32, _fid: u32, _dm: i32| -> i32 { 0 })?;
     linker.func_wrap("engine", "voxel_block_has_tag", |_c: Caller<'_, SimEcsHostState>, _b: u32, _t: u64| -> u32 { 0 })?;
@@ -1783,6 +1785,17 @@ fn native_sim_component_schemas() -> HashMap<String, ReflectedComponentSchema> {
             fields: Vec::new(),
         },
     );
+    for (name, size) in [(COMPONENT_WIND_SOURCE, 28), (COMPONENT_WIND_RESISTANCE, 4)] {
+        map.insert(
+            name.to_string(),
+            ReflectedComponentSchema {
+                name: name.to_string(),
+                size,
+                align: 4,
+                fields: Vec::new(),
+            },
+        );
+    }
     map
 }
 

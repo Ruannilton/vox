@@ -580,6 +580,32 @@ struct TargetHighlight {
     uint target_valid;
 };
 
+struct WindFieldGlobals {
+    int3     origin;
+    uint     padding;
+    float2   rotation;
+    uint64_t cells_address;
+};
+
+struct WindSourceData {
+    float3 position;
+    float  range;
+    float3 direction;
+    float  radius;
+    float4 strength_and_padding;
+};
+
+struct WindGlobals {
+    float2 velocity;
+    float  gustiness;
+    float  field_blend;
+    float2 gust_offset;
+    float2 altitude_range;
+    uint4  source_count_and_padding;
+    WindFieldGlobals fields[2];
+    WindSourceData   sources[WIND_MAX_SOURCES];
+};
+
 struct LightGlobals {
     float4 sun_direction;
     float4 sun_color;
@@ -608,5 +634,5 @@ struct LightGlobals {
     uint64_t biome_tint_address;
     uint64_t cloud_map_address;
     uint64_t particle_globals_address;
-    uint64_t atmosphere_reserved_address;
+    uint64_t wind_globals_address;
 };

@@ -39,5 +39,8 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "wind": {
+    "style": "blade"
+  }
 }

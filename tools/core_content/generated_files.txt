@@ -33,6 +33,7 @@ blocks/areia_de_conchas.json
 blocks/aveia_da_praia.json
 blocks/azalea_leaves.json
 blocks/azure_bluet.json
+blocks/bamboo_sapling.json
 blocks/barba_de_velho.json
 blocks/barril.json
 blocks/birch_leaves.json
@@ -59,6 +60,7 @@ blocks/broto_urze.json
 blocks/broto_violeta.json
 blocks/brown_mushroom.json
 blocks/bubble_coral.json
+blocks/bush.json
 blocks/cadeira_leste.json
 blocks/cadeira_norte.json
 blocks/cadeira_oeste.json
@@ -114,6 +116,7 @@ blocks/cherry_sapling.json
 blocks/cherry_wood.json
 blocks/chiseled_stone_bricks.json
 blocks/cipo_luminoso.json
+blocks/closed_eyeblossom.json
 blocks/coarse_dirt.json
 blocks/cobblestone.json
 blocks/cogumelo_lampada.json
@@ -127,6 +130,7 @@ blocks/copa_seca.json
 blocks/cornflower.json
 blocks/cracked_stone_bricks.json
 blocks/cravo_do_mar.json
+blocks/crimson_roots.json
 blocks/cristal_suave.json
 blocks/cumeeira_palha_x.json
 blocks/cumeeira_palha_z.json
@@ -141,6 +145,7 @@ blocks/dark_oak_leaves.json
 blocks/dark_oak_log.json
 blocks/dark_oak_planks.json
 blocks/dark_oak_sapling.json
+blocks/dead_bush.json
 blocks/dedaleira.json
 blocks/dirt.json
 blocks/edelvais.json
@@ -205,6 +210,7 @@ blocks/galho_macieira_com_frutos.json
 blocks/galho_macieira_florido.json
 blocks/genciana.json
 blocks/glicinia.json
+blocks/golden_dandelion.json
 blocks/grama.json
 blocks/grama_nevada.json
 blocks/gravetos.json
@@ -303,6 +309,7 @@ blocks/musgo_rasteiro.json
 blocks/mycelium.json
 blocks/nenufar.json
 blocks/nenufar_florido.json
+blocks/nether_sprouts.json
 blocks/ninho.json
 blocks/oak_leaves.json
 blocks/oak_log.json
@@ -387,6 +394,7 @@ blocks/reboco_rosa.json
 blocks/red_mushroom.json
 blocks/red_poplar_leaves.json
 blocks/red_sand.json
+blocks/red_shrub.json
 blocks/red_tulip.json
 blocks/repolho_1.json
 blocks/repolho_2.json
@@ -445,6 +453,7 @@ blocks/tijolo_ardosia.json
 blocks/tijolo_creme.json
 blocks/tijolo_musgosa.json
 blocks/torchflower.json
+blocks/torchflower_crop.json
 blocks/trevo.json
 blocks/trigo_1.json
 blocks/trigo_2.json
@@ -464,9 +473,11 @@ blocks/varal_z.json
 blocks/vaso.json
 blocks/velas.json
 blocks/violeta.json
+blocks/warped_roots.json
 blocks/weeping_vines.json
 blocks/weeping_vines_plant.json
 blocks/white_tulip.json
+blocks/wither_rose.json
 blocks/yellow_poplar_leaves.json
 meshes/barril.json
 meshes/cadeira_leste.json

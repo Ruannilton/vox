@@ -5,6 +5,7 @@ use ash::vk;
 
 use crate::config::{CloudMode, Config};
 use crate::voxel_gpu_pipelines::{create_compute_pipeline, load_shader_module};
+use crate::wind::cloud_drift;
 use crate::vulkan::{GpuBuffer, GpuContext, upload_bytes_to_device_buffer};
 use crate::world_clock::{WORLD_CLOCK_TICKS_PER_SECOND, WorldClock};
 
@@ -17,7 +18,6 @@ const COVERAGE_VARIATION: f64 = 0.16;
 const COVERAGE_CYCLES_PER_DAY: f64 = 1.7;
 const COVERAGE_MAXIMUM: f64 = 0.92;
 const SECONDS_PER_MINUTE: f64 = 60.0;
-const WIND_DIRECTION: [f64; 2] = [0.8, 0.6];
 const _: () = assert!((CLOUD_MAP_SIZE * CLOUD_MAP_SIZE) as u64 == vox_config::CLOUD_MAP_BYTES);
 
 pub(crate) struct VoxelClouds {
@@ -109,6 +109,7 @@ pub(crate) fn cloud_layer_state(
     config: &Config,
     clock: &WorldClock,
     simulation_tick: u64,
+    seed: u32,
 ) -> CloudLayerState {
     let features = config.render_features;
     let mode = match features.clouds {
@@ -120,9 +121,10 @@ pub(crate) fn cloud_layer_state(
     let world_ticks = clock.total_ticks(simulation_tick) as f64;
     let elapsed_seconds = world_ticks / WORLD_CLOCK_TICKS_PER_SECOND as f64;
     let elapsed_days = world_ticks / clock.day_length_ticks.max(1) as f64;
-    let travelled = elapsed_seconds * f64::from(config.cloud_speed) / SECONDS_PER_MINUTE;
-    let offset =
-        WIND_DIRECTION.map(|axis| -(travelled * axis).rem_euclid(CLOUD_MAP_BLOCKS) as f32);
+    let blocks_per_second = f64::from(config.cloud_speed) / SECONDS_PER_MINUTE;
+    let offset = cloud_drift(seed, elapsed_seconds)
+        .displacement
+        .map(|axis| -(blocks_per_second * axis).rem_euclid(CLOUD_MAP_BLOCKS) as f32);
     let coverage = coverage_at(config.cloud_coverage, elapsed_days);
     CloudLayerState {
         layer: [
@@ -133,15 +135,6 @@ pub(crate) fn cloud_layer_state(
         ],
         motion: [offset[0], offset[1], 0.0, mode],
     }
-}
-
-pub(crate) fn wind_vector(current_time_seconds: f32) -> [f32; 3] {
-    let gust = 1.0 + 0.35 * (current_time_seconds * 0.21).sin() * (current_time_seconds * 0.077).cos();
-    [
-        WIND_DIRECTION[0] as f32 * gust,
-        0.0,
-        WIND_DIRECTION[1] as f32 * gust,
-    ]
 }
 
 fn coverage_at(coverage_percent: u32, elapsed_days: f64) -> f32 {
@@ -248,10 +241,18 @@ mod tests {
     fn voxel_clouds_drift_follows_the_world_clock() {
         let config = Config::default();
         let clock = WorldClock::default();
-        let first = cloud_layer_state(&config, &clock, 0);
-        assert_eq!(first, cloud_layer_state(&config, &clock, 0));
-        let second = cloud_layer_state(&config, &clock, 600);
-        assert!((first.motion[0] - second.motion[0] - 9.6).abs() < 0.01);
+        let state = |tick| cloud_layer_state(&config, &clock, tick, 1337);
+        let first = state(0);
+        assert_eq!(first, state(0));
+        let second = state(600);
+        let started = clock.total_ticks(0) as f64 / WORLD_CLOCK_TICKS_PER_SECOND as f64;
+        let velocity = cloud_drift(1337, started + 5.0).velocity;
+        let blocks_per_second = f64::from(config.cloud_speed) / SECONDS_PER_MINUTE;
+        for axis in 0..2 {
+            let expected = velocity[axis] * blocks_per_second * 10.0;
+            let moved = f64::from(first.motion[axis] - second.motion[axis]);
+            assert!((moved - expected).abs() < 0.02, "{moved} {expected}");
+        }
         assert_eq!(coverage_at(0, 3.2), 0.0);
         assert!(coverage_at(90, 0.2) <= COVERAGE_MAXIMUM as f32);
     }

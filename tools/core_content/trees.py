@@ -190,7 +190,7 @@ def write_mushroom_blocks(blocks: BlockSet) -> None:
         ("chapeu_luminoso", palette.GLOW_CYANS, 4, {"emission": [0.18, 0.5, 0.46]}),
     ):
         textures.leaves(name, shades, palette.CREAMS, spots, 0.0).save()
-        blocks.cube(name, name, tags=["leaves"], **extra)
+        blocks.cube(name, name, tags=["leaves"], wind={"style": "none"}, **extra)
 
 
 def write_trees(blocks: BlockSet) -> None:

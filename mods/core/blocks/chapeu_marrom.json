@@ -4,5 +4,8 @@
   "texture": "chapeu_marrom",
   "tags": [
     "leaves"
-  ]
+  ],
+  "wind": {
+    "style": "none"
+  }
 }

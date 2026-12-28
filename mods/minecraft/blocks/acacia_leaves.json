@@ -4,5 +4,8 @@
   "texture": "minecraft:acacia_leaves",
   "transparent": true,
   "solid": true,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "wind": {
+    "style": "leaves"
+  }
 }

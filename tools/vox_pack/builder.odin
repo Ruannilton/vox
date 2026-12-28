@@ -384,7 +384,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 			base_roughness      = base_roughness,
 			base_metallic       = base_metallic,
 			volume_absorption   = volume_absorption,
-			biome_tint          = biome_tint,
+			biome_tint          = biome_tint | parse_block_wind(context_label, fields),
 			biome_tint_mask     = biome_tint_mask,
 		}
 		block_names[block_id] = strings.clone(block_entry.canonical_name)
@@ -848,6 +848,66 @@ parse_block_biome_tint :: proc(
 		mask = resolve_and_decode_texture_layer(state, resolved, context_label, mask_name) + 1
 	}
 	return kind | (face_mask << vpack.BIOME_TINT_FACE_SHIFT), mask
+}
+
+@(private="file")
+parse_block_wind :: proc(context_label: string, fields: json.Object) -> u32 {
+	value, exists := fields["wind"]
+	if !exists || value == nil do return pack_block_wind(inferred_wind_style(fields), 1.0)
+	object, is_object := value.(json.Object)
+	if !is_object do fatal("{}: 'wind' deve ser objeto", context_label)
+
+	style_name, _ := object["style"].(string)
+	style: u32
+	switch style_name {
+	case "none":
+		return 0
+	case "blade":
+		style = vpack.BLOCK_WIND_STYLE_BLADE
+	case "leaves":
+		style = vpack.BLOCK_WIND_STYLE_LEAVES
+	case "hanging":
+		style = vpack.BLOCK_WIND_STYLE_HANGING
+	case:
+		fatal("{}: 'wind.style' deve ser 'none', 'blade', 'leaves' ou 'hanging'", context_label)
+	}
+
+	strength := 1.0
+	if strength_value, has_strength := object["strength"]; has_strength && strength_value != nil {
+		number, is_number := json_number(strength_value)
+		if !is_number || number < 0.0 || number > 1.0 {
+			fatal("{}: 'wind.strength' deve ser número entre 0 e 1", context_label)
+		}
+		strength = f64(number)
+	}
+	return pack_block_wind(style, strength)
+}
+
+@(private="file")
+inferred_wind_style :: proc(fields: json.Object) -> u32 {
+	tags, has_tags := fields["tags"].(json.Array)
+	if !has_tags do return 0
+	mesh_name, _ := fields["mesh"].(string)
+	is_cube := mesh_name == "builtin:cube"
+	for tag_value in tags {
+		tag, _ := tag_value.(string)
+		switch tag {
+		case "leaves":
+			return vpack.BLOCK_WIND_STYLE_LEAVES
+		case "vine":
+			if !is_cube do return vpack.BLOCK_WIND_STYLE_HANGING
+		case "crop", "edible_grass", "flower", "sapling", "shrub", "sprout":
+			if !is_cube do return vpack.BLOCK_WIND_STYLE_BLADE
+		}
+	}
+	return 0
+}
+
+@(private="file")
+pack_block_wind :: proc(style: u32, strength: f64) -> u32 {
+	level := u32(strength * f64(vpack.BLOCK_WIND_STRENGTH_MAXIMUM) + 0.5)
+	if style == 0 || level == 0 do return 0
+	return (style << vpack.BLOCK_WIND_STYLE_SHIFT) | (level << vpack.BLOCK_WIND_STRENGTH_SHIFT)
 }
 
 @(private="file")

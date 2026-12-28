@@ -553,6 +553,7 @@ pub struct Config {
     pub cloud_thickness: u32,
     pub cloud_coverage: u32,
     pub cloud_speed: u32,
+    pub wind_push: bool,
 }
 
 #[derive(Debug, Error)]
@@ -643,6 +644,7 @@ impl Default for Config {
             cloud_thickness: CLOUD_THICKNESS_DEFAULT,
             cloud_coverage: CLOUD_COVERAGE_DEFAULT,
             cloud_speed: CLOUD_SPEED_DEFAULT,
+            wind_push: true,
         };
         configuration.requested_distances = configuration.current_distances();
         configuration
@@ -1292,6 +1294,9 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
                 "cloud_speed" => {
                     configuration.cloud_speed =
                         parse_u32_value(value_raw, path, line_index, "[world] cloud_speed")?;
+                }
+                "wind_push" => {
+                    configuration.wind_push = parse_wind_push(value_raw, path, line_index)?;
                 }
                 _ => {
                     warn!(
@@ -2048,6 +2053,7 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         + surface_cache_bytes
         + sky_exposure_bytes
         + crate::BIOME_TINT_MAP_BYTES
+        + 2 * crate::WIND_FIELD_BYTES
         + cloud_bytes
         + particle_bytes
         + fluid_bytes
@@ -2187,6 +2193,10 @@ pub(crate) fn ground_fog_name(enabled: bool) -> &'static str {
     if enabled { "on" } else { "off" }
 }
 
+pub(crate) fn wind_push_name(enabled: bool) -> &'static str {
+    if enabled { "on" } else { "off" }
+}
+
 pub(crate) fn particle_mode_name(mode: ParticleMode) -> &'static str {
     match mode {
         ParticleMode::Off => "off",
@@ -2231,6 +2241,14 @@ fn parse_ground_fog(value_raw: &str, path: &str, line_index: usize) -> Result<bo
         "off" => Ok(false),
         "on" => Ok(true),
         _ => Err(malformed_value(path, line_index, value_raw, "[graphics] ground_fog")),
+    }
+}
+
+fn parse_wind_push(value_raw: &str, path: &str, line_index: usize) -> Result<bool, ConfigError> {
+    match value_raw {
+        "off" => Ok(false),
+        "on" => Ok(true),
+        _ => Err(malformed_value(path, line_index, value_raw, "[world] wind_push")),
     }
 }
 
@@ -2693,7 +2711,7 @@ mod tests {
     #[test]
     fn graphics_settings_parse_and_follow_the_lighting_preset() {
         let explicit = Config::parse_from_str(
-            "[graphics]\nclouds=simple\nground_fog=off\nparticles=low\n[world]\nday_length_minutes=40\nfixed_time=0.5\n",
+            "[graphics]\nclouds=simple\nground_fog=off\nparticles=low\n[world]\nday_length_minutes=40\nfixed_time=0.5\nwind_push=off\n",
             "graficos",
         )
         .expect("valores validos");
@@ -2701,6 +2719,7 @@ mod tests {
         assert!(!explicit.render_features.ground_fog);
         assert_eq!(explicit.render_features.particles, ParticleMode::Low);
         assert_eq!(explicit.world_day_length_minutes, 40);
+        assert!(!explicit.wind_push);
         assert_eq!(explicit.world_fixed_time, Some(0.5));
 
         let low = Config::parse_from_str(

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use bevy_ecs::prelude::{
     Commands, Component, Entity, Query, Res, ResMut, Resource, With, World,
 };
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 pub use vox_mod_abi::{
     MOB_ACTION_ATTACK, MOB_ACTION_CHASE, MOB_ACTION_DRINK, MOB_ACTION_FLEE, MOB_ACTION_FOLLOW,
     MOB_ACTION_GOTO, MOB_ACTION_GRAZE, MOB_ACTION_IDLE, MOB_ACTION_SHELTER, MOB_ACTION_SLEEP,
@@ -35,6 +35,7 @@ use crate::voxel_fluid::FluidSample;
 use crate::voxel_fluid_worker::FluidBridge;
 use crate::voxel_types::{ChunkCoordinate, MAX_MOB_PROXY_INSTANCES, MobProxyInstance};
 use crate::wasm_ecs_runtime::MirrorHandle;
+use crate::wind::{WindResistance, WindState};
 use crate::world_regions::RegionCoordinate;
 
 pub const MOB_STAGE_SEEKING: u8 = 0;
@@ -1425,11 +1426,13 @@ pub(crate) fn mob_locomotion_system(
     collider_cache: Res<VoxelColliderCache>,
     mirror_handle: Option<Res<MirrorHandle>>,
     fluid_handle: Option<Res<FluidHandle>>,
+    wind: Option<Res<WindState>>,
     mut query: Query<(
         &mut Transform,
         &mut PreviousTransform,
         &mut Velocity,
         &mut MobLocomotion,
+        Option<&WindResistance>,
     )>,
 ) {
     let _zone = vox_tracy::zone_span("mob_locomotion");
@@ -1439,7 +1442,9 @@ pub(crate) fn mob_locomotion_system(
     };
     let mirror = mirror_handle.0.read();
 
-    for (mut transform, mut previous, mut velocity_comp, mut locomotion) in &mut query {
+    for (mut transform, mut previous, mut velocity_comp, mut locomotion, wind_resistance) in
+        &mut query
+    {
         previous.position = transform.position;
         previous.rotation = transform.rotation;
 
@@ -1474,6 +1479,8 @@ pub(crate) fn mob_locomotion_system(
         locomotion.frozen = 0;
 
         let mut jumping_this_step = false;
+        let mut in_open_air =
+            locomotion.locomotion_mode == vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL;
         let moves_in_volume = matches!(
             locomotion.locomotion_mode,
             vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL | vox_mod_abi::MOB_LOCOMOTION_MODE_AQUATIC
@@ -1489,6 +1496,7 @@ pub(crate) fn mob_locomotion_system(
             let body_water = fluid_handle.as_deref().map_or(BodyWater::default(), |fluid| {
                 sample_body_water(&fluid.0, transform.position, half_extents)
             });
+            in_open_air = body_water.submersion <= 0.0;
             if locomotion.jump_requested != 0 {
                 locomotion.jump_requested = 0;
                 if locomotion.grounded != 0 || body_water.submersion >= WATER_EXIT_SUBMERSION {
@@ -1516,7 +1524,10 @@ pub(crate) fn mob_locomotion_system(
             }
         };
 
-        let velocity_vec = Vec3::from_array(locomotion.velocity);
+        let push = wind.as_deref().filter(|_| in_open_air).map_or(Vec2::ZERO, |wind| {
+            wind.mob_push(transform.position, moves_in_volume, wind_resistance)
+        });
+        let velocity_vec = Vec3::from_array(locomotion.velocity) + Vec3::new(push.x, 0.0, push.y);
         let move_result = physics_world.move_character_cuboid_with_config(
             dt,
             transform.position,
@@ -1732,6 +1743,59 @@ mod tests {
         assert_eq!(world.get::<MobLocomotion>(mob).unwrap().frozen, 0);
         assert!(world.get::<Transform>(mob).unwrap().position.y < start_y);
         assert_eq!(world.entity(mob).archetype().id(), archetype_before);
+    }
+
+    fn drift_of_mob_in_wind(strength: f32, resistance: Option<f32>, aerial: bool) -> f32 {
+        let mut world = World::new();
+        world.insert_resource(FixedTimeAccumulator::default());
+        world.insert_resource(MobSpeciesCatalog::default());
+        world.insert_resource(PhysicsWorld::new());
+        world.insert_resource(VoxelColliderCache::default());
+        world.insert_resource(crate::wind::tests::storm_source(strength));
+        let mut mirror = MirrorManager::new(4, 2);
+        let page_index = mirror.acquire_page([0, 0, 0]).unwrap();
+        let page = &mut mirror.pool[page_index];
+        page.state = MirrorPageState::Materialized;
+        page.edit_seq = 1;
+        set_solid(page, 0, 0, 0);
+        world.resource_scope(|world, mut cache: bevy_ecs::prelude::Mut<VoxelColliderCache>| {
+            let mut physics = world.resource_mut::<PhysicsWorld>();
+            cache.sync_from_mirror(&mut physics, &mirror, [0, 0, 0], 4);
+            let _ = physics.step(0.0);
+        });
+        world.insert_resource(MirrorHandle(Arc::new(RwLock::new(mirror))));
+        let start = Vec3::new(6.5, 4.5, 4.5);
+        let mob = spawn_mob_entity(
+            &mut world,
+            MOB_SPECIES_HERBIVORE_ID,
+            start,
+            0.0,
+            MobVitals::default(),
+        )
+        .unwrap();
+        if let Some(resistance) = resistance {
+            world.entity_mut(mob).insert(WindResistance { resistance });
+        }
+        if aerial {
+            world.get_mut::<MobLocomotion>(mob).unwrap().locomotion_mode =
+                vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL;
+        }
+        let mut schedule = Schedule::default();
+        schedule.add_systems(mob_locomotion_system);
+        schedule.run(&mut world);
+        assert_eq!(world.get::<MobLocomotion>(mob).unwrap().frozen, 0);
+        world.get::<Transform>(mob).unwrap().position.x - start.x
+    }
+
+    #[test]
+    fn mob_wind_push_moves_exposed_mobs_only_in_strong_wind() {
+        let ground = drift_of_mob_in_wind(60.0, None, false);
+        let flying = drift_of_mob_in_wind(60.0, None, true);
+        assert!(ground > 0.01);
+        assert!(flying > ground);
+        assert!(drift_of_mob_in_wind(60.0, Some(0.5), false) < ground);
+        assert!(drift_of_mob_in_wind(60.0, Some(1.0), false).abs() < 1e-5);
+        assert!(drift_of_mob_in_wind(8.0, None, false).abs() < 1e-5);
     }
 
     #[test]

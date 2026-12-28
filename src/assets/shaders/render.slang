@@ -6,6 +6,7 @@ import lib.sky;
 import lib.distance_fog;
 import lib.atmospheric_fog;
 import lib.biome_tint;
+import lib.wind;
 import lib.clouds_common;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
@@ -237,7 +238,8 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
 
     float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
     float3 chunk_min = float3(chunk.chunk_world_origin);
-    if (aabb_outside_frustum(chunk_min, chunk_min + float3(CHUNK_SIZE), frustum_planes)) {
+    float3 chunk_sway = wind_sway_margin(chunk_min, float3(CHUNK_SIZE));
+    if (aabb_outside_frustum(chunk_min - chunk_sway, chunk_min + float3(CHUNK_SIZE) + chunk_sway, frustum_planes)) {
         return;
     }
 
@@ -247,7 +249,7 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
 
     uint* rejected_chunks = hiz_rejected_full_chunks_ptr();
     bool hiz_active = hiz_is_active();
-    if (hiz_active && aabb_occluded_by_hiz(chunk_min, chunk_min + float3(CHUNK_SIZE), hiz_globals.prev_view_projection)) {
+    if (hiz_active && aabb_occluded_by_hiz(chunk_min - chunk_sway, chunk_min + float3(CHUNK_SIZE) + chunk_sway, hiz_globals.prev_view_projection)) {
         if (thread == 0u) {
             uint rejected_position = 0u;
             InterlockedAdd(rejected_chunks[0u], 1u, rejected_position);
@@ -282,9 +284,10 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
         uint item_count = 0u;
         int3 brick_coord = brick_coordinate_from_index(brick_index);
         float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
-        if (occupancy_word != 0u && !aabb_outside_frustum(brick_min, brick_min + float3(BRICK_SIZE), frustum_planes)) {
+        float3 brick_sway = wind_sway_margin(brick_min, float3(BRICK_SIZE));
+        if (occupancy_word != 0u && !aabb_outside_frustum(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, frustum_planes)) {
             bool rejected_by_hiz = false;
-            if (hiz_active && aabb_occluded_by_hiz(brick_min, brick_min + float3(BRICK_SIZE), hiz_globals.prev_view_projection)) {
+            if (hiz_active && aabb_occluded_by_hiz(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, hiz_globals.prev_view_projection)) {
                 uint rejected_position = 0u;
                 InterlockedAdd(rejected_bricks[0u], 1u, rejected_position);
                 if (rejected_position < max_bricks) {
@@ -341,7 +344,8 @@ void build_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : SV
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
 
     float3 chunk_min = float3(chunk.chunk_world_origin);
-    if (aabb_occluded_by_hiz(chunk_min, chunk_min + float3(CHUNK_SIZE), push_constants.view_projection_matrix)) {
+    float3 chunk_sway = wind_sway_margin(chunk_min, float3(CHUNK_SIZE));
+    if (aabb_occluded_by_hiz(chunk_min - chunk_sway, chunk_min + float3(CHUNK_SIZE) + chunk_sway, push_constants.view_projection_matrix)) {
         return;
     }
 
@@ -363,9 +367,10 @@ void build_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : SV
         uint item_count = 0u;
         int3 brick_coord = brick_coordinate_from_index(brick_index);
         float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
+        float3 brick_sway = wind_sway_margin(brick_min, float3(BRICK_SIZE));
         if (occupancy_word != 0u
-            && !aabb_outside_frustum(brick_min, brick_min + float3(BRICK_SIZE), frustum_planes)
-            && !aabb_occluded_by_hiz(brick_min, brick_min + float3(BRICK_SIZE), push_constants.view_projection_matrix)
+            && !aabb_outside_frustum(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, frustum_planes)
+            && !aabb_occluded_by_hiz(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, push_constants.view_projection_matrix)
             && !is_brick_occluded(chunk.storage_slot_index, occupancy_word, brick_coord, chunk.neighbor_slots)) {
             InterlockedOr(shared_surviving_bricks[brick_index >> 5u], 1u << (brick_index & 31u));
             uint subdivision_word = occupancy_pool[occupancy_base + SUBDIVISION_WORD_BASE + (brick_index >> 4u)];
@@ -396,7 +401,8 @@ void build_work_queue_p2_bricks(uint3 group_id : SV_GroupID, uint3 local_id : SV
 
     int3 brick_coord = brick_coordinate_from_index(brick_index);
     float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
-    if (aabb_occluded_by_hiz(brick_min, brick_min + float3(BRICK_SIZE), push_constants.view_projection_matrix)) {
+    float3 brick_sway = wind_sway_margin(brick_min, float3(BRICK_SIZE));
+    if (aabb_occluded_by_hiz(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, push_constants.view_projection_matrix)) {
         return;
     }
 
@@ -650,7 +656,11 @@ void build_brick_mesh(
             for (uint c = 0u; c < 4u; c++) {
                 MeshVertex vertex;
                 vertex.world_position = voxel_min_world + FAST_CUBE_FACE_CORNERS[corner_base + c];
-                vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position, 1.0));
+                float3 sway = wind_sway(
+                    block_definition.biome_tint,
+                    vertex.world_position,
+                    FAST_CUBE_FACE_CORNERS[corner_base + c].y);
+                vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position + sway, 1.0));
                 vertex.block_id = block_id;
                 vertex.uv = has_uvs ? FAST_CUBE_FACE_UVS[corner_base + c] : float2(-1.0, -1.0);
                 vertex.color = 0u;
@@ -672,7 +682,8 @@ void build_brick_mesh(
 
         MeshVertex vertex;
         vertex.world_position = voxel_min_world + local_position;
-        vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position, 1.0));
+        float3 sway = wind_sway(block_definition.biome_tint, vertex.world_position, local_position.y);
+        vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position + sway, 1.0));
         vertex.block_id = block_id;
         vertex.uv = has_uvs ? template_uvs[mesh_template.uv_offset + vertex_index] : float2(-1.0, -1.0);
         vertex.color = template_colors[mesh_template.vertex_offset + vertex_index];

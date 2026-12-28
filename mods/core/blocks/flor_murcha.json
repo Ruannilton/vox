@@ -31,5 +31,8 @@
       ]
     },
     "on_lost": "break"
+  },
+  "wind": {
+    "style": "blade"
   }
 }
