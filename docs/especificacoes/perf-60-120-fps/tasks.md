@@ -102,3 +102,8 @@ _\* Sem 1 frame de startup (`447,93 ms`). Com todos os frames: `n=3.562`, `avg_f
   - **Depende de**: `P60-06`..`P60-08`
   - **Escopo**: deduplicação `dst_offset` (last-write-wins) em `crates/vox-engine/src/subvoxel_pool.rs` e `crates/vox-engine/src/voxel_biome_map.rs`; validação `--validation --full-teardown`; capturas Tracy limpas em `dev` e `--release`; atualização de `tasks.md`, `00-especificacao-raiz.md`, `arquitetura.md` e `manual-tecnico.md`.
   - **Validação**: `0 VUIDs`, `untracked_frees ram=0 vram=0 vram_blocks=0`, testes unitários verdes (`vox-framegraph`, `subvoxel`, `biome_map`, `physics_world`, `voxel_rt`), `124,9 FPS` médios em `--release` (`P99=14,658 ms`).
+
+- [x] **P60-10 — Otimização de `DrawFluid` (culling bitwise, solid culling e `DEVICE_LOCAL`)**
+  - **Depende de**: `P60-09`
+  - **Escopo**: `tools/sim/fluid_culling_sim.py` (`4.096 → 128` workgroups, -96,9% em lago submerso), `src/assets/shaders/fluid_render.slang` (culling bitwise de bricks/quartos submersos, culling contra terreno sólido, `meso_corner_top_height` sob demanda), `crates/vox-engine/src/voxel_fluid_gpu.rs` (`macro_water_chunks` e `settled_surfaces` em `DEVICE_LOCAL` com staging + plots `fluid_active_gpu_slots` / `fluid_suppressed_coords`), `crates/vox-engine/src/render_graph_bridge.rs` (leituras declarativas `occupancy_pool`/`chunk_headers`).
+  - **Validação**: `fluid_culling_sim.py` (1.000 casos aleatórios) + `fluid_shading_sim.py` OK, `spirv-val --target-env vulkan1.4 bin/fluid_render.spv` OK, 38/38 testes `fluid`, `0 VUIDs`, `untracked_frees ram=0 vram=0 vram_blocks=0`; no replay (`perf_fluid_culling_dev.tracy`): `DrawFluid mean 0,177 → 0,159 ms` (-10,2%), `FluidBuildWq max 0,196 → 0,050 ms` (-74,5%).

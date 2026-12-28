@@ -36,6 +36,15 @@ static const int   MACRO_FINE_CHUNK_RADIUS = 6;
 static const uint  GENERATED_WATER_FLUID_ID = 1u;
 static const uint  SETTLED_LEVELS_PER_VOXEL = 64u;
 static const uint  SETTLED_LEVEL_MASK = 0x7FFFu; // bits 0..14 = nivel em 1/64 de voxel | bit 15 = oceano
+static const uint  FLUID_BRICK_MASK_X0 = 0x11111111u; // bits de face local x = 0 em brick 4x2x4
+static const uint  FLUID_BRICK_MASK_X3 = 0x88888888u; // bits de face local x = 3 em brick 4x2x4
+static const uint  FLUID_BRICK_MASK_Z0 = 0x000F000Fu; // bits de face local z = 0 em brick 4x2x4
+static const uint  FLUID_BRICK_MASK_Z3 = 0xF000F000u; // bits de face local z = 3 em brick 4x2x4
+static const uint  FLUID_BRICK_MASK_Y0 = 0x0000FFFFu; // bits de face local y = 0 em brick 4x2x4
+static const uint  FLUID_BRICK_MASK_Y1 = 0xFFFF0000u; // bits de face local y = 1 em brick 4x2x4
+
+groupshared uint shared_wq_terrain_slots[7];
+groupshared uint shared_mesh_terrain_slots[7];
 
 static const float BAYER_4X4[16] = {
     0.0 / 16.0,  8.0 / 16.0,  2.0 / 16.0, 10.0 / 16.0,
@@ -96,6 +105,75 @@ float fluid_wboit_weight(float view_distance, float alpha) {
     return clamp(w, 1e-2, 1e4);
 }
 
+uint fluid_terrain_chunk_slot(int3 chunk_coordinate) {
+    uint slot = chunk_slot_at(chunk_coordinate);
+    if (slot == NEIGHBOR_SLOT_INVALID || (chunk_headers[slot].flags & CHUNK_FLAG_EMPTY) != 0u) {
+        return NEIGHBOR_SLOT_INVALID;
+    }
+    return slot;
+}
+
+uint fluid_brick_occupancy_neighbor(uint* fluid_occupancy_pool, MacroWaterChunkDesc desc, int3 brick_coordinate) {
+    if (all(brick_coordinate >= 0) && all(brick_coordinate < BRICKS_PER_CHUNK_AXIS)) {
+        return fluid_occupancy_pool[desc.fluid_id * 1024u + brick_index_from_coordinate(brick_coordinate)];
+    }
+    uint out_axes = ((brick_coordinate.x < 0 || brick_coordinate.x >= BRICKS_PER_CHUNK_AXIS.x) ? 1u : 0u)
+        + ((brick_coordinate.y < 0 || brick_coordinate.y >= BRICKS_PER_CHUNK_AXIS.y) ? 1u : 0u)
+        + ((brick_coordinate.z < 0 || brick_coordinate.z >= BRICKS_PER_CHUNK_AXIS.z) ? 1u : 0u);
+    if (out_axes != 1u) {
+        return 0u;
+    }
+    uint slot = 0xFFFFFFFFu;
+    int3 local_brick = brick_coordinate;
+    if (brick_coordinate.x >= BRICKS_PER_CHUNK_AXIS.x) {
+        slot = desc.neighbor_slots[0];
+        local_brick.x -= BRICKS_PER_CHUNK_AXIS.x;
+    } else if (brick_coordinate.x < 0) {
+        slot = desc.neighbor_slots[1];
+        local_brick.x += BRICKS_PER_CHUNK_AXIS.x;
+    } else if (brick_coordinate.y >= BRICKS_PER_CHUNK_AXIS.y) {
+        slot = desc.neighbor_slots[2];
+        local_brick.y -= BRICKS_PER_CHUNK_AXIS.y;
+    } else if (brick_coordinate.y < 0) {
+        slot = desc.neighbor_slots[3];
+        local_brick.y += BRICKS_PER_CHUNK_AXIS.y;
+    } else if (brick_coordinate.z >= BRICKS_PER_CHUNK_AXIS.z) {
+        slot = desc.neighbor_slots[4];
+        local_brick.z -= BRICKS_PER_CHUNK_AXIS.z;
+    } else {
+        slot = desc.neighbor_slots[5];
+        local_brick.z += BRICKS_PER_CHUNK_AXIS.z;
+    }
+    if (slot == 0xFFFFFFFFu) {
+        return 0u;
+    }
+    return fluid_occupancy_pool[slot * 1024u + brick_index_from_coordinate(local_brick)];
+}
+
+uint fluid_terrain_brick_solidity(uint self_slot, uint neighbor_slots[6], int3 brick_coordinate) {
+    if (self_slot == NEIGHBOR_SLOT_INVALID) {
+        return 0u;
+    }
+    uint resolved_slot;
+    int3 resolved_local;
+    if (!resolve_brick_slot(self_slot, brick_coordinate, neighbor_slots, resolved_slot, resolved_local)) {
+        return 0u;
+    }
+    return read_brick_solidity(resolved_slot, resolved_local);
+}
+
+bool fluid_terrain_voxel_solid(uint self_slot, uint neighbor_slots[6], int3 local_voxel) {
+    if (self_slot == NEIGHBOR_SLOT_INVALID) {
+        return false;
+    }
+    uint resolved_slot;
+    int3 resolved_local;
+    if (!resolve_voxel_slot(self_slot, local_voxel, neighbor_slots, resolved_slot, resolved_local)) {
+        return false;
+    }
+    return is_voxel_solid_local(resolved_slot, resolved_local);
+}
+
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void build_fluid_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
@@ -112,6 +190,22 @@ void build_fluid_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_Gro
     float3 chunk_min = float3(desc.chunk_world_origin);
     if (aabb_outside_frustum(chunk_min, chunk_min + float3(CHUNK_SIZE), frustum_planes)) return;
 
+    int3 chunk_coordinate = desc.chunk_world_origin >> 5;
+    if (local_id.x < 7u) {
+        int3 target_chunk = local_id.x == 0u
+            ? chunk_coordinate
+            : chunk_coordinate + FACE_NORMALS[local_id.x - 1u];
+        shared_wq_terrain_slots[local_id.x] = fluid_terrain_chunk_slot(target_chunk);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint self_terrain_slot = shared_wq_terrain_slots[0];
+    uint terrain_neighbor_slots[6];
+    [unroll]
+    for (uint face = 0u; face < 6u; face++) {
+        terrain_neighbor_slots[face] = shared_wq_terrain_slots[face + 1u];
+    }
+
     uint* occupancy_pool = (uint*)fg.fluid_occupancy_pool_address;
     uint* queue = (uint*)fg.fluid_work_queue_address;
     uint max_items = fg.counts.y;
@@ -120,8 +214,34 @@ void build_fluid_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_Gro
     for (uint brick = local_id.x; brick < 1024u; brick += 128u) {
         uint occ = occupancy_pool[occ_base + brick];
         if (occ == 0u) continue;
+        int3 brick_coord = brick_coordinate_from_index(brick);
+        uint solid_self = self_terrain_slot != NEIGHBOR_SLOT_INVALID
+            ? read_brick_solidity(self_terrain_slot, brick_coord)
+            : 0u;
+        uint occ_py = fluid_brick_occupancy_neighbor(occupancy_pool, desc, brick_coord + int3(0, 1, 0));
+        uint s_self = occ | solid_self;
+        uint s_ny = fluid_brick_occupancy_neighbor(occupancy_pool, desc, brick_coord + int3(0, -1, 0))
+            | fluid_terrain_brick_solidity(self_terrain_slot, terrain_neighbor_slots, brick_coord + int3(0, -1, 0));
+        uint s_px = fluid_brick_occupancy_neighbor(occupancy_pool, desc, brick_coord + int3(1, 0, 0))
+            | fluid_terrain_brick_solidity(self_terrain_slot, terrain_neighbor_slots, brick_coord + int3(1, 0, 0));
+        uint s_nx = fluid_brick_occupancy_neighbor(occupancy_pool, desc, brick_coord + int3(-1, 0, 0))
+            | fluid_terrain_brick_solidity(self_terrain_slot, terrain_neighbor_slots, brick_coord + int3(-1, 0, 0));
+        uint s_pz = fluid_brick_occupancy_neighbor(occupancy_pool, desc, brick_coord + int3(0, 0, 1))
+            | fluid_terrain_brick_solidity(self_terrain_slot, terrain_neighbor_slots, brick_coord + int3(0, 0, 1));
+        uint s_nz = fluid_brick_occupancy_neighbor(occupancy_pool, desc, brick_coord + int3(0, 0, -1))
+            | fluid_terrain_brick_solidity(self_terrain_slot, terrain_neighbor_slots, brick_coord + int3(0, 0, -1));
+
+        uint has_py = ((occ >> 16u) & FLUID_BRICK_MASK_Y0) | ((occ_py & FLUID_BRICK_MASK_Y0) << 16u);
+        uint has_ny = ((s_self << 16u) & FLUID_BRICK_MASK_Y1) | ((s_ny >> 16u) & FLUID_BRICK_MASK_Y0);
+        uint has_px = ((s_self & ~FLUID_BRICK_MASK_X0) >> 1u) | ((s_px & FLUID_BRICK_MASK_X0) << 3u);
+        uint has_nx = ((s_self & ~FLUID_BRICK_MASK_X3) << 1u) | ((s_nx & FLUID_BRICK_MASK_X3) >> 3u);
+        uint has_pz = ((s_self & ~FLUID_BRICK_MASK_Z0) >> 4u) | ((s_pz & FLUID_BRICK_MASK_Z0) << 12u);
+        uint has_nz = ((s_self & ~FLUID_BRICK_MASK_Z3) << 4u) | ((s_nz & FLUID_BRICK_MASK_Z3) >> 12u);
+        uint exposed = occ & ~(has_py & has_ny & has_px & has_nx & has_pz & has_nz);
+        if (exposed == 0u) continue;
+
         for (uint q = 0u; q < 4u; q++) {
-            if (((occ >> (q * 8u)) & 0xFFu) == 0u) continue;
+            if (((exposed >> (q * 8u)) & 0xFFu) == 0u) continue;
             uint pos = 0u;
             InterlockedAdd(queue[0u], 1u, pos);
             if (pos < max_items) {
@@ -326,6 +446,22 @@ void build_fluid_mesh(
     MacroWaterChunkDesc desc = active_meso[meso_index];
     uint fluid_slot = desc.fluid_id;
 
+    int3 chunk_coordinate = desc.chunk_world_origin >> 5;
+    if (local_id.x < 7u) {
+        int3 target_chunk = local_id.x == 0u
+            ? chunk_coordinate
+            : chunk_coordinate + FACE_NORMALS[local_id.x - 1u];
+        shared_mesh_terrain_slots[local_id.x] = fluid_terrain_chunk_slot(target_chunk);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint self_terrain_slot = shared_mesh_terrain_slots[0];
+    uint terrain_neighbor_slots[6];
+    [unroll]
+    for (uint face = 0u; face < 6u; face++) {
+        terrain_neighbor_slots[face] = shared_mesh_terrain_slots[face + 1u];
+    }
+
     uint* cell_pool = (uint*)fg.fluid_cell_pool_address;
     uint* occupancy_pool = (uint*)fg.fluid_occupancy_pool_address;
     uint occ_word = occupancy_pool[fluid_slot * 1024u + brick_index];
@@ -337,7 +473,6 @@ void build_fluid_mesh(
     uint slot_base = fluid_slot * 32768u;
 
     uint face_mask = 0u;
-    float level = 1.0;
     float4 corner_heights = float4(1.0);
     float2 flow_xz = float2(0.0);
     uint fluid_id = 1u;
@@ -346,26 +481,41 @@ void build_fluid_mesh(
         local_in_brick = int3(int(bit_idx & 3u), int((bit_idx >> 4u) & 1u), int((bit_idx >> 2u) & 3u));
         int3 p = brick_coord * int3(4, 2, 4) + local_in_brick;
         float3 world_voxel_origin = float3(brick_origin + local_in_brick);
-        uint gpu_idx = uint(p.x) | (uint(p.z) << 5u) | (uint(p.y) << 10u);
-        uint packed = cell_pool[slot_base + gpu_idx];
-        fluid_id = max(packed & 0xFFu, 1u);
-        level = clamp(float((packed >> 8u) & 0xFFu) / 255.0, 0.02, 1.0);
-        flow_xz = float2(
-            float(int((packed << 8u)) >> 24u) / 127.0,
-            float(int(packed) >> 24u) / 127.0
-        );
-        corner_heights = float4(
-            meso_corner_top_height(cell_pool, desc, p, 0, 0),
-            meso_corner_top_height(cell_pool, desc, p, 1, 0),
-            meso_corner_top_height(cell_pool, desc, p, 1, 1),
-            meso_corner_top_height(cell_pool, desc, p, 0, 1)
-        );
+
         if (!meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, 1, 0))) face_mask |= 1u << 0u;
-        if (!meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, -1, 0)) && push_constants.camera_position.y < world_voxel_origin.y) face_mask |= 1u << 1u;
-        if (!meso_has_fluid_neighbor(cell_pool, desc, p + int3(1, 0, 0)) && push_constants.camera_position.x > world_voxel_origin.x + 1.0) face_mask |= 1u << 2u;
-        if (!meso_has_fluid_neighbor(cell_pool, desc, p + int3(-1, 0, 0)) && push_constants.camera_position.x < world_voxel_origin.x) face_mask |= 1u << 3u;
-        if (!meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, 0, 1)) && push_constants.camera_position.z > world_voxel_origin.z + 1.0) face_mask |= 1u << 4u;
-        if (!meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, 0, -1)) && push_constants.camera_position.z < world_voxel_origin.z) face_mask |= 1u << 5u;
+        if (push_constants.camera_position.y < world_voxel_origin.y
+            && !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, p + int3(0, -1, 0))
+            && !meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, -1, 0))) face_mask |= 1u << 1u;
+        if (push_constants.camera_position.x > world_voxel_origin.x + 1.0
+            && !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, p + int3(1, 0, 0))
+            && !meso_has_fluid_neighbor(cell_pool, desc, p + int3(1, 0, 0))) face_mask |= 1u << 2u;
+        if (push_constants.camera_position.x < world_voxel_origin.x
+            && !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, p + int3(-1, 0, 0))
+            && !meso_has_fluid_neighbor(cell_pool, desc, p + int3(-1, 0, 0))) face_mask |= 1u << 3u;
+        if (push_constants.camera_position.z > world_voxel_origin.z + 1.0
+            && !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, p + int3(0, 0, 1))
+            && !meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, 0, 1))) face_mask |= 1u << 4u;
+        if (push_constants.camera_position.z < world_voxel_origin.z
+            && !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, p + int3(0, 0, -1))
+            && !meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, 0, -1))) face_mask |= 1u << 5u;
+
+        if (face_mask != 0u) {
+            uint gpu_idx = uint(p.x) | (uint(p.z) << 5u) | (uint(p.y) << 10u);
+            uint packed = cell_pool[slot_base + gpu_idx];
+            fluid_id = max(packed & 0xFFu, 1u);
+            flow_xz = float2(
+                float(int((packed << 8u)) >> 24u) / 127.0,
+                float(int(packed) >> 24u) / 127.0
+            );
+            if ((face_mask & 0x3Du) != 0u) {
+                corner_heights = float4(
+                    meso_corner_top_height(cell_pool, desc, p, 0, 0),
+                    meso_corner_top_height(cell_pool, desc, p, 1, 0),
+                    meso_corner_top_height(cell_pool, desc, p, 1, 1),
+                    meso_corner_top_height(cell_pool, desc, p, 0, 1)
+                );
+            }
+        }
     }
 
     uint face_count = countbits(face_mask);

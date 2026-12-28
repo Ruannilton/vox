@@ -4532,6 +4532,8 @@ where
                     TELEMETRY_TAG_FLUID_BUILD_WQ,
                 );
                 let fluid_wq = graph.write(fluid_wq_pass, fluid_wq, ResourceUsage::ComputeReadWrite);
+                let _ = graph.read(fluid_wq_pass, occupancy_pool, ResourceUsage::ComputeRead);
+                let _ = graph.read(fluid_wq_pass, chunk_headers, ResourceUsage::ComputeRead);
                 fluid_wq_resource = Some(fluid_wq);
             }
         }
@@ -4860,6 +4862,8 @@ where
                 let _ = graph.read(draw_fluid, wq, ResourceUsage::MeshShaderRead);
             }
             let _ = graph.read(draw_fluid, micro_state, ResourceUsage::IndirectRead);
+            let _ = graph.read(draw_fluid, occupancy_pool, ResourceUsage::MeshShaderRead);
+            let _ = graph.read(draw_fluid, chunk_headers, ResourceUsage::MeshShaderRead);
         }
 
         if let Some(particles) = input.atmosphere.particles {
