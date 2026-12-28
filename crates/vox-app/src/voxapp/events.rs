@@ -245,6 +245,7 @@ impl VoxApp {
 
     fn handle_cursor_moved_event(&mut self, position: PhysicalPosition<f64>) {
         if self.cursor_captured
+            && !self.cursor_grab_locked
             && self.window_focused
             && self.cli.replay_path.is_none()
             && let Some(engine_state) = self.engine_state.as_ref()
@@ -567,11 +568,11 @@ pub(crate) fn apply_cursor_capture_pub(window: &Window, capture: bool) -> bool {
 fn apply_cursor_capture(window: &Window, capture: bool) -> bool {
     if capture {
         window.set_cursor_visible(false);
+        if window.set_cursor_grab(CursorGrabMode::Locked).is_ok() {
+            return true;
+        }
         center_cursor(window);
-        let grabbed = window
-            .set_cursor_grab(CursorGrabMode::Locked)
-            .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
-        if grabbed.is_err() {
+        if window.set_cursor_grab(CursorGrabMode::Confined).is_err() {
             window.set_cursor_visible(true);
             return false;
         }

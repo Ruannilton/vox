@@ -3681,7 +3681,8 @@ mod tests {
         use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_encode};
 
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let vox_pack_exe = workspace_root.join("bin/vox-pack.exe");
+        let vox_pack_exe =
+            workspace_root.join(format!("bin/vox-pack{}", std::env::consts::EXE_SUFFIX));
         let core_vmod = workspace_root.join("bin/mods/core.vmod");
         if !vox_pack_exe.exists() || !core_vmod.exists() {
             return;

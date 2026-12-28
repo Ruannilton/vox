@@ -24,8 +24,3 @@ vox-tracy.workspace = true
 vox-ui.workspace = true
 vox-vpack.workspace = true
 winit.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = [
-    "Win32_System_SystemInformation",
-] }

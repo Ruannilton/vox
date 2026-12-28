@@ -134,10 +134,26 @@ impl GpuContext {
             info!("Validation layers desligadas (use --validation para ativar)");
         }
 
+        let available_instance_extensions =
+            unsafe { entry.enumerate_instance_extension_properties(None)? };
+        let has_instance_extension = |target: &CStr| -> bool {
+            available_instance_extensions.iter().any(|ext| {
+                let name = unsafe { CStr::from_ptr(ext.extension_name.as_ptr()) };
+                name == target
+            })
+        };
+        let debug_utils_supported = has_instance_extension(ash::ext::debug_utils::NAME);
+        let validation_features_supported =
+            has_instance_extension(ash::ext::validation_features::NAME);
+
         let mut instance_extensions =
             ash_window::enumerate_required_extensions(display_handle.as_raw())?.to_vec();
-        instance_extensions.push(ash::ext::debug_utils::NAME.as_ptr());
-        if validation_enabled {
+        if debug_utils_supported {
+            instance_extensions.push(ash::ext::debug_utils::NAME.as_ptr());
+        } else {
+            warn!("VK_EXT_debug_utils ausente; mensagens de validacao detalhadas desativadas");
+        }
+        if validation_enabled && validation_features_supported {
             instance_extensions.push(ash::ext::validation_features::NAME.as_ptr());
         }
 
@@ -168,21 +184,21 @@ impl GpuContext {
             .application_info(&application_info)
             .enabled_layer_names(&enabled_layers)
             .enabled_extension_names(&instance_extensions);
-        if validation_enabled {
-            instance_create_info = instance_create_info
-                .push_next(&mut debug_messenger_info)
-                .push_next(&mut validation_features);
-        } else {
+        if debug_utils_supported {
             instance_create_info = instance_create_info.push_next(&mut debug_messenger_info);
+        }
+        if validation_enabled && validation_features_supported {
+            instance_create_info = instance_create_info.push_next(&mut validation_features);
         }
 
         let instance = unsafe { entry.create_instance(&instance_create_info, None)? };
-        let debug_utils_loader = Some(ash::ext::debug_utils::Instance::new(&entry, &instance));
-        let debug_messenger = unsafe {
-            debug_utils_loader
-                .as_ref()
-                .unwrap()
-                .create_debug_utils_messenger(&debug_messenger_info, None)?
+        let (debug_utils_loader, debug_messenger) = if debug_utils_supported {
+            let loader = ash::ext::debug_utils::Instance::new(&entry, &instance);
+            let messenger =
+                unsafe { loader.create_debug_utils_messenger(&debug_messenger_info, None)? };
+            (Some(loader), messenger)
+        } else {
+            (None, vk::DebugUtilsMessengerEXT::null())
         };
 
         let surface_loader = ash::khr::surface::Instance::new(&entry, &instance);

@@ -14,3 +14,6 @@ vox-vpack.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 trash = { version = "5.4.2", default-features = false, features = ["coinit_apartmentthreaded"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+trash = { version = "5.4.2", default-features = false, features = ["freedesktop", "jiff"] }

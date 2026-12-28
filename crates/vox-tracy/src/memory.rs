@@ -364,10 +364,49 @@ pub fn sample_process_memory_bytes() -> Option<(u64, u64)> {
         }
         None
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let (working_set, private_usage) = parse_linux_proc_status_memory(&status)?;
+        crate::plot_f64("RAM/WorkingSetMiB", working_set as f64 / (1024.0 * 1024.0));
+        crate::plot_f64("RAM/PrivateMiB", private_usage as f64 / (1024.0 * 1024.0));
+        return Some((working_set, private_usage));
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         None
     }
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn parse_linux_proc_status_memory(content: &str) -> Option<(u64, u64)> {
+    let mut vm_rss_kib = None;
+    let mut rss_anon_kib = None;
+    let mut vm_data_kib = None;
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            vm_rss_kib = rest
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<u64>().ok());
+        } else if let Some(rest) = line.strip_prefix("RssAnon:") {
+            rss_anon_kib = rest
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<u64>().ok());
+        } else if let Some(rest) = line.strip_prefix("VmData:") {
+            vm_data_kib = rest
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<u64>().ok());
+        }
+    }
+    let working_set = vm_rss_kib?.saturating_mul(1024);
+    let private_usage = rss_anon_kib
+        .or(vm_data_kib)
+        .unwrap_or(0)
+        .saturating_mul(1024);
+    Some((working_set, private_usage))
 }
 
 fn with_reentrancy_guard(callback: impl FnOnce()) {
@@ -570,6 +609,21 @@ mod tests {
             handle.join().expect("worker thread must finish cleanly");
         }
         assert_eq!(untracked_frees_counts().0, 0);
+    }
+
+    #[test]
+    fn parse_linux_proc_status_memory_reads_rss_and_anon() {
+        let sample = "Name:\tvox\nVmRSS:\t   123456 kB\nRssAnon:\t    65432 kB\nVmData:\t   99999 kB\n";
+        assert_eq!(
+            parse_linux_proc_status_memory(sample),
+            Some((123_456 * 1024, 65_432 * 1024))
+        );
+        let fallback = "VmRSS:\t2048 kB\nVmData:\t1024 kB\n";
+        assert_eq!(
+            parse_linux_proc_status_memory(fallback),
+            Some((2048 * 1024, 1024 * 1024))
+        );
+        assert_eq!(parse_linux_proc_status_memory("Name:\tvox\n"), None);
     }
 
     #[test]

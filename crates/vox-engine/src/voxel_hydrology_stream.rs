@@ -180,6 +180,14 @@ pub(crate) fn lower_background_thread_priority() {
             windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
         );
     }
+    #[cfg(target_os = "linux")]
+    unsafe {
+        unsafe extern "C" {
+            fn setpriority(which: i32, who: u32, priority: i32) -> i32;
+        }
+        const PRIO_PROCESS: i32 = 0;
+        let _ = setpriority(PRIO_PROCESS, 0, 10);
+    }
 }
 
 fn run_hydrology_stream(stream: &HydrologyStream, terrain: &GeneratedTerrain, window_reach: i32) {

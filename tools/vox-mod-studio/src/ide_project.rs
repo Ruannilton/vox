@@ -221,9 +221,16 @@ pub fn open_in_vscode(prepared: &PreparedIdeProject) -> Result<String, String> {
     let mut command = if let Some(code_exe) = find_vscode_executable() {
         Command::new(code_exe)
     } else {
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/C").arg("code");
-        cmd
+        #[cfg(windows)]
+        {
+            let mut cmd = Command::new("cmd");
+            cmd.arg("/C").arg("code");
+            cmd
+        }
+        #[cfg(not(windows))]
+        {
+            Command::new("code")
+        }
     };
 
     command.arg(&prepared.workspace_file);
@@ -733,31 +740,49 @@ fn find_engine_root(work_root: &Path) -> Option<PathBuf> {
     None
 }
 
+fn find_executable_in_path(executable_name: &str) -> Option<PathBuf> {
+    let path_var = env::var_os("PATH")?;
+    for directory in env::split_paths(&path_var) {
+        let candidate = directory.join(executable_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        if !executable_name.contains('.') {
+            for suffix in [".exe", ".cmd"] {
+                let with_suffix = directory.join(format!("{executable_name}{suffix}"));
+                if with_suffix.is_file() {
+                    return Some(with_suffix);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn find_vscode_executable() -> Option<PathBuf> {
-    if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
-        let candidate = PathBuf::from(local_app_data)
-            .join("Programs")
-            .join("Microsoft VS Code")
-            .join("Code.exe");
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    for base in [
-        r"C:\Program Files\Microsoft VS Code\Code.exe",
-        r"C:\Program Files (x86)\Microsoft VS Code\Code.exe",
-    ] {
-        let candidate = PathBuf::from(base);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    if let Ok(output) = Command::new("where.exe").arg("code.cmd").output()
-        && output.status.success()
+    #[cfg(windows)]
     {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if let Some(first) = stdout.lines().next()
-            && let Some(bin_dir) = Path::new(first.trim()).parent()
+        if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+            let candidate = PathBuf::from(local_app_data)
+                .join("Programs")
+                .join("Microsoft VS Code")
+                .join("Code.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        for base in [
+            r"C:\Program Files\Microsoft VS Code\Code.exe",
+            r"C:\Program Files (x86)\Microsoft VS Code\Code.exe",
+        ] {
+            let candidate = PathBuf::from(base);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        if let Some(code_cmd) = find_executable_in_path("code.cmd")
+            && let Some(bin_dir) = code_cmd.parent()
             && let Some(root_dir) = bin_dir.parent()
         {
             let candidate = root_dir.join("Code.exe");
@@ -765,48 +790,51 @@ fn find_vscode_executable() -> Option<PathBuf> {
                 return Some(candidate);
             }
         }
+        None
     }
-    None
+    #[cfg(not(windows))]
+    {
+        for name in ["code", "codium"] {
+            if let Some(found) = find_executable_in_path(name) {
+                return Some(found);
+            }
+        }
+        let system_code = PathBuf::from("/usr/bin/code");
+        system_code.is_file().then_some(system_code)
+    }
 }
 
 fn find_clang_executable() -> Option<String> {
-    if let Ok(output) = Command::new("where.exe").arg("clang").output()
-        && output.status.success()
-    {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if let Some(first) = stdout.lines().next() {
-            return Some(first.trim().replace('\\', "/"));
-        }
+    if let Some(found) = find_executable_in_path("clang") {
+        return Some(to_toml_path(&found));
     }
-    let fallback = Path::new(r"D:\Dev\tools\mingw64\bin\clang.exe");
-    if fallback.is_file() {
-        return Some(to_toml_path(fallback));
+    #[cfg(windows)]
+    {
+        let fallback = Path::new(r"D:\Dev\tools\mingw64\bin\clang.exe");
+        if fallback.is_file() {
+            return Some(to_toml_path(fallback));
+        }
     }
     None
 }
 
 fn find_slangc_executable(engine_root: Option<&Path>) -> Option<PathBuf> {
+    let executable_name = format!("slangc{}", env::consts::EXE_SUFFIX);
     if let Some(root) = engine_root {
-        let local = root.join("bin").join("slangc.exe");
+        let local = root.join("bin").join(&executable_name);
         if local.is_file() {
             return Some(local);
         }
     }
     if let Ok(sdk) = env::var("VULKAN_SDK") {
-        let candidate = PathBuf::from(sdk).join("Bin").join("slangc.exe");
-        if candidate.is_file() {
-            return Some(candidate);
+        for bin_dir in ["bin", "Bin"] {
+            let candidate = PathBuf::from(&sdk).join(bin_dir).join(&executable_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
-    if let Ok(output) = Command::new("where.exe").arg("slangc").output()
-        && output.status.success()
-    {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if let Some(first) = stdout.lines().next() {
-            return Some(PathBuf::from(first.trim()));
-        }
-    }
-    None
+    find_executable_in_path("slangc")
 }
 
 fn sanitize_ident(name: &str) -> String {

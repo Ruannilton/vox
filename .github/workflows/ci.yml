@@ -77,3 +77,73 @@ jobs:
       - name: Testes do comando vox
         if: ${{ !cancelled() }}
         run: python tools/vox_cli/tests/test_vox_cli.py
+
+  build-test-linux:
+    name: Build e testes (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Instalar Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_VERSION"
+
+      - name: Cache do Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Instalar dependências de sistema (Vulkan, EGL, X11, Wayland, spirv-val)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            build-essential \
+            libxkbcommon-dev \
+            libxcb1-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libegl1 \
+            libgl1 \
+            libglx-mesa0 \
+            libegl-mesa0 \
+            mesa-vulkan-drivers \
+            spirv-tools \
+            vulkan-tools
+
+      - name: Instalar slangc e Odin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools/slang" "$tools/odin"
+          curl -fsSL --retry 3 -o "$tools/slang.tar.gz" "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-linux-x86_64.tar.gz"
+          gh release download "$ODIN_VERSION" --repo odin-lang/Odin --pattern 'odin-linux-amd64*.tar.gz' --output "$tools/odin.tar.gz"
+          tar -xzf "$tools/slang.tar.gz" -C "$tools/slang"
+          tar -xzf "$tools/odin.tar.gz" -C "$tools/odin"
+          odin_executable="$(find "$tools/odin" -type f -name odin | head -n 1)"
+          echo "$tools/slang/bin" >> "$GITHUB_PATH"
+          echo "$(dirname "$odin_executable")" >> "$GITHUB_PATH"
+
+      - name: Compilar vox2vmesh
+        run: bash tools/vox2vmesh/build.sh
+
+      - name: Build do jogo (shaders, conteúdo e engine)
+        run: python3 tools/vox_cli build
+
+      - name: Build do workspace
+        run: cargo build --workspace
+
+      - name: Testes Rust
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          EGL_PLATFORM: surfaceless
+        run: python3 tools/vox_cli test --no-fail-fast
+
+      - name: Testes do comando vox
+        if: ${{ !cancelled() }}
+        run: python3 tools/vox_cli/tests/test_vox_cli.py
