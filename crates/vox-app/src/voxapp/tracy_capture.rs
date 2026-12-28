@@ -84,6 +84,10 @@ impl TracyCaptureSession {
         self.allow_finish_on_drop = true;
     }
 
+    pub(crate) fn is_active(&self) -> bool {
+        self.allow_finish_on_drop
+    }
+
     pub(crate) fn output_path(&self) -> &Path {
         &self.output_path
     }

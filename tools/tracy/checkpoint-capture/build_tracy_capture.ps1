@@ -37,6 +37,12 @@ git -C $WorkDir apply --check $patchPath
 git -C $WorkDir apply $patchPath
 
 $buildDir = Join-Path $WorkDir "capture\build-msvc"
+$cpmCacheDir = Join-Path $buildDir ".cpm-cache\cpm"
+$cpmFile = Join-Path $cpmCacheDir "CPM_0.38.7.cmake"
+if (-not (Test-Path $cpmFile)) {
+    New-Item -ItemType Directory -Force -Path $cpmCacheDir | Out-Null
+    Invoke-WebRequest -Uri "https://github.com/cpm-cmake/CPM.cmake/releases/download/v0.38.7/CPM.cmake" -OutFile $cpmFile
+}
 $cmdLine = "call `"$vcvars`" && cmake -S `"$WorkDir\capture`" -B `"$buildDir`" -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build `"$buildDir`" --config Release"
 cmd /c $cmdLine
 if ($LASTEXITCODE -ne 0) {

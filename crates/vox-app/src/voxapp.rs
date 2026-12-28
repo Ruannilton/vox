@@ -292,11 +292,14 @@ impl VoxApp {
             ram_untracked, vram_untracked, block_untracked
         );
         if let Some(capture) = self.tracy_capture.as_mut() {
-            info!(
-                "Captura Tracy final sera gravada em {}",
-                capture.output_path().display()
-            );
-            capture.stop_if_unused();
+            if capture.is_active() {
+                info!(
+                    "Captura Tracy final sera gravada em {}",
+                    capture.output_path().display()
+                );
+            } else {
+                capture.stop_if_unused();
+            }
         }
         if !self.cli.full_teardown {
             info!(
