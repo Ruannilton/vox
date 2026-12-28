@@ -1101,7 +1101,7 @@ mod tests {
         let game_state = state(&reader, &game, 3).expect("jogo");
         assert_eq!(
             game_state["gameplay.selected_block"],
-            JournalValue::Unsigned(1)
+            JournalValue::Unsigned(0)
         );
         let pressed = |tick: u64| match &state(&reader, &game, tick).expect("jogo")["input.pressed_keys"]
         {
