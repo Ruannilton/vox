@@ -1187,8 +1187,7 @@ pub fn import_magicavoxel_vox(
         Some(path) => path.to_path_buf(),
         None => locate_vox2vmesh_executable().ok_or_else(|| {
             StudioIoError::Message(
-                "vox2vmesh.exe nao encontrado (esperado em tools/vox2vmesh/vox2vmesh.exe)"
-                    .to_string(),
+                "vox2vmesh nao encontrado (esperado em tools/vox2vmesh/ ou no PATH)".to_string(),
             )
         })?,
     };
@@ -1222,20 +1221,32 @@ pub fn import_magicavoxel_vox(
 }
 
 pub fn locate_vox2vmesh_executable() -> Option<PathBuf> {
+    let executable_name = format!("vox2vmesh{}", std::env::consts::EXE_SUFFIX);
+    let relative_path = format!("tools/vox2vmesh/{executable_name}");
     let mut candidates = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("tools/vox2vmesh/vox2vmesh.exe"));
-        candidates.push(cwd.join("../tools/vox2vmesh/vox2vmesh.exe"));
-        candidates.push(cwd.join("../../tools/vox2vmesh/vox2vmesh.exe"));
+        candidates.push(cwd.join(&relative_path));
+        candidates.push(cwd.join("..").join(&relative_path));
+        candidates.push(cwd.join("../..").join(&relative_path));
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        candidates.push(dir.join("vox2vmesh.exe"));
-        candidates.push(dir.join("../../tools/vox2vmesh/vox2vmesh.exe"));
+        candidates.push(dir.join(&executable_name));
+        candidates.push(dir.join("../..").join(&relative_path));
     }
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vox2vmesh/vox2vmesh.exe"));
-    candidates.into_iter().find(|path| path.is_file())
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../vox2vmesh")
+            .join(&executable_name),
+    );
+    if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
+        return Some(found);
+    }
+    let path_var = std::env::var_os("PATH")?;
+    std::env::split_paths(&path_var)
+        .map(|directory| directory.join(&executable_name))
+        .find(|candidate| candidate.is_file())
 }
 
 fn is_passthrough_entry(kind: VmodEntryKind, path: &str) -> bool {

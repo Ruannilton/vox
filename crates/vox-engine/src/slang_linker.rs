@@ -90,7 +90,7 @@ impl WorldgenLinkOutput {
 
 #[derive(Debug, Error)]
 pub enum SlangLinkError {
-    #[error("slangc nao encontrado (verifique bin/slangc.exe, VULKAN_SDK ou PATH)")]
+    #[error("slangc nao encontrado (verifique bin/slangc, VULKAN_SDK ou PATH)")]
     SlangcNotFound,
     #[error("diretorio base de shaders worldgen nao encontrado a partir de '{0}'")]
     BaseShadersNotFound(String),
@@ -451,14 +451,17 @@ fn resolve_base_shader_dir(shader_dir: &Path) -> Result<PathBuf, SlangLinkError>
 }
 
 fn resolve_slangc_path(shader_dir: &Path) -> Result<PathBuf, SlangLinkError> {
-    let local_bin = shader_dir.join("slangc.exe");
+    let executable_name = format!("slangc{}", env::consts::EXE_SUFFIX);
+    let local_bin = shader_dir.join(&executable_name);
     if local_bin.is_file() {
         return Ok(local_bin);
     }
     if let Ok(vulkan_sdk) = env::var("VULKAN_SDK") {
-        let sdk_bin = Path::new(&vulkan_sdk).join("Bin").join("slangc.exe");
-        if sdk_bin.is_file() {
-            return Ok(sdk_bin);
+        for bin_dir in ["bin", "Bin"] {
+            let sdk_bin = Path::new(&vulkan_sdk).join(bin_dir).join(&executable_name);
+            if sdk_bin.is_file() {
+                return Ok(sdk_bin);
+            }
         }
     }
     if Command::new("slangc").arg("-v").output().is_ok() {

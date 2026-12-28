@@ -63,17 +63,17 @@ pub enum ModDifferenceKind {
     Added { version: String },
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 impl TrashBin for SystemTrash {
     fn send(&self, path: &Path) -> Result<(), String> {
         trash::delete(path).map_err(|error| error.to_string())
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
 impl TrashBin for SystemTrash {
     fn send(&self, _path: &Path) -> Result<(), String> {
-        Err("a Lixeira só está disponível no Windows".to_string())
+        Err("a Lixeira não está disponível neste sistema".to_string())
     }
 }
 

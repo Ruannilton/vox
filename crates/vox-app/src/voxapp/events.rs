@@ -50,7 +50,7 @@ impl ApplicationHandler for VoxApp {
 
         if self.cli.replay_path.is_none() {
             self.cursor_capture_desired = !self.is_ui_blocking_input();
-            self.cursor_captured =
+            (self.cursor_captured, self.cursor_grab_locked) =
                 apply_cursor_capture(&engine_state.window, self.cursor_capture_desired);
         }
 
@@ -228,7 +228,8 @@ impl VoxApp {
                 && self.cli.replay_path.is_none()
                 && let Some(engine_state) = self.engine_state.as_ref()
             {
-                self.cursor_captured = apply_cursor_capture(&engine_state.window, true);
+                (self.cursor_captured, self.cursor_grab_locked) =
+                    apply_cursor_capture(&engine_state.window, true);
             }
         }
     }
@@ -247,12 +248,14 @@ impl VoxApp {
         {
             let window = &engine_state.window;
             let should_capture = focused && self.cursor_capture_desired && !self.is_ui_blocking_input();
-            self.cursor_captured = apply_cursor_capture(window, should_capture);
+            (self.cursor_captured, self.cursor_grab_locked) =
+                apply_cursor_capture(window, should_capture);
         }
     }
 
     fn handle_cursor_moved_event(&mut self, position: PhysicalPosition<f64>) {
         if self.cursor_captured
+            && !self.cursor_grab_locked
             && self.window_focused
             && self.cli.replay_path.is_none()
             && let Some(engine_state) = self.engine_state.as_ref()
@@ -304,7 +307,8 @@ impl VoxApp {
                 let window = &engine_state.window;
                 self.cursor_capture_desired = true;
                 self.pending_mouse_delta = (0.0, 0.0);
-                self.cursor_captured = apply_cursor_capture(window, true);
+                (self.cursor_captured, self.cursor_grab_locked) =
+                    apply_cursor_capture(window, true);
             }
             return;
         }
@@ -443,7 +447,8 @@ impl VoxApp {
             {
                 self.cursor_capture_desired = false;
                 self.pending_mouse_delta = (0.0, 0.0);
-                self.cursor_captured = apply_cursor_capture(window, false);
+                (self.cursor_captured, self.cursor_grab_locked) =
+                    apply_cursor_capture(window, false);
             }
 
             if actions.toggle_fullscreen {
@@ -468,7 +473,7 @@ impl VoxApp {
                 if self.cli.replay_path.is_none() {
                     self.cursor_capture_desired = !ui_active;
                     self.pending_mouse_delta = (0.0, 0.0);
-                    self.cursor_captured = apply_cursor_capture(
+                    (self.cursor_captured, self.cursor_grab_locked) = apply_cursor_capture(
                         window,
                         self.window_focused && self.cursor_capture_desired,
                     );
@@ -482,7 +487,7 @@ impl VoxApp {
                 if self.cli.replay_path.is_none() {
                     self.cursor_capture_desired = !ui_active;
                     self.pending_mouse_delta = (0.0, 0.0);
-                    self.cursor_captured = apply_cursor_capture(
+                    (self.cursor_captured, self.cursor_grab_locked) = apply_cursor_capture(
                         window,
                         self.window_focused && self.cursor_capture_desired,
                     );
@@ -569,26 +574,26 @@ impl VoxApp {
     }
 }
 
-pub(crate) fn apply_cursor_capture_pub(window: &Window, capture: bool) -> bool {
+pub(crate) fn apply_cursor_capture_pub(window: &Window, capture: bool) -> (bool, bool) {
     apply_cursor_capture(window, capture)
 }
 
-fn apply_cursor_capture(window: &Window, capture: bool) -> bool {
+fn apply_cursor_capture(window: &Window, capture: bool) -> (bool, bool) {
     if capture {
         window.set_cursor_visible(false);
-        center_cursor(window);
-        let grabbed = window
-            .set_cursor_grab(CursorGrabMode::Locked)
-            .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
-        if grabbed.is_err() {
-            window.set_cursor_visible(true);
-            return false;
+        if window.set_cursor_grab(CursorGrabMode::Locked).is_ok() {
+            return (true, true);
         }
-        true
+        center_cursor(window);
+        if window.set_cursor_grab(CursorGrabMode::Confined).is_err() {
+            window.set_cursor_visible(true);
+            return (false, false);
+        }
+        (true, false)
     } else {
         let _ = window.set_cursor_grab(CursorGrabMode::None);
         window.set_cursor_visible(true);
-        false
+        (false, false)
     }
 }
 

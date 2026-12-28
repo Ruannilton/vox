@@ -1,12 +1,15 @@
 import argparse
 import csv
 import math
+import os
 import shutil
 import statistics
 import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
 
 REPLAY_PHASES = [
     ("warmup_streaming", 0.0, 5.0),
@@ -24,9 +27,10 @@ def resolve_csvexport_executable(explicit_path):
             return str(candidate)
         raise FileNotFoundError(f"tracy-csvexport nao encontrado em {explicit_path}")
 
+    binary_name = f"tracy-csvexport{EXECUTABLE_SUFFIX}"
     script_directory = Path(__file__).resolve().parent
     workspace_root = script_directory.parent.parent.parent.parent
-    workspace_candidate = workspace_root / "tools" / "tracy" / "tracy-csvexport.exe"
+    workspace_candidate = workspace_root / "tools" / "tracy" / binary_name
     if workspace_candidate.is_file():
         return str(workspace_candidate)
 
@@ -39,16 +43,16 @@ def resolve_csvexport_executable(explicit_path):
         / "skills"
         / "tracy-profiling"
         / "scripts"
-        / "tracy-csvexport.exe"
+        / binary_name
     )
     if plugin_candidate.is_file():
         return str(plugin_candidate)
 
-    path_candidate = shutil.which("tracy-csvexport") or shutil.which("tracy-csvexport.exe")
+    path_candidate = shutil.which("tracy-csvexport") or shutil.which(binary_name)
     if path_candidate:
         return path_candidate
 
-    raise FileNotFoundError("tracy-csvexport.exe nao encontrado em tools/tracy, plugin tracy-profiling ou PATH")
+    raise FileNotFoundError(f"{binary_name} nao encontrado em tools/tracy, plugin tracy-profiling ou PATH")
 
 
 def run_csvexport(executable, flags, trace_path, output_csv_path):

@@ -97,6 +97,7 @@ pub struct VoxApp {
     failed: bool,
     window_focused: bool,
     cursor_captured: bool,
+    cursor_grab_locked: bool,
     cursor_capture_desired: bool,
     pending_mouse_delta: (f32, f32),
     surface_readback_validated: bool,
@@ -150,6 +151,7 @@ impl VoxApp {
             failed: false,
             window_focused: true,
             cursor_captured: false,
+            cursor_grab_locked: false,
             cursor_capture_desired,
             pending_mouse_delta: (0.0, 0.0),
             surface_readback_validated: false,
@@ -749,7 +751,7 @@ impl VoxApp {
             if self.cli.replay_path.is_none() {
                 self.cursor_capture_desired = true;
                 self.pending_mouse_delta = (0.0, 0.0);
-                self.cursor_captured =
+                (self.cursor_captured, self.cursor_grab_locked) =
                     events::apply_cursor_capture_pub(window, self.window_focused);
             }
         }

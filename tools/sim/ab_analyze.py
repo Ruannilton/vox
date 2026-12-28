@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Analisa capturas AB_*.tracy (f<b>_b<b>_r<r>): agrega repeticoes por config."""
-import csv, statistics, subprocess, glob, os, tempfile
+import csv, statistics, subprocess, glob, os, shutil, tempfile
 from collections import defaultdict
+
+EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
+CSVEXPORT_NAME = f"tracy-csvexport{EXECUTABLE_SUFFIX}"
+CSVEXPORT_PATH = f"./tools/tracy/{CSVEXPORT_NAME}"
+if not os.path.isfile(CSVEXPORT_PATH):
+    CSVEXPORT_PATH = shutil.which("tracy-csvexport") or shutil.which(CSVEXPORT_NAME) or CSVEXPORT_PATH
 
 def frames(path):
     tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False)
     tmp.close()
     with open(tmp.name, 'w') as out:
-        subprocess.run(['./tools/tracy/tracy-csvexport.exe', '-u', '-f', 'frame', path],
+        subprocess.run([CSVEXPORT_PATH, '-u', '-f', 'frame', path],
                        stdout=out, stderr=subprocess.DEVNULL, check=True)
     durs = []
     with open(tmp.name) as f:

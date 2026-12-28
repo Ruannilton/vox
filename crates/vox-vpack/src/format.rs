@@ -2218,4 +2218,465 @@ mod tests {
             Err(VpackError::MalformedWasmTable)
         ));
     }
+
+    #[test]
+    fn encode_vpack_round_trips_real_game_vpack_byte_exact() {
+        let game_vpack_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../bin/game.vpack");
+        if !game_vpack_path.is_file() {
+            return;
+        }
+        let raw_bytes = std::fs::read(&game_vpack_path).expect("ler bin/game.vpack");
+        let decoded = decode_vpack(&raw_bytes).expect("decode_vpack(bin/game.vpack)");
+        let reencoded = encode_vpack(&decoded).expect("encode_vpack(decoded)");
+        assert_eq!(reencoded.len(), raw_bytes.len());
+        if reencoded != raw_bytes {
+            let first_diff = reencoded
+                .iter()
+                .zip(raw_bytes.iter())
+                .position(|(left, right)| left != right)
+                .unwrap_or(0);
+            panic!(
+                "encode_vpack divergiu de bin/game.vpack no byte {first_diff} (reencoded={} original={})",
+                reencoded[first_diff], raw_bytes[first_diff]
+            );
+        }
+    }
+
+    #[test]
+    fn texture_mip_chain_generate_matches_game_vpack_byte_exact() {
+        let game_vpack_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../bin/game.vpack");
+        if !game_vpack_path.is_file() {
+            return;
+        }
+        let raw_bytes = std::fs::read(&game_vpack_path).expect("ler bin/game.vpack");
+        let decoded = decode_vpack(&raw_bytes).expect("decode_vpack(bin/game.vpack)");
+        let chain = &decoded.texture_mip_chain;
+        let mip0 = &chain.pixels[..chain.mip0_bytes as usize];
+        let regenerated = crate::texture_mips::texture_mip_chain_generate(
+            mip0,
+            chain.width,
+            chain.height,
+            chain.layers,
+            chain.level_count,
+            chain.level_count > 1,
+        );
+        assert_eq!(regenerated.level_count, chain.level_count);
+        assert_eq!(regenerated.total_bytes, chain.total_bytes);
+        assert_eq!(regenerated.levels, chain.levels);
+        assert_eq!(regenerated.pixels, chain.pixels);
+    }
+}
+
+pub fn encode_vpack(data: &VpackData) -> Result<Vec<u8>, VpackError> {
+    if data.block_registry.is_empty() || data.block_registry.len() > MAX_BLOCK_ID + 1 {
+        return Err(VpackError::InvalidBlockCount {
+            count: data.block_registry.len() as u32,
+        });
+    }
+    if data.block_physics.len() != data.block_registry.len()
+        || data.block_names.len() != data.block_registry.len()
+        || data.sparse_descriptors.len() != data.mesh_templates.len()
+        || data.template_colors.len() != data.template_vertices.len()
+        || data.structure_names.len() != data.structure_definitions.len()
+        || data.structure_handlers.len() != data.structure_definitions.len()
+        || (!data.biome_properties.is_empty()
+            && data.biome_properties.len() != data.biome_definitions.len())
+    {
+        return Err(VpackError::SectionSizeMismatch);
+    }
+
+    let mut mod_strings = Vec::with_capacity(data.mods.len() * 2);
+    for mod_info in &data.mods {
+        mod_strings.push(mod_info.mod_id.as_str());
+        mod_strings.push(mod_info.mod_version.as_str());
+    }
+    let mod_manifests_bytes = encode_string_table(&mod_strings);
+    let block_name_refs: Vec<&str> = data.block_names.iter().map(String::as_str).collect();
+    let block_names_bytes = encode_string_table(&block_name_refs);
+    let structure_name_refs: Vec<&str> = data.structure_names.iter().map(String::as_str).collect();
+    let structure_names_bytes = encode_string_table(&structure_name_refs);
+    let structure_handler_refs: Vec<&str> =
+        data.structure_handlers.iter().map(String::as_str).collect();
+    let structure_handlers_bytes = encode_string_table(&structure_handler_refs);
+    let wasm_modules_bytes = encode_wasm_modules_section(&data.wasm_modules)?;
+    let ecs_wasm_modules_bytes = encode_ecs_wasm_modules_section(&data.ecs_wasm_modules)?;
+
+    let mut worldgen_module_strings = Vec::with_capacity(data.worldgen_modules.len() * 2);
+    for module in &data.worldgen_modules {
+        worldgen_module_strings.push(module.module_name.as_str());
+        worldgen_module_strings.push(module.slang_source.as_str());
+    }
+    let worldgen_modules_bytes = encode_string_table(&worldgen_module_strings);
+
+    let mut worldgen_graph_strings = Vec::with_capacity(data.worldgen_graphs.len() * 2);
+    for graph in &data.worldgen_graphs {
+        worldgen_graph_strings.push(graph.graph_name.as_str());
+        worldgen_graph_strings.push(graph.json_source.as_str());
+    }
+    let worldgen_graphs_bytes = encode_string_table(&worldgen_graph_strings);
+
+    let worldgen_config_bytes = encode_string_table(&[
+        data.worldgen_config.pipeline_name.as_str(),
+        data.worldgen_config.default_biome_generator.as_str(),
+    ]);
+
+    let biome_generators_bytes =
+        if data.biome_generators.is_empty() && !data.biome_definitions.is_empty() {
+            let empty_refs = vec![""; data.biome_definitions.len()];
+            encode_string_table(&empty_refs)
+        } else {
+            let refs: Vec<&str> = data.biome_generators.iter().map(String::as_str).collect();
+            encode_string_table(&refs)
+        };
+    let biome_names_bytes = if data.biome_names.is_empty() && !data.biome_definitions.is_empty() {
+        let empty_refs = vec![""; data.biome_definitions.len()];
+        encode_string_table(&empty_refs)
+    } else {
+        let refs: Vec<&str> = data.biome_names.iter().map(String::as_str).collect();
+        encode_string_table(&refs)
+    };
+
+    let block_behaviors_owned;
+    let block_behaviors_slice = if data.block_behaviors.is_empty() {
+        block_behaviors_owned = vec![BlockBehaviorDefinition::default(); data.block_registry.len()];
+        block_behaviors_owned.as_slice()
+    } else {
+        data.block_behaviors.as_slice()
+    };
+
+    let fluid_name_refs: Vec<&str> = data.fluid_names.iter().map(String::as_str).collect();
+    let fluid_names_bytes = encode_string_table(&fluid_name_refs);
+
+    let block_tags_bytes = encode_pair_strings(
+        data.block_tags
+            .iter()
+            .map(|entry| (entry.tag_name.as_str(), entry.block_name.as_str())),
+    );
+    let mob_species_bytes = encode_pair_strings(
+        data.mob_species
+            .iter()
+            .map(|entry| (entry.species_name.as_str(), entry.json_source.as_str())),
+    );
+    let mob_rigs_bytes = encode_pair_strings(
+        data.mob_rigs
+            .iter()
+            .map(|entry| (entry.rig_name.as_str(), entry.json_source.as_str())),
+    );
+    let blockbench_models_bytes = encode_pair_strings(
+        data.blockbench_models
+            .iter()
+            .map(|entry| (entry.model_name.as_str(), entry.json_source.as_str())),
+    );
+    let entity_prefabs_bytes = encode_entity_prefabs_section(&data.entity_prefabs);
+    let mob_tags_bytes = encode_pair_strings(
+        data.mob_tags
+            .iter()
+            .map(|entry| (entry.tag_name.as_str(), entry.species_name.as_str())),
+    );
+    let structure_tags_bytes = encode_pair_strings(
+        data.structure_tags
+            .iter()
+            .map(|entry| (entry.tag_name.as_str(), entry.structure_name.as_str())),
+    );
+    let block_rules_bytes = encode_pair_strings(
+        data.block_rules
+            .iter()
+            .map(|entry| (entry.block_name.as_str(), entry.json_source.as_str())),
+    );
+    let world_tickers_bytes = encode_pair_strings(
+        data.world_tickers
+            .iter()
+            .map(|entry| (entry.ticker_name.as_str(), entry.json_source.as_str())),
+    );
+    let wfc_rules_bytes = encode_pair_strings(
+        data.wfc_rules
+            .iter()
+            .map(|entry| (entry.structure_name.as_str(), entry.json_source.as_str())),
+    );
+    let vegetation_rules_bytes = encode_pair_strings(
+        data.vegetation_rules
+            .iter()
+            .map(|entry| (entry.species_name.as_str(), entry.json_source.as_str())),
+    );
+    let biome_properties_bytes = if data.biome_properties.is_empty() {
+        let empty_refs = vec![""; data.biome_definitions.len() * 2];
+        encode_string_table(&empty_refs)
+    } else {
+        encode_pair_strings(
+            data.biome_properties
+                .iter()
+                .map(|entry| (entry.name.as_str(), entry.json_source.as_str())),
+        )
+    };
+    let particle_effects_bytes = encode_pair_strings(
+        data.particle_effects
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.json_source.as_str())),
+    );
+    let structure_properties_bytes = if data.structure_properties.is_empty() {
+        let empty_refs = vec![""; data.structure_definitions.len() * 2];
+        encode_string_table(&empty_refs)
+    } else {
+        encode_pair_strings(
+            data.structure_properties
+                .iter()
+                .map(|entry| (entry.name.as_str(), entry.json_source.as_str())),
+        )
+    };
+    let ui_screens_bytes = encode_pair_strings(
+        data.ui_screens
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.json_source.as_str())),
+    );
+    let ui_styles_bytes = encode_pair_strings(
+        data.ui_styles
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.json_source.as_str())),
+    );
+    let ui_patches_bytes = encode_pair_strings(
+        data.ui_patches
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.json_source.as_str())),
+    );
+    let ui_textures_bytes = encode_binary_entries(
+        data.ui_textures
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.png_bytes.as_slice())),
+    );
+    let ui_fonts_bytes = encode_binary_entries(
+        data.ui_fonts
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.font_bytes.as_slice())),
+    );
+
+    let biome_globals_bytes = bytemuck::bytes_of(&data.biome_globals);
+    let section_payloads: [&[u8]; VPACK_SECTION_COUNT] = [
+        &mod_manifests_bytes,
+        &block_names_bytes,
+        bytemuck::cast_slice(&data.block_registry),
+        bytemuck::cast_slice(&data.block_physics),
+        bytemuck::cast_slice(&data.mesh_templates),
+        bytemuck::cast_slice(&data.heavy_templates),
+        bytemuck::cast_slice(&data.template_meshlets),
+        bytemuck::cast_slice(&data.template_vertices),
+        bytemuck::cast_slice(&data.template_colors),
+        bytemuck::cast_slice(&data.template_triangles),
+        bytemuck::cast_slice(&data.template_uvs),
+        bytemuck::cast_slice(&data.sparse_descriptors),
+        bytemuck::cast_slice(&data.sparse_bitmasks),
+        bytemuck::cast_slice(&data.sparse_palettes),
+        &data.sparse_colors,
+        bytemuck::cast_slice(&data.emitter_definitions),
+        biome_globals_bytes,
+        bytemuck::cast_slice(&data.biome_definitions),
+        bytemuck::cast_slice(&data.biome_noise_layers),
+        &data.texture_mip_chain.pixels,
+        bytemuck::cast_slice(&data.structure_definitions),
+        &structure_names_bytes,
+        &structure_handlers_bytes,
+        bytemuck::cast_slice(&data.structure_voxels),
+        bytemuck::cast_slice(&data.structure_palette_entries),
+        bytemuck::cast_slice(&data.structure_params),
+        bytemuck::cast_slice(&data.biome_structures),
+        &wasm_modules_bytes,
+        &worldgen_modules_bytes,
+        &worldgen_config_bytes,
+        &biome_generators_bytes,
+        &data.biome_custom_params,
+        &worldgen_graphs_bytes,
+        bytemuck::cast_slice(block_behaviors_slice),
+        &ecs_wasm_modules_bytes,
+        &block_tags_bytes,
+        &mob_species_bytes,
+        &mob_rigs_bytes,
+        &blockbench_models_bytes,
+        &entity_prefabs_bytes,
+        &mob_tags_bytes,
+        &structure_tags_bytes,
+        &block_rules_bytes,
+        &world_tickers_bytes,
+        &fluid_names_bytes,
+        bytemuck::cast_slice(&data.fluid_definitions),
+        &wfc_rules_bytes,
+        &vegetation_rules_bytes,
+        &biome_names_bytes,
+        &biome_properties_bytes,
+        &particle_effects_bytes,
+        &structure_properties_bytes,
+        &ui_screens_bytes,
+        &ui_styles_bytes,
+        &ui_patches_bytes,
+        &ui_textures_bytes,
+        &ui_fonts_bytes,
+    ];
+
+    let mut sections = [VpackSection::default(); VPACK_SECTION_COUNT];
+    let mut cursor = align_up_16(VPACK_HEADER_BYTES as u64);
+    for (section_index, payload) in section_payloads.iter().enumerate() {
+        sections[section_index] = VpackSection {
+            offset: cursor,
+            size: payload.len() as u64,
+        };
+        cursor = align_up_16(cursor + payload.len() as u64);
+    }
+
+    let mut output = vec![0u8; cursor as usize];
+    for (section_index, payload) in section_payloads.iter().enumerate() {
+        if !payload.is_empty() {
+            let start = sections[section_index].offset as usize;
+            output[start..start + payload.len()].copy_from_slice(payload);
+        }
+    }
+
+    let payload_crc32 = crc32fast::hash(&output[VPACK_HEADER_BYTES..]);
+    let mut header_bytes = Vec::with_capacity(VPACK_HEADER_BYTES);
+    header_bytes.extend_from_slice(&VPCK_MAGIC);
+    header_bytes.extend_from_slice(&VPCK_VERSION.to_le_bytes());
+    header_bytes.extend_from_slice(&0u32.to_le_bytes());
+    header_bytes.extend_from_slice(&payload_crc32.to_le_bytes());
+    header_bytes.extend_from_slice(&cursor.to_le_bytes());
+    for count in [
+        data.mods.len() as u32,
+        data.block_registry.len() as u32,
+        data.mesh_templates.len() as u32,
+        data.heavy_templates.len() as u32,
+        data.template_meshlets.len() as u32,
+        data.template_vertices.len() as u32,
+        data.template_triangles.len() as u32,
+        data.template_uvs.len() as u32,
+        data.sparse_bitmasks.len() as u32,
+        data.sparse_palettes.len() as u32,
+        data.sparse_colors.len() as u32,
+        data.emitter_definitions.len() as u32,
+        data.biome_definitions.len() as u32,
+        data.biome_noise_layers.len() as u32,
+        data.structure_definitions.len() as u32,
+        data.structure_voxels.len() as u32,
+        data.structure_palette_entries.len() as u32,
+        data.structure_params.len() as u32,
+        data.biome_structures.len() as u32,
+        data.wasm_modules.len() as u32,
+        data.worldgen_modules.len() as u32,
+        data.worldgen_graphs.len() as u32,
+        data.ecs_wasm_modules.len() as u32,
+        data.block_tags.len() as u32,
+        data.mob_species.len() as u32,
+        data.mob_rigs.len() as u32,
+        data.blockbench_models.len() as u32,
+        data.entity_prefabs.len() as u32,
+        data.mob_tags.len() as u32,
+        data.structure_tags.len() as u32,
+        data.block_rules.len() as u32,
+        data.world_tickers.len() as u32,
+        data.fluid_definitions.len() as u32,
+        data.wfc_rules.len() as u32,
+        data.vegetation_rules.len() as u32,
+        data.particle_effects.len() as u32,
+        data.ui_screens.len() as u32,
+        data.ui_styles.len() as u32,
+        data.ui_patches.len() as u32,
+        data.ui_textures.len() as u32,
+        data.ui_fonts.len() as u32,
+        data.texture_mip_chain.width,
+        data.texture_mip_chain.height,
+        data.texture_mip_chain.layers,
+        data.texture_mip_chain.level_count,
+    ] {
+        header_bytes.extend_from_slice(&count.to_le_bytes());
+    }
+    header_bytes.extend_from_slice(&data.texture_mip_chain.total_bytes.to_le_bytes());
+    for level_info in &data.texture_mip_chain.levels {
+        header_bytes.extend_from_slice(&level_info.width.to_le_bytes());
+        header_bytes.extend_from_slice(&level_info.height.to_le_bytes());
+        header_bytes.extend_from_slice(&level_info.offset.to_le_bytes());
+        header_bytes.extend_from_slice(&level_info.size.to_le_bytes());
+    }
+    for section in &sections {
+        header_bytes.extend_from_slice(&section.offset.to_le_bytes());
+        header_bytes.extend_from_slice(&section.size.to_le_bytes());
+    }
+    debug_assert_eq!(header_bytes.len(), VPACK_HEADER_BYTES);
+    output[..VPACK_HEADER_BYTES].copy_from_slice(&header_bytes);
+
+    Ok(output)
+}
+
+fn align_up_16(value: u64) -> u64 {
+    (value + 15) & !15
+}
+
+fn encode_string_table(values: &[&str]) -> Vec<u8> {
+    let total_bytes: usize = values.iter().map(|value| 4 + value.len()).sum();
+    let mut output = Vec::with_capacity(total_bytes);
+    for value in values {
+        output.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        output.extend_from_slice(value.as_bytes());
+    }
+    output
+}
+
+fn encode_pair_strings<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<u8> {
+    let mut flattened = Vec::new();
+    for (first, second) in pairs {
+        flattened.push(first);
+        flattened.push(second);
+    }
+    encode_string_table(&flattened)
+}
+
+fn encode_binary_entries<'a>(entries: impl Iterator<Item = (&'a str, &'a [u8])>) -> Vec<u8> {
+    let mut output = Vec::new();
+    for (name, data) in entries {
+        output.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        output.extend_from_slice(name.as_bytes());
+        output.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        output.extend_from_slice(data);
+    }
+    output
+}
+
+fn encode_wasm_modules_section(modules: &[VpackWasmModule]) -> Result<Vec<u8>, VpackError> {
+    let mut output = Vec::new();
+    for module in modules {
+        if !has_wasm_magic(&module.wasm_bytes) {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        output.extend_from_slice(&(module.handler_name.len() as u32).to_le_bytes());
+        output.extend_from_slice(module.handler_name.as_bytes());
+        output.extend_from_slice(&(module.wasm_bytes.len() as u32).to_le_bytes());
+        output.extend_from_slice(&module.wasm_bytes);
+    }
+    Ok(output)
+}
+
+fn encode_ecs_wasm_modules_section(modules: &[VpackEcsWasmModule]) -> Result<Vec<u8>, VpackError> {
+    let mut output = Vec::new();
+    for module in modules {
+        if !has_wasm_magic(&module.wasm_bytes) {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        output.extend_from_slice(&(module.mod_id.len() as u32).to_le_bytes());
+        output.extend_from_slice(module.mod_id.as_bytes());
+        output.extend_from_slice(&(module.module_name.len() as u32).to_le_bytes());
+        output.extend_from_slice(module.module_name.as_bytes());
+        output.extend_from_slice(&(module.wasm_bytes.len() as u32).to_le_bytes());
+        output.extend_from_slice(&module.wasm_bytes);
+    }
+    Ok(output)
+}
+
+fn encode_entity_prefabs_section(prefabs: &[VpackEntityPrefab]) -> Vec<u8> {
+    let mut output = Vec::new();
+    for prefab in prefabs {
+        output.push(prefab.target_kind);
+        output.extend_from_slice(&[0u8; 3]);
+        output.extend_from_slice(&prefab.target_id.to_le_bytes());
+        output.extend_from_slice(&(prefab.component_name.len() as u32).to_le_bytes());
+        output.extend_from_slice(prefab.component_name.as_bytes());
+        output.extend_from_slice(&(prefab.raw_bytes.len() as u32).to_le_bytes());
+        output.extend_from_slice(&prefab.raw_bytes);
+    }
+    output
 }

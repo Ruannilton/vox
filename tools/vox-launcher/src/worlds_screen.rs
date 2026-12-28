@@ -847,7 +847,57 @@ fn local_time(unix_seconds: u64) -> Option<CivilTime> {
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+fn local_time(unix_seconds: u64) -> Option<CivilTime> {
+    #[repr(C)]
+    struct CalendarTime {
+        second: i32,
+        minute: i32,
+        hour: i32,
+        day_of_month: i32,
+        month: i32,
+        years_since_1900: i32,
+        day_of_week: i32,
+        day_of_year: i32,
+        daylight_saving: i32,
+        offset_seconds: std::ffi::c_long,
+        zone_name: *const std::ffi::c_char,
+    }
+
+    unsafe extern "C" {
+        fn localtime_r(
+            seconds: *const std::ffi::c_long,
+            result: *mut CalendarTime,
+        ) -> *mut CalendarTime;
+    }
+
+    let seconds = std::ffi::c_long::try_from(unix_seconds).ok()?;
+    let mut calendar = CalendarTime {
+        second: 0,
+        minute: 0,
+        hour: 0,
+        day_of_month: 0,
+        month: 0,
+        years_since_1900: 0,
+        day_of_week: 0,
+        day_of_year: 0,
+        daylight_saving: 0,
+        offset_seconds: 0,
+        zone_name: std::ptr::null(),
+    };
+    if unsafe { localtime_r(&seconds, &mut calendar) }.is_null() {
+        return None;
+    }
+    Some(CivilTime {
+        year: (calendar.years_since_1900 + 1900) as u16,
+        month: (calendar.month + 1) as u16,
+        day: calendar.day_of_month as u16,
+        hour: calendar.hour as u16,
+        minute: calendar.minute as u16,
+    })
+}
+
+#[cfg(not(any(windows, unix)))]
 fn local_time(_unix_seconds: u64) -> Option<CivilTime> {
     None
 }
@@ -1021,7 +1071,7 @@ mod tests {
         assert!(delete_world_message("Ilha").contains("'Ilha'"));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     #[test]
     fn launcher_worlds_screen_local_time_stays_near_universal_time() {
         let time = super::local_time(1_798_286_400).expect("converter");

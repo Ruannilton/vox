@@ -1,0 +1,586 @@
+use std::collections::HashMap;
+
+use image::ImageFormat;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use vox_vpack::mesh_builtins::{
+    build_builtin_cross, build_builtin_cube, build_builtin_inset_cube, compute_worst_case_tris,
+    mesh_is_unit_full_cube, pack_template_triangle, vmesh_parse_bytes,
+};
+use vox_vpack::texture_mips::{flip_rows_rgba, texture_mip_chain_generate};
+use vox_vpack::{
+    CULL_FACE_NEVER, HeavyTemplate, LightEmitterDefinition, MAX_ASSET_TEXTURE_DIM,
+    MAX_TEMPLATE_TRIANGLES, MAX_TEMPLATE_VERTICES, MeshTemplate, NO_TEMPLATE_UV_OFFSET,
+    SparseTemplateDescriptor, TEMPLATE_FLAG_FULL_CUBE, TEMPLATE_FLAG_HAS_FLUSH_FACES,
+    TEMPLATE_FLAG_HEAVY, TEMPLATE_FLAG_SPARSE_PRESENT, TEMPLATE_FLAG_VMESH, TemplateMeshlet,
+    TextureMipChain,
+};
+
+use crate::resolver::ResolvedPack;
+
+pub(crate) const TEXTURE_FACE_TO_SLOT: [usize; 6] = [2, 3, 4, 5, 1, 0];
+
+pub(crate) struct DecodedTextureLayer {
+    pub(crate) rgba_pixels: Vec<u8>,
+}
+
+pub(crate) struct BuilderState {
+    pub(crate) templates: Vec<MeshTemplate>,
+    pub(crate) sparse_descriptors: Vec<SparseTemplateDescriptor>,
+    pub(crate) heavy_templates: Vec<HeavyTemplate>,
+    pub(crate) meshlets: Vec<TemplateMeshlet>,
+    pub(crate) vertices: Vec<[f32; 4]>,
+    pub(crate) colors: Vec<u32>,
+    pub(crate) triangles: Vec<u32>,
+    pub(crate) uvs: Vec<[f32; 2]>,
+    pub(crate) sparse_bitmasks: Vec<u32>,
+    pub(crate) sparse_palettes: Vec<u32>,
+    pub(crate) sparse_colors: Vec<u8>,
+    pub(crate) mesh_cache: HashMap<String, u32>,
+    pub(crate) mesh_hash_cache: HashMap<u64, u32>,
+    pub(crate) emitters: Vec<LightEmitterDefinition>,
+    pub(crate) emitter_cache: HashMap<String, u32>,
+    pub(crate) texture_layers: Vec<DecodedTextureLayer>,
+    pub(crate) texture_hash_cache: HashMap<u64, u32>,
+    pub(crate) texture_width: usize,
+    pub(crate) texture_height: usize,
+}
+
+#[derive(Deserialize)]
+struct JsonCustomMesh {
+    vertices: Vec<[f64; 3]>,
+    triangles: Vec<[i64; 3]>,
+    #[serde(default)]
+    cull_tags: Option<Vec<i64>>,
+    #[serde(default)]
+    uvs: Option<Vec<[f64; 2]>>,
+}
+
+impl BuilderState {
+    pub(crate) fn new() -> Self {
+        Self {
+            templates: vec![MeshTemplate {
+                uv_offset: NO_TEMPLATE_UV_OFFSET,
+                ..MeshTemplate::default()
+            }],
+            sparse_descriptors: vec![SparseTemplateDescriptor::default()],
+            heavy_templates: Vec::new(),
+            meshlets: Vec::new(),
+            vertices: Vec::new(),
+            colors: Vec::new(),
+            triangles: Vec::new(),
+            uvs: Vec::new(),
+            sparse_bitmasks: Vec::new(),
+            sparse_palettes: Vec::new(),
+            sparse_colors: Vec::new(),
+            mesh_cache: HashMap::new(),
+            mesh_hash_cache: HashMap::new(),
+            emitters: vec![LightEmitterDefinition::default()],
+            emitter_cache: HashMap::new(),
+            texture_layers: Vec::new(),
+            texture_hash_cache: HashMap::new(),
+            texture_width: 0,
+            texture_height: 0,
+        }
+    }
+}
+
+pub(crate) fn resolve_and_append_mesh(
+    state: &mut BuilderState,
+    resolved: &ResolvedPack,
+    context_label: &str,
+    mesh_value: &Value,
+) -> Result<u32, String> {
+    if let Some(mesh_string) = mesh_value.as_str() {
+        if let Some(&cached) = state.mesh_cache.get(mesh_string) {
+            return Ok(cached);
+        }
+        if mesh_string == "builtin:cube" {
+            let data = build_builtin_cube();
+            let index = append_inline_mesh_data(
+                state,
+                context_label,
+                &data.vertices,
+                &data.triangles,
+                Some(&data.cull_tags),
+                Some(&data.uvs),
+            )?;
+            state.mesh_cache.insert(mesh_string.to_string(), index);
+            return Ok(index);
+        }
+        if mesh_string == "builtin:cross" {
+            let data = build_builtin_cross();
+            let index = append_inline_mesh_data(
+                state,
+                context_label,
+                &data.vertices,
+                &data.triangles,
+                Some(&data.cull_tags),
+                Some(&data.uvs),
+            )?;
+            state.mesh_cache.insert(mesh_string.to_string(), index);
+            return Ok(index);
+        }
+
+        let mesh_entry = resolved
+            .meshes
+            .get(mesh_string)
+            .ok_or_else(|| format!("{context_label}: malha '{mesh_string}' não encontrada"))?;
+        if let Some(&cached_by_hash) = state.mesh_hash_cache.get(&mesh_entry.content_hash) {
+            state
+                .mesh_cache
+                .insert(mesh_string.to_string(), cached_by_hash);
+            return Ok(cached_by_hash);
+        }
+
+        let index = if mesh_entry.is_vmesh {
+            append_vmesh_bytes(state, context_label, &mesh_entry.raw_bytes)?
+        } else {
+            append_json_mesh_bytes(state, context_label, &mesh_entry.raw_bytes)?
+        };
+        state.mesh_cache.insert(mesh_string.to_string(), index);
+        state
+            .mesh_hash_cache
+            .insert(mesh_entry.content_hash, index);
+        return Ok(index);
+    }
+
+    if let Some(mesh_object) = mesh_value.as_object() {
+        let builtin_name = mesh_object
+            .get("builtin")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{context_label}: objeto 'mesh' deve declarar 'builtin'"))?;
+        if builtin_name == "inset_cube" {
+            let inset = if let Some(inset_val) = mesh_object.get("inset") {
+                let parsed = inset_val.as_f64().ok_or_else(|| {
+                    format!("{context_label}: 'mesh.inset' deve estar em [0, 0.5)")
+                })?;
+                if !(0.0..0.5).contains(&parsed) {
+                    return Err(format!("{context_label}: 'mesh.inset' deve estar em [0, 0.5)"));
+                }
+                parsed
+            } else {
+                0.0625
+            };
+            let cache_key = format!("builtin:inset_cube:{inset:.6}");
+            if let Some(&cached) = state.mesh_cache.get(&cache_key) {
+                return Ok(cached);
+            }
+            let data = build_builtin_inset_cube(inset);
+            let index = append_inline_mesh_data(
+                state,
+                context_label,
+                &data.vertices,
+                &data.triangles,
+                Some(&data.cull_tags),
+                Some(&data.uvs),
+            )?;
+            state.mesh_cache.insert(cache_key, index);
+            return Ok(index);
+        }
+        return Err(format!(
+            "{context_label}: malha builtin desconhecida '{builtin_name}'"
+        ));
+    }
+
+    Err(format!(
+        "{context_label}: campo 'mesh' deve ser string ou objeto builtin"
+    ))
+}
+
+pub(crate) fn resolve_texture_faces(
+    state: &mut BuilderState,
+    resolved: &ResolvedPack,
+    context_label: &str,
+    texture_value: &Value,
+) -> Result<[u32; 6], String> {
+    let mut face_names: [String; 6] = Default::default();
+    if let Some(string_value) = texture_value.as_str() {
+        if string_value.is_empty() {
+            return Err(format!("{context_label}: campo 'texture' vazio"));
+        }
+        for name in &mut face_names {
+            *name = string_value.to_string();
+        }
+    } else if let Some(object) = texture_value.as_object() {
+        if let Some(all_val) = object.get("all") {
+            let all_str = all_val
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    format!("{context_label}: 'texture.all' deve ser string não vazia")
+                })?;
+            for name in &mut face_names {
+                *name = all_str.to_string();
+            }
+        }
+        if let Some(sides_val) = object.get("sides") {
+            let sides_str = sides_val
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    format!("{context_label}: 'texture.sides' deve ser string não vazia")
+                })?;
+            for slot in [0, 1, 4, 5] {
+                face_names[slot] = sides_str.to_string();
+            }
+        }
+        let face_keys = ["top", "bottom", "front", "back", "left", "right"];
+        for (key_index, key) in face_keys.iter().enumerate() {
+            if let Some(face_val) = object.get(*key) {
+                let face_str = face_val
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        format!("{context_label}: 'texture.{key}' deve ser string não vazia")
+                    })?;
+                face_names[TEXTURE_FACE_TO_SLOT[key_index]] = face_str.to_string();
+            }
+        }
+        for (key_index, key) in face_keys.iter().enumerate() {
+            if face_names[TEXTURE_FACE_TO_SLOT[key_index]].is_empty() {
+                return Err(format!(
+                    "{context_label}: face '{key}' sem textura definida (use 'all', 'sides' ou especifique a face)"
+                ));
+            }
+        }
+        validate_texture_object_keys(context_label, object)?;
+    } else {
+        return Err(format!(
+            "{context_label}: campo 'texture' deve ser string ou objeto"
+        ));
+    }
+
+    let mut face_layers = [0u32; 6];
+    for slot in 0..6 {
+        face_layers[slot] =
+            resolve_and_decode_texture_layer(state, resolved, context_label, &face_names[slot])?;
+    }
+    Ok(face_layers)
+}
+
+pub(crate) fn resolve_and_decode_texture_layer(
+    state: &mut BuilderState,
+    resolved: &ResolvedPack,
+    context_label: &str,
+    texture_name: &str,
+) -> Result<u32, String> {
+    let entry = resolved
+        .textures
+        .get(texture_name)
+        .ok_or_else(|| format!("{context_label}: textura '{texture_name}' não encontrada"))?;
+    if let Some(&cached_layer) = state.texture_hash_cache.get(&entry.content_hash) {
+        return Ok(cached_layer);
+    }
+
+    let decoded = image::load_from_memory_with_format(&entry.png_bytes, ImageFormat::Png)
+        .map_err(|error| {
+            format!("{context_label}: falha ao decodificar textura '{texture_name}': {error}")
+        })?
+        .to_rgba8();
+    let width = decoded.width();
+    let height = decoded.height();
+    if width == 0 || height == 0 || width > MAX_ASSET_TEXTURE_DIM || height > MAX_ASSET_TEXTURE_DIM {
+        return Err(format!(
+            "{context_label}: dimensões inválidas em '{texture_name}' ({width}x{height})"
+        ));
+    }
+
+    if state.texture_width == 0 {
+        state.texture_width = width as usize;
+        state.texture_height = height as usize;
+    } else if width as usize != state.texture_width || height as usize != state.texture_height {
+        return Err(format!(
+            "{context_label}: textura '{texture_name}' tem dimensões {width}x{height}, divergente de {}x{}",
+            state.texture_width, state.texture_height
+        ));
+    }
+
+    let mut rgba_pixels = decoded.into_raw();
+    flip_rows_rgba(&mut rgba_pixels, width as usize, height as usize);
+
+    let layer_index = state.texture_layers.len() as u32;
+    state
+        .texture_layers
+        .push(DecodedTextureLayer { rgba_pixels });
+    state
+        .texture_hash_cache
+        .insert(entry.content_hash, layer_index);
+    Ok(layer_index)
+}
+
+pub(crate) fn build_texture_mip_chain(
+    state: &BuilderState,
+    max_mip_levels: u32,
+) -> Result<TextureMipChain, String> {
+    let layer_count = state.texture_layers.len() as u32;
+    if layer_count == 0 {
+        return Err("nenhuma textura referenciada pelos blocos do pack".to_string());
+    }
+    let width = state.texture_width as u32;
+    let height = state.texture_height as u32;
+    let layer_bytes = (width as usize) * (height as usize) * 4;
+    let mut mip0 = Vec::with_capacity(layer_bytes * (layer_count as usize));
+    for layer in &state.texture_layers {
+        mip0.extend_from_slice(&layer.rgba_pixels);
+    }
+    Ok(texture_mip_chain_generate(
+        &mip0,
+        width,
+        height,
+        layer_count,
+        max_mip_levels,
+        true,
+    ))
+}
+
+fn validate_texture_object_keys(
+    context_label: &str,
+    object: &Map<String, Value>,
+) -> Result<(), String> {
+    for key in object.keys() {
+        if !matches!(
+            key.as_str(),
+            "all" | "sides" | "top" | "bottom" | "front" | "back" | "left" | "right"
+        ) {
+            return Err(format!(
+                "{context_label}: chave de textura desconhecida 'texture.{key}'"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn append_vmesh_bytes(
+    state: &mut BuilderState,
+    context_label: &str,
+    raw_bytes: &[u8],
+) -> Result<u32, String> {
+    let source = vmesh_parse_bytes(context_label, raw_bytes)?;
+    let mut flags = (source.file_flags & !TEMPLATE_FLAG_HEAVY) | TEMPLATE_FLAG_VMESH;
+    if !source.sparse_present {
+        flags &= !TEMPLATE_FLAG_SPARSE_PRESENT;
+    }
+
+    let template_index = state.templates.len() as u32;
+    let sparse_descriptor = if source.sparse_present {
+        let descriptor = SparseTemplateDescriptor {
+            bitmask_word_offset: state.sparse_bitmasks.len() as u32,
+            palette_offset: state.sparse_palettes.len() as u32,
+            color_offset: state.sparse_colors.len() as u32,
+            palette_count: source.sparse_header.palette_count,
+            source_size_x: source.sparse_header.source_size_x,
+            source_size_y: source.sparse_header.source_size_y,
+            source_size_z: source.sparse_header.source_size_z,
+            ..SparseTemplateDescriptor::default()
+        };
+        state.sparse_bitmasks.extend_from_slice(&source.sparse_bitmask);
+        state.sparse_palettes.extend_from_slice(&source.sparse_palette);
+        state.sparse_colors.extend_from_slice(&source.sparse_color);
+        descriptor
+    } else {
+        SparseTemplateDescriptor::default()
+    };
+    state.sparse_descriptors.push(sparse_descriptor);
+
+    let vertex_base = state.vertices.len() as u32;
+    let triangle_base = state.triangles.len() as u32;
+
+    if source.meshlets.len() == 1 {
+        let meshlet = source.meshlets[0];
+        let worst = compute_worst_case_tris(&source.triangles);
+        if meshlet.vertex_count <= MAX_TEMPLATE_VERTICES
+            && meshlet.triangle_count <= MAX_TEMPLATE_TRIANGLES
+            && worst <= MAX_TEMPLATE_TRIANGLES
+        {
+            state.vertices.extend_from_slice(&source.vertices);
+            state.colors.extend_from_slice(&source.colors);
+            state.triangles.extend_from_slice(&source.triangles);
+            state.templates.push(MeshTemplate {
+                vertex_offset: vertex_base,
+                vertex_count: meshlet.vertex_count,
+                triangle_offset: triangle_base,
+                triangle_count: meshlet.triangle_count,
+                worst_case_tris: worst,
+                flags,
+                uv_offset: NO_TEMPLATE_UV_OFFSET,
+                heavy_index: 0,
+            });
+            return Ok(template_index);
+        }
+    }
+
+    let heavy_index = state.heavy_templates.len() as u32;
+    let meshlet_base = state.meshlets.len() as u32;
+    state.vertices.extend_from_slice(&source.vertices);
+    state.colors.extend_from_slice(&source.colors);
+    state.triangles.extend_from_slice(&source.triangles);
+
+    for mut meshlet in source.meshlets {
+        meshlet.vertex_offset += vertex_base;
+        meshlet.triangle_offset += triangle_base;
+        meshlet.uv_offset = NO_TEMPLATE_UV_OFFSET;
+        state.meshlets.push(meshlet);
+    }
+
+    state.heavy_templates.push(HeavyTemplate {
+        meshlet_base,
+        meshlet_count: (state.meshlets.len() as u32) - meshlet_base,
+        lod_info: 1 << 16,
+        lod_error: 0.0,
+    });
+    state.templates.push(MeshTemplate {
+        flags: flags | TEMPLATE_FLAG_HEAVY,
+        uv_offset: NO_TEMPLATE_UV_OFFSET,
+        heavy_index,
+        ..MeshTemplate::default()
+    });
+    Ok(template_index)
+}
+
+fn append_json_mesh_bytes(
+    state: &mut BuilderState,
+    context_label: &str,
+    raw_bytes: &[u8],
+) -> Result<u32, String> {
+    let mesh: JsonCustomMesh = serde_json::from_slice(raw_bytes)
+        .map_err(|error| format!("{context_label}: malha JSON inválida: {error}"))?;
+    append_inline_mesh_data(
+        state,
+        context_label,
+        &mesh.vertices,
+        &mesh.triangles,
+        mesh.cull_tags.as_deref(),
+        mesh.uvs.as_deref(),
+    )
+}
+
+fn append_inline_mesh_data(
+    state: &mut BuilderState,
+    context_label: &str,
+    mesh_vertices: &[[f64; 3]],
+    mesh_triangles: &[[i64; 3]],
+    cull_tags: Option<&[i64]>,
+    mesh_uvs: Option<&[[f64; 2]]>,
+) -> Result<u32, String> {
+    if mesh_vertices.is_empty() || mesh_vertices.len() > MAX_TEMPLATE_VERTICES as usize {
+        return Err(format!(
+            "{context_label}: quantidade de vértices inválida ({}, máximo {MAX_TEMPLATE_VERTICES})",
+            mesh_vertices.len()
+        ));
+    }
+    if mesh_triangles.is_empty() || mesh_triangles.len() > MAX_TEMPLATE_TRIANGLES as usize {
+        return Err(format!(
+            "{context_label}: quantidade de triângulos inválida ({}, máximo {MAX_TEMPLATE_TRIANGLES})",
+            mesh_triangles.len()
+        ));
+    }
+    for (vertex_index, vertex) in mesh_vertices.iter().enumerate() {
+        if !(0.0..=1.0).contains(&vertex[0])
+            || !(0.0..=1.0).contains(&vertex[1])
+            || !(0.0..=1.0).contains(&vertex[2])
+        {
+            return Err(format!("{context_label}: vértice {vertex_index} fora de [0,1]³"));
+        }
+    }
+    if let Some(uvs) = mesh_uvs
+        && uvs.len() != mesh_vertices.len()
+    {
+        return Err(format!(
+            "{context_label}: {} UVs para {} vértices",
+            uvs.len(),
+            mesh_vertices.len()
+        ));
+    }
+
+    let mut packed_triangles = Vec::with_capacity(mesh_triangles.len());
+    let mut has_flush_faces = false;
+    for (triangle_index, triangle) in mesh_triangles.iter().enumerate() {
+        for &index in triangle {
+            if index < 0 || index >= mesh_vertices.len() as i64 {
+                return Err(format!(
+                    "{context_label}: triângulo {triangle_index} índice {index} fora do range"
+                ));
+            }
+        }
+        let mut tag = CULL_FACE_NEVER;
+        if let Some(tags) = cull_tags {
+            if tags.len() != mesh_triangles.len() {
+                return Err(format!(
+                    "{context_label}: {} cull_tags para {} triângulos",
+                    tags.len(),
+                    mesh_triangles.len()
+                ));
+            }
+            let raw_tag = tags[triangle_index];
+            if (0..=5).contains(&raw_tag) || raw_tag == i64::from(CULL_FACE_NEVER) {
+                tag = raw_tag as u32;
+            } else {
+                return Err(format!("{context_label}: cull_tag inválido {raw_tag}"));
+            }
+        }
+        if tag <= 5 {
+            has_flush_faces = true;
+        }
+        packed_triangles.push(pack_template_triangle(
+            triangle[0] as u32,
+            triangle[1] as u32,
+            triangle[2] as u32,
+            tag,
+        ));
+    }
+
+    let worst = compute_worst_case_tris(&packed_triangles);
+    if worst > MAX_TEMPLATE_TRIANGLES {
+        return Err(format!(
+            "{context_label}: pior caso de {worst} triângulos excede {MAX_TEMPLATE_TRIANGLES}"
+        ));
+    }
+
+    let uv_offset = if let Some(uvs) = mesh_uvs {
+        let base = state.uvs.len() as u32;
+        for (uv_index, uv) in uvs.iter().enumerate() {
+            if !(0.0..=1.0).contains(&uv[0]) || !(0.0..=1.0).contains(&uv[1]) {
+                return Err(format!("{context_label}: UV {uv_index} fora de [0,1]²"));
+            }
+            state.uvs.push([uv[0] as f32, uv[1] as f32]);
+        }
+        base
+    } else {
+        NO_TEMPLATE_UV_OFFSET
+    };
+
+    let mut flags = 0u32;
+    if has_flush_faces {
+        flags |= TEMPLATE_FLAG_HAS_FLUSH_FACES;
+    }
+    if let Some(tags) = cull_tags
+        && mesh_is_unit_full_cube(mesh_vertices, mesh_triangles, tags)
+    {
+        flags |= TEMPLATE_FLAG_FULL_CUBE;
+    }
+
+    let template_index = state.templates.len() as u32;
+    state.templates.push(MeshTemplate {
+        vertex_offset: state.vertices.len() as u32,
+        vertex_count: mesh_vertices.len() as u32,
+        triangle_offset: state.triangles.len() as u32,
+        triangle_count: packed_triangles.len() as u32,
+        worst_case_tris: worst,
+        flags,
+        uv_offset,
+        heavy_index: 0,
+    });
+    state
+        .sparse_descriptors
+        .push(SparseTemplateDescriptor::default());
+
+    for vertex in mesh_vertices {
+        state
+            .vertices
+            .push([vertex[0] as f32, vertex[1] as f32, vertex[2] as f32, 0.0]);
+        state.colors.push(0);
+    }
+    state.triangles.extend_from_slice(&packed_triangles);
+    Ok(template_index)
+}

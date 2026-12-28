@@ -307,7 +307,7 @@ impl WfcRules {
         unmatched
     }
 
-    fn validate(&self) -> Result<usize, WfcRulesError> {
+    pub fn validate(&self) -> Result<usize, WfcRulesError> {
         if self.pieces.is_empty() {
             return Err(WfcRulesError::NoPieces);
         }

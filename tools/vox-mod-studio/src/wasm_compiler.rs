@@ -261,7 +261,10 @@ fn compile_c_script(temp_dir: &Path, name: &str, source: &str) -> CompileScriptR
         };
     }
 
+    #[cfg(windows)]
     let clang_exe = locate_tool("clang", &["D:\\Dev\\tools\\mingw64\\bin\\clang.exe"]);
+    #[cfg(not(windows))]
+    let clang_exe = locate_tool("clang", &[]);
     let output = Command::new(&clang_exe)
         .arg("--target=wasm32-unknown-unknown")
         .arg("-nostdlib")
@@ -293,8 +296,13 @@ fn compile_rust_script(temp_dir: &Path, name: &str, source: &str) -> CompileScri
     }
 
     let mut fallbacks = Vec::new();
+    #[cfg(windows)]
     if let Ok(profile) = std::env::var("USERPROFILE") {
         fallbacks.push(format!("{}\\.cargo\\bin\\rustc.exe", profile));
+    }
+    #[cfg(not(windows))]
+    if let Ok(home) = std::env::var("HOME") {
+        fallbacks.push(format!("{home}/.cargo/bin/rustc"));
     }
     let fallback_refs: Vec<&str> = fallbacks.iter().map(String::as_str).collect();
     let rustc_exe = locate_tool("rustc", &fallback_refs);
@@ -416,6 +424,15 @@ fn finalize_compiler_output(
 }
 
 fn locate_tool(default_name: &str, fallbacks: &[&str]) -> PathBuf {
+    let executable_name = format!("{default_name}{}", std::env::consts::EXE_SUFFIX);
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&path_var) {
+            let candidate = directory.join(&executable_name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
     for candidate in fallbacks {
         let path = PathBuf::from(candidate);
         if path.exists() {

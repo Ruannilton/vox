@@ -18,6 +18,9 @@ from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BIN_DIR = REPO_ROOT / "bin"
+EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
+VOX_BIN = BIN_DIR / f"vox{EXECUTABLE_SUFFIX}"
+VOX_TRACY_BIN = BIN_DIR / f"vox_tracy{EXECUTABLE_SUFFIX}"
 SRC_DIR = REPO_ROOT / "src"
 VPACK_DIR = REPO_ROOT / "tools" / "vpack"
 CRATES_DIR = REPO_ROOT / "crates"
@@ -109,16 +112,23 @@ def get_telemetry_dir(version: str | None = None) -> Path:
 def find_tool(name: str) -> str | None:
     if name == "python":
         return sys.executable
+    executable_suffix = ".exe" if os.name == "nt" else ""
     found = shutil.which(name)
     if found:
         return found
     candidates: list[str] = []
     if name == "odin":
-        candidates.append(r"D:\Dev\tools\odin\dist\odin.exe")
+        if os.name == "nt":
+            candidates.append(r"D:\Dev\tools\odin\dist\odin.exe")
     elif name == "cargo":
-        candidates.append(str(Path.home() / ".cargo" / "bin" / "cargo.exe"))
+        candidates.append(str(Path.home() / ".cargo" / "bin" / f"cargo{executable_suffix}"))
     elif name in ("slangc", "spirv-val", "spirv-dis"):
-        candidates.extend(sorted(glob.glob(rf"C:\VulkanSDK\*\Bin\{name}.exe"), reverse=True))
+        vulkan_sdk = os.environ.get("VULKAN_SDK")
+        if vulkan_sdk:
+            candidates.append(str(Path(vulkan_sdk) / "bin" / f"{name}{executable_suffix}"))
+            candidates.append(str(Path(vulkan_sdk) / "Bin" / f"{name}{executable_suffix}"))
+        if os.name == "nt":
+            candidates.extend(sorted(glob.glob(rf"C:\VulkanSDK\*\Bin\{name}.exe"), reverse=True))
     for cand in candidates:
         if os.path.isfile(cand):
             return cand
@@ -457,8 +467,9 @@ def create_synthetic_mod(
 
 def build_vox_tools_into(out_dir: Path) -> tuple[Path | None, Path | None, str]:
     out_dir.mkdir(parents=True, exist_ok=True)
-    vox_mod_exe = out_dir / "vox-mod.exe"
-    vox_pack_exe = out_dir / "vox-pack.exe"
+    executable_suffix = ".exe" if os.name == "nt" else ""
+    vox_mod_exe = out_dir / f"vox-mod{executable_suffix}"
+    vox_pack_exe = out_dir / f"vox-pack{executable_suffix}"
     res_mod = build_odin(REPO_ROOT / "tools" / "vox_mod", vox_mod_exe)
     if res_mod.returncode != 0:
         return None, None, f"build vox_mod failed: {res_mod.stderr.strip() or res_mod.stdout.strip()}"

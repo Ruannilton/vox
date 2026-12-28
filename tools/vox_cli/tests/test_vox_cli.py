@@ -82,6 +82,8 @@ class IncrementalTests(unittest.TestCase):
     def test_escaped_dependencies(self) -> None:
         content = "C\\:/out/a.spv: D\\:\\\\one\\\\a.slang D\\:\\\\with\\ space\\\\b.slang"
         self.assertEqual(parse_dependencies(content), (Path("D:\\one\\a.slang"), Path("D:\\with space\\b.slang")))
+        posix_content = "/out/a.spv: /src/one/a.slang /src/with\\ space/b.slang"
+        self.assertEqual(parse_dependencies(posix_content), (Path("/src/one/a.slang"), Path("/src/with space/b.slang")))
 
 
 class CleanupTests(unittest.TestCase):
@@ -241,6 +243,15 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(command[0], str(self.bin_directory / f"vox-launcher{engine.EXECUTABLE_SUFFIX}"))
         self.assertEqual(command[1:], ["--smoke-test"])
         self.assertEqual(popen.call_args.kwargs["cwd"], self.bin_directory)
+
+    def test_run_capture_invokes_python_script(self) -> None:
+        completed = mock.Mock(returncode=0)
+        with mock.patch.object(engine.subprocess, "run", return_value=completed) as run:
+            self.assertEqual(engine.run_capture(["-OutputName", "base"]), 0)
+        command = run.call_args.args[0]
+        self.assertEqual(command[0], sys.executable)
+        self.assertEqual(Path(command[1]).name, "run_perf_capture.py")
+        self.assertEqual(command[2:], ["-OutputName", "base"])
 
 
 if __name__ == "__main__":

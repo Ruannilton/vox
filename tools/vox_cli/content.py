@@ -12,31 +12,26 @@ GENERATED_PROJECTS_NAME = ".vox-projects"
 WASM_WORKSPACE = CORE_MOD_DIRECTORY / GENERATED_PROJECTS_NAME / "rust"
 WASM_MANIFEST = WASM_WORKSPACE / "unified" / "ecs_core" / "Cargo.toml"
 WASM_TARGET = "wasm32-unknown-unknown"
-PACK_TOOLS = {"vox-mod": "vox_mod", "vox-pack": "vox_pack"}
-SHARED_PACK_PACKAGE = "vpack"
+PACK_TOOLS = ("vox-mod", "vox-pack")
 
 
 def build_content(state: BuildState) -> None:
     (BIN_DIRECTORY / "mods").mkdir(parents=True, exist_ok=True)
     build_core_wasm()
-    for step in (*pack_tool_steps(find_tool("odin")), *pack_steps()):
+    build_pack_tools()
+    for step in pack_steps():
         run_step(state, step)
 
 
-def pack_tool_steps(compiler: str) -> list[BuildStep]:
-    return [
-        BuildStep(
-            f"ferramenta:{executable}",
-            (compiler, "build", f"tools/{package}", f"-out:bin/{executable}{EXECUTABLE_SUFFIX}"),
-            (tool_path(executable),),
-            tuple(
-                source
-                for directory in (package, SHARED_PACK_PACKAGE)
-                for source in sorted((REPOSITORY_ROOT / "tools" / directory).glob("*.odin"))
-            ),
-        )
-        for executable, package in PACK_TOOLS.items()
-    ]
+def build_pack_tools() -> None:
+    report("ferramentas de empacotamento (vox-mod, vox-pack)...")
+    run_checked([find_tool("cargo"), "build", "--bin", "vox-mod", "--bin", "vox-pack"])
+    target_directory = REPOSITORY_ROOT / "target" / "debug"
+    for executable in PACK_TOOLS:
+        built_binary = target_directory / f"{executable}{EXECUTABLE_SUFFIX}"
+        published_binary = tool_path(executable)
+        if not published_binary.exists() or not filecmp.cmp(built_binary, published_binary, shallow=False):
+            shutil.copy2(built_binary, published_binary)
 
 
 def pack_steps() -> list[BuildStep]:

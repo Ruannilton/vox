@@ -1,0 +1,5 @@
+vox text eol=lf
+*.sh text eol=lf
+tools/git-hooks/* text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
