@@ -8960,6 +8960,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vox-pack-cli"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "serde",
+ "serde_json",
+ "vox-vpack",
+]
+
+[[package]]
 name = "vox-save"
 version = "0.1.0"
 dependencies = [

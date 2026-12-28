@@ -18,6 +18,7 @@ members = [
     "tools/vox-launcher",
     "tools/vox-mod-studio",
     "tools/vox-mod-cli",
+    "tools/vox-pack-cli",
     "tools/vmesh-inspect",
 ]
 

@@ -16,7 +16,3 @@ compiler="${CXX:-c++}"
   meshoptimizer/meshletutils.cpp \
   -Imeshoptimizer/ \
   -o vox2vmesh
-
-if command -v odin >/dev/null 2>&1; then
-  odin build vmesh_inspect.odin -file -out:vmesh_inspect
-fi

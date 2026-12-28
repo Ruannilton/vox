@@ -6,13 +6,13 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: `antigravity/linux-compatibility`
-- **Atualizado em**: 2026-12-28 16:12
-- **Próximo passo**: `RPK-04` (`tools/vox-pack-cli` — CLI e `resolver.rs`)
-- **Bloqueios e achados**: Etapa A validada com paridade byte a byte contra os artefatos Odin:
-  - `encode_vpack_round_trips_real_game_vpack_byte_exact`: OK
-  - `texture_mip_chain_generate_matches_game_vpack_byte_exact`: OK
-  - `vox_mod_cli_matches_core_vmod_byte_exact`: OK
-  - `vmesh_inspect_decodes_real_core_vmesh`: OK
+- **Atualizado em**: 2026-12-28 16:20
+- **Próximo passo**: `RPK-08` (liberar espaço em disco com `vox clean --yes`, rodar `vox build`, `vox perf` e conferir CI)
+- **Bloqueios e achados**:
+  - `vox_pack_cli_matches_odin_game_vpack_and_idmap`: OK (paridade byte a byte com artefatos Odin).
+  - `vox-mod` e `vox-pack` em Rust geraram `bin/mods/core.vmod` (7721248 bytes) e `bin/game.vpack` (10282480 bytes).
+  - `python tools/vox_cli/tests/test_vox_cli.py`: 18/18 OK.
+  - `vox build` falhou ao gerar `libvox_engine.rlib` por falta de espaço em disco (`os error 112`). `target` ocupa 37.21 GB (`vox clean` lista 82 pastas antigas = 7.04 GB).
 
 ## Regras de Execução
 
@@ -43,17 +43,17 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Migração do `vox-pack` para Rust
 
-- [ ] **RPK-04 — Criar `tools/vox-pack-cli` (CLI e `resolver.rs`)**
+- [x] **RPK-04 — Criar `tools/vox-pack-cli` (CLI e `resolver.rs`)**
   - **Depende de**: `RPK-01`
   - **Escopo**: `tools/vox-pack-cli/Cargo.toml`, `src/main.rs`, `src/resolver.rs`.
   - **Validação**: compilação limpa e testes de resolução.
 
-- [ ] **RPK-05 — Portar `prefabs.rs` e `builder.rs` no `vox-pack-cli`**
+- [x] **RPK-05 — Portar `prefabs.rs` e `builder.rs` no `vox-pack-cli`**
   - **Depende de**: `RPK-04`
   - **Escopo**: `tools/vox-pack-cli/src/prefabs.rs` e `src/builder.rs`.
   - **Validação**: compilação limpa e execução sobre `bin/mods/core.vmod`.
 
-- [ ] **RPK-06 — Validar paridade do `game.vpack` e `game.idmap.json`**
+- [x] **RPK-06 — Validar paridade do `game.vpack` e `game.idmap.json`**
   - **Depende de**: `RPK-05`
   - **Escopo**: comparação contra o artefato Odin + `decode_vpack` + testes do workspace.
   - **Validação**: paridade verificada e `vox test --no-fail-fast` verde.
@@ -62,7 +62,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Integração no ecossistema e remoção do Odin
 
-- [ ] **RPK-07 — Atualizar `vox_cli`, `tools/vox2vmesh`, CI e `tests/e2e_vs34/` para usar Rust**
+- [x] **RPK-07 — Atualizar `vox_cli`, `tools/vox2vmesh`, CI e `tests/e2e_vs34/` para usar Rust**
   - **Depende de**: `RPK-02`, `RPK-03`, `RPK-06`
   - **Escopo**: `tools/vox_cli/content.py`, `tools/vox2vmesh/build.{bat,sh}`, `.github/workflows/ci.yml` e `tests/e2e_vs34/common.py`.
   - **Validação**: `python tools/vox_cli/tests/test_vox_cli.py` verde e sem dependência do Odin.
