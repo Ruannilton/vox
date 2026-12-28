@@ -296,25 +296,28 @@ pub fn upload_bytes_to_device_buffer(
     source_bytes: &[u8],
     destination_buffer: vk::Buffer,
 ) -> ash::prelude::VkResult<()> {
-    if source_bytes.is_empty() {
-        return Ok(());
-    }
-    let byte_size = source_bytes.len() as vk::DeviceSize;
-    let mut staging =
-        GpuBuffer::create_host_sequential(context, byte_size, vk::BufferUsageFlags::TRANSFER_SRC)?;
-    unsafe {
-        ptr::copy_nonoverlapping(
-            source_bytes.as_ptr(),
-            staging.mapped_ptr,
-            source_bytes.len(),
-        );
-    }
-    let copy_result = submit_one_time_compute(context, command_buffer, |device, cmd| {
-        let region = vk::BufferCopy::default().size(byte_size);
-        unsafe { device.cmd_copy_buffer(cmd, staging.handle, destination_buffer, &[region]) };
-    });
-    staging.destroy(context);
-    copy_result
+    upload_bytes_to_device_buffer_with_queue(
+        context,
+        command_buffer,
+        source_bytes,
+        destination_buffer,
+        false,
+    )
+}
+
+pub fn upload_bytes_to_device_buffer_graphics(
+    context: &GpuContext,
+    command_buffer: vk::CommandBuffer,
+    source_bytes: &[u8],
+    destination_buffer: vk::Buffer,
+) -> ash::prelude::VkResult<()> {
+    upload_bytes_to_device_buffer_with_queue(
+        context,
+        command_buffer,
+        source_bytes,
+        destination_buffer,
+        true,
+    )
 }
 
 pub fn fill_buffer_zero(
@@ -389,6 +392,41 @@ where
         .queues
         .submit_compute(&context.device, &submit_info, vk::Fence::null())?;
     context.wait_idle()
+}
+
+fn upload_bytes_to_device_buffer_with_queue(
+    context: &GpuContext,
+    command_buffer: vk::CommandBuffer,
+    source_bytes: &[u8],
+    destination_buffer: vk::Buffer,
+    use_graphics_queue: bool,
+) -> ash::prelude::VkResult<()> {
+    if source_bytes.is_empty() {
+        return Ok(());
+    }
+    let byte_size = source_bytes.len() as vk::DeviceSize;
+    let mut staging =
+        GpuBuffer::create_host_sequential(context, byte_size, vk::BufferUsageFlags::TRANSFER_SRC)?;
+    unsafe {
+        ptr::copy_nonoverlapping(
+            source_bytes.as_ptr(),
+            staging.mapped_ptr,
+            source_bytes.len(),
+        );
+    }
+    let copy_result = if use_graphics_queue {
+        submit_one_time_graphics(context, command_buffer, |device, cmd| {
+            let region = vk::BufferCopy::default().size(byte_size);
+            unsafe { device.cmd_copy_buffer(cmd, staging.handle, destination_buffer, &[region]) };
+        })
+    } else {
+        submit_one_time_compute(context, command_buffer, |device, cmd| {
+            let region = vk::BufferCopy::default().size(byte_size);
+            unsafe { device.cmd_copy_buffer(cmd, staging.handle, destination_buffer, &[region]) };
+        })
+    };
+    staging.destroy(context);
+    copy_result
 }
 
 #[cfg_attr(debug_assertions, track_caller)]

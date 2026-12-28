@@ -628,7 +628,7 @@ Todos os buffers de `entity_light` (`light_state`, `light_instances`, `dynamic_e
 
 ## 20. Frame Graph Declarativo e Gerenciamento de Filas (VS-32, ADR-RG1)
 
-- **Crate `crates/vox-framegraph/`:** `types.rs`, `builder.rs`, `compiler.rs`, `barriers.rs`, `executor.rs`, `transient_pool.rs`, `reflect.rs` (validação SPIR-V via `rspirv-reflect`, zero dependência de `vox-engine` ou `winit`).
+- **Crate `crates/vox-framegraph/`:** `types.rs`, `builder.rs`, `compiler.rs`, `barriers.rs`, `executor.rs`, `transient_pool.rs`, `reflect.rs` (validação SPIR-V via `rspirv-reflect`, zero dependência de `vox-engine` ou `winit`), reutilizado entre frames via `FrameGraph::reset_for_frame` com nomes `Cow<'static, str>` e scratch buffers no `TransientResourcePool`.
 - **Gerenciador de Filas (`crates/vox-engine/src/vulkan/queues.rs`):** `GpuQueueManager` com `parking_lot::Mutex` dedicado por fila (`graphics`, `compute`, `transfer`).
 - **Ponte da Engine (`crates/vox-engine/src/render_graph_bridge.rs`):** orquestra todos os passes de mundo, culling two-phase, Hi-Z, iluminação/ReSTIR DI, RT/GI, composição e overlay `egui` (`crates/vox-ui/`), preservando os timestamps `VS-05` do `telemetry_*.csv`.
 - **Vulkan 1.4 Nativo (`Push Descriptors` + `BDA`):** `VK_KHR_buffer_device_address` e `vkCmdPushDescriptorSet` alimentam Set 1 e `hizPipelineLayout`.
@@ -658,7 +658,7 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 ## 21. Integração ECS (`bevy_ecs`) e Física Voxel (`rapier3d`)
 
 - **Módulos**: `crates/vox-engine/src/ecs.rs`, `crates/vox-engine/src/physics_world.rs`, `crates/vox-engine/src/physics_math.rs` e `crates/vox-engine/src/physics.rs` (`BlockPhysicsTables` + `physics_raycast_with_mirror` 3D DDA).
-- **Ordem do Frame (`RedrawRequested`)**: `ingest_event_bus` → `VoxelColliderCache::sync_from_mirror` → `fixed_schedule` (player `KinematicCharacterController` + 4 etapas Rapier3D) → `update_schedule` (câmera, movimento, `GameCollisionEvent`, interpolação `PreviousTransform`→`Transform` com `render_alpha`) → `Messages<T>::update()` → extração para o Frame Graph Vulkan.
+- **Ordem do Frame (`RedrawRequested`)**: `ingest_event_bus` → `VoxelColliderCache::sync_from_mirror_async` (construção em `VoxelColliderBuilderWorker`, apply `600 µs/frame`) → `fixed_schedule` (player `KinematicCharacterController` + `mob_utility_ai` round-robin `1500 µs/tick` + 4 etapas Rapier3D) → `update_schedule` (câmera, movimento, `GameCollisionEvent`, interpolação `PreviousTransform`→`Transform` com `render_alpha`) → `Messages<T>::update()` → extração para o Frame Graph Vulkan.
 - **Instrumentação Tracy**: zonas `ecs_ingest_events`, `ecs_fixed_step`, `rapier_sync_chunks`, `rapier_step`, `ecs_update`, `ecs_extract_render` e plots `rapier_chunk_colliders`, `rapier_rebuild_us`, `rapier_bodies`.
 - **Benchmark verificado (`ecs_rapier3d_final.tracy`, release)**: 4406 frames (160.4 FPS mediano), `mean = 6.675 ms`, `median = 6.235 ms`, `p95 = 10.081 ms`, `p99 = 17.415 ms`, `rapier_sync_chunks = 0.049 ms` (mediana de rebuild `14 µs`), `ecs_fixed_step = 0.102 ms`, `rapier_step = 0.022 ms`, `0 VUIDs`, `untracked_frees = 0`.
 

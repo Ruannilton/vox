@@ -41,3 +41,6 @@ shaderc = { workspace = true, optional = true }
 [dev-dependencies]
 vox-launcher-core.workspace = true
 wat = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

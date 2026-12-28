@@ -6,7 +6,7 @@ use ash::vk;
 use crate::config::{CloudMode, Config};
 use crate::voxel_gpu_pipelines::{create_compute_pipeline, load_shader_module};
 use crate::wind::cloud_drift;
-use crate::vulkan::{GpuBuffer, GpuContext, upload_bytes_to_device_buffer};
+use crate::vulkan::{GpuBuffer, GpuContext, upload_bytes_to_device_buffer_graphics};
 use crate::world_clock::{WORLD_CLOCK_TICKS_PER_SECOND, WorldClock};
 
 pub(crate) const CLOUD_MAP_SIZE: usize = 256;
@@ -69,7 +69,7 @@ impl VoxelClouds {
             )?;
             #[cfg(debug_assertions)]
             crate::debug::journal::vram_capture::name_buffer(&coverage_map, "cloud_map", None);
-            upload_bytes_to_device_buffer(
+            upload_bytes_to_device_buffer_graphics(
                 gpu,
                 one_time_cmd,
                 &coverage_map_from_seed(self.seed),

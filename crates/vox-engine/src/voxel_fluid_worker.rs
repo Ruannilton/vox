@@ -314,8 +314,12 @@ impl FluidBridge {
         receiver
     }
 
+    pub(crate) fn snapshot(&self) -> Arc<FluidReadSnapshot> {
+        Arc::clone(&self.read_snapshot.lock())
+    }
+
     pub fn sample_at(&self, world_voxel: [i32; 3]) -> FluidSample {
-        let snap = Arc::clone(&self.read_snapshot.lock());
+        let snap = self.snapshot();
         snap.fluid_sample_at(world_voxel)
     }
 
@@ -361,6 +365,7 @@ pub(crate) fn spawn_fluid_worker(
     thread::Builder::new()
         .name("vox-fluid-sim".to_owned())
         .spawn(move || {
+            crate::voxel_hydrology_stream::lower_background_thread_priority();
             let mut fluid = FluidManager::new(max_dense_pages, active_brick_budget);
             let mut bodies = WaterBodyRegistry::new();
             let mut equilibrium_runner = EquilibriumPlanRunner::default();

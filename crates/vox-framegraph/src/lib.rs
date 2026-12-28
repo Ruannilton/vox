@@ -387,7 +387,7 @@ mod tests {
         let mut visited: Vec<String> = Vec::new();
         let mut ended: Vec<u64> = Vec::new();
         let mut on_begin = |_cmd: vk::CommandBuffer, pass: &crate::RenderPassNode| -> u64 {
-            visited.push(pass.name.clone());
+            visited.push(pass.name.to_string());
             pass.telemetry_tag as u64
         };
         let mut on_end = |_cmd: vk::CommandBuffer, _pass: &crate::RenderPassNode, token: u64| {
@@ -416,7 +416,7 @@ mod tests {
         let mut block = AliasedMemoryBlock::new_cpu_block(ResourceKind::Buffer, false, 1024, 1, 1);
         block.last_frame_stage = vk::PipelineStageFlags2::COMPUTE_SHADER;
         block.last_frame_access = vk::AccessFlags2::SHADER_STORAGE_WRITE;
-        block.last_frame_owner_name = "prev_owner".to_owned();
+        block.last_frame_owner_name = std::borrow::Cow::Borrowed("prev_owner");
         pool.memory_blocks.push(block);
 
         let mut graph = FrameGraph::begin_frame(false);

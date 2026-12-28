@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use ash::vk;
@@ -121,7 +122,7 @@ impl Default for DepthAttachmentDesc {
 #[derive(Clone, Debug)]
 pub struct PhysicalResource {
     pub physical_id: u32,
-    pub name: String,
+    pub name: Cow<'static, str>,
     pub kind: ResourceKind,
     pub is_external: bool,
     pub buffer_desc: BufferDesc,
@@ -140,7 +141,7 @@ pub struct PhysicalResource {
 
 #[derive(Clone, Debug)]
 pub struct VirtualResource {
-    pub name: String,
+    pub name: Cow<'static, str>,
     pub kind: ResourceKind,
     pub physical_id: u32,
     pub version: u32,
@@ -181,7 +182,7 @@ pub struct CrossQueueDependency {
 }
 
 pub struct RenderPassNode {
-    pub name: String,
+    pub name: Cow<'static, str>,
     pub queue: QueueType,
     pub telemetry_tag: u32,
     pub is_graphics: bool,
@@ -214,7 +215,7 @@ pub struct AliasedMemoryBlock {
     pub occupied_ranges: Vec<[isize; 2]>,
     pub last_frame_stage: vk::PipelineStageFlags2,
     pub last_frame_access: vk::AccessFlags2,
-    pub last_frame_owner_name: String,
+    pub last_frame_owner_name: Cow<'static, str>,
     pub last_frame_layout: vk::ImageLayout,
 }
 
@@ -237,7 +238,7 @@ impl AliasedMemoryBlock {
             occupied_ranges: Vec::new(),
             last_frame_stage: vk::PipelineStageFlags2::empty(),
             last_frame_access: vk::AccessFlags2::empty(),
-            last_frame_owner_name: String::new(),
+            last_frame_owner_name: Cow::Borrowed(""),
             last_frame_layout: vk::ImageLayout::UNDEFINED,
         }
     }
@@ -273,6 +274,8 @@ pub struct TransientResourcePool {
     pub aliased_bytes: u64,
     pub generation: u64,
     pub initialized: bool,
+    pub scratch_active_entries: Vec<(usize, vk::DeviceSize)>,
+    pub scratch_uncached_entries: Vec<(usize, u64, [isize; 2])>,
 }
 
 pub struct FrameGraph {

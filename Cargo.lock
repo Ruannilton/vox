@@ -8824,6 +8824,7 @@ dependencies = [
  "vox-vpack",
  "wasmtime",
  "wat",
+ "windows-sys 0.59.0",
  "winit",
 ]
 
@@ -8994,7 +8995,7 @@ dependencies = [
 
 [[package]]
 name = "vulkan-engine"
-version = "0.1.183"
+version = "0.1.189"
 dependencies = [
  "ash",
  "egui",

@@ -201,10 +201,16 @@ fn wander(context: &mut ActionContext<'_>) {
         feet_voxel[1],
         feet_voxel[2] + (seed >> 3 & 7) as i32 - 3,
     ];
-    let window = context.capture_window(NAV_WINDOW_RADIUS_XZ);
-    if window.is_standable(goal, context.movement.clearance_height) {
-        context.brain.sub_stage = MOB_STAGE_MOVING;
-        context.request_path(goal, window);
+    if crate::mob_nav::is_standable_in_mirror(
+        context.mirror,
+        goal,
+        context.movement.clearance_height,
+    ) {
+        let window = context.capture_window(crate::mob_nav::WANDER_NAV_WINDOW_RADIUS_XZ);
+        if window.is_standable(goal, context.movement.clearance_height) {
+            context.brain.sub_stage = MOB_STAGE_MOVING;
+            context.request_path(goal, window);
+        }
     }
 }
 

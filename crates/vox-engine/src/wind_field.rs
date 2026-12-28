@@ -423,6 +423,7 @@ impl WindFieldSolver {
         let worker = std::thread::Builder::new()
             .name("vox-wind-field".to_owned())
             .spawn(move || {
+                crate::voxel_hydrology_stream::lower_background_thread_priority();
                 while let Ok((identifier, input)) = incoming.recv() {
                     if outgoing.send((identifier, solve_wind_field(&input))).is_err() {
                         return;
