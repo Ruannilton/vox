@@ -2,6 +2,10 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+pub const DEFAULT_TRACY_SAVE_INTERVAL_SECS: u64 = 30;
+pub const MIN_TRACY_SAVE_INTERVAL_SECS: u64 = 1;
+pub const MAX_TRACY_SAVE_INTERVAL_SECS: u64 = 3600;
+
 #[cfg(debug_assertions)]
 const DEFAULT_DEBUG_API_PORT: u16 = 8690;
 
@@ -23,6 +27,10 @@ pub struct CliOptions {
     pub measurements_path: Option<PathBuf>,
     pub time_of_day: Option<f32>,
     pub tracy: bool,
+    pub tracy_headless: bool,
+    pub tracy_save_interval_secs: Option<u64>,
+    pub tracy_output_dir: Option<PathBuf>,
+    pub tracy_output_path: Option<PathBuf>,
     #[cfg(debug_assertions)]
     pub journal_enabled: bool,
     #[cfg(debug_assertions)]
@@ -54,6 +62,10 @@ impl Default for CliOptions {
             measurements_path: None,
             time_of_day: None,
             tracy: false,
+            tracy_headless: false,
+            tracy_save_interval_secs: None,
+            tracy_output_dir: None,
+            tracy_output_path: None,
             #[cfg(debug_assertions)]
             journal_enabled: false,
             #[cfg(debug_assertions)]
@@ -84,6 +96,8 @@ pub enum CliError {
     InvalidDebugApiPort,
     #[error("Flag --time-of-day exige um número entre 0.0 e 1.0")]
     InvalidTimeOfDay,
+    #[error("Flag --tracy-save-interval exige um número inteiro entre 1 e 3600")]
+    InvalidTracySaveInterval,
 }
 
 impl CliOptions {
@@ -175,6 +189,46 @@ impl CliOptions {
                 "--tracy" => {
                     options.tracy = true;
                 }
+                "--tracy-headless" => {
+                    options.tracy_headless = true;
+                    options.tracy = true;
+                }
+                "--tracy-save-interval" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .filter(|value| {
+                            (MIN_TRACY_SAVE_INTERVAL_SECS..=MAX_TRACY_SAVE_INTERVAL_SECS)
+                                .contains(value)
+                        })
+                        .ok_or(CliError::InvalidTracySaveInterval)?;
+                    options.tracy_save_interval_secs = Some(value);
+                    options.tracy_headless = true;
+                    options.tracy = true;
+                }
+                "--tracy-dir" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .ok_or(CliError::MissingPathArgument {
+                            flag: "--tracy-dir",
+                        })?;
+                    options.tracy_output_dir = Some(PathBuf::from(value));
+                    options.tracy_headless = true;
+                    options.tracy = true;
+                }
+                "--tracy-output" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .ok_or(CliError::MissingPathArgument {
+                            flag: "--tracy-output",
+                        })?;
+                    options.tracy_output_path = Some(PathBuf::from(value));
+                    options.tracy_headless = true;
+                    options.tracy = true;
+                }
                 #[cfg(debug_assertions)]
                 "--journal" => {
                     options.journal_enabled = true;
@@ -230,6 +284,11 @@ impl CliOptions {
         }
 
         Ok(options)
+    }
+
+    pub fn effective_tracy_save_interval_secs(&self) -> u64 {
+        self.tracy_save_interval_secs
+            .unwrap_or(DEFAULT_TRACY_SAVE_INTERVAL_SECS)
     }
 
     pub fn performance_measurements_path(&self) -> Option<&Path> {
@@ -315,7 +374,59 @@ mod tests {
         let parsed = CliOptions::parse_from_args(vec!["--tracy".to_owned()])
             .expect("parse deve suceder");
         assert!(parsed.tracy);
+        assert!(!parsed.tracy_headless);
         assert!(!CliOptions::default().tracy);
+    }
+
+    #[test]
+    fn tracy_headless_flags_are_parsed_and_validated() {
+        let headless = CliOptions::parse_from_args(vec!["--tracy-headless".to_owned()])
+            .expect("parse deve suceder");
+        assert!(headless.tracy);
+        assert!(headless.tracy_headless);
+        assert_eq!(headless.effective_tracy_save_interval_secs(), 30);
+
+        let full = CliOptions::parse_from_args(
+            [
+                "--tracy-save-interval",
+                "10",
+                "--tracy-dir",
+                "capturas",
+                "--tracy-output",
+                "saida.tracy",
+            ]
+            .map(String::from),
+        )
+        .expect("parse deve suceder");
+        assert!(full.tracy);
+        assert!(full.tracy_headless);
+        assert_eq!(full.effective_tracy_save_interval_secs(), 10);
+        assert_eq!(full.tracy_output_dir, Some(PathBuf::from("capturas")));
+        assert_eq!(full.tracy_output_path, Some(PathBuf::from("saida.tracy")));
+
+        for args in [
+            &["--tracy-save-interval"][..],
+            &["--tracy-save-interval", "0"],
+            &["--tracy-save-interval", "3601"],
+            &["--tracy-save-interval", "abc"],
+        ] {
+            assert_eq!(
+                CliOptions::parse_from_args(args.iter().map(|argument| (*argument).to_owned())),
+                Err(CliError::InvalidTracySaveInterval)
+            );
+        }
+        assert_eq!(
+            CliOptions::parse_from_args(vec!["--tracy-dir".to_owned()]),
+            Err(CliError::MissingPathArgument {
+                flag: "--tracy-dir",
+            })
+        );
+        assert_eq!(
+            CliOptions::parse_from_args(vec!["--tracy-output".to_owned()]),
+            Err(CliError::MissingPathArgument {
+                flag: "--tracy-output",
+            })
+        );
     }
 
     #[test]

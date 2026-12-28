@@ -21,6 +21,7 @@ use vox_journal::{
 
 use crate::cli::CliOptions;
 use crate::config::Config;
+use crate::debug_paths::local_timestamp_name;
 use crate::voxel_assets::VoxelAssets;
 
 const QUEUE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
@@ -35,16 +36,6 @@ pub struct JournalSession {
     vram_budget_mib: u64,
     tick: AtomicU64,
     ecs_memory: Mutex<ecs_capture::EcsMemory>,
-}
-
-#[derive(Clone, Copy, Default)]
-struct LocalTime {
-    year: u32,
-    month: u32,
-    day: u32,
-    hour: u32,
-    minute: u32,
-    second: u32,
 }
 
 impl JournalSession {
@@ -258,99 +249,6 @@ fn debug_dump_fields(root: &str, dump: &str) -> JournalFields {
         entries.push((full_name, value.to_owned()));
     }
     fields::text_fields(entries)
-}
-
-fn local_timestamp_name() -> String {
-    let time = local_time();
-    format!(
-        "{:04}{:02}{:02}_{:02}{:02}{:02}",
-        time.year, time.month, time.day, time.hour, time.minute, time.second
-    )
-}
-
-#[cfg(windows)]
-fn local_time() -> LocalTime {
-    #[repr(C)]
-    #[derive(Default)]
-    struct SystemTimeFields {
-        year: u16,
-        month: u16,
-        day_of_week: u16,
-        day: u16,
-        hour: u16,
-        minute: u16,
-        second: u16,
-        milliseconds: u16,
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetLocalTime(system_time: *mut SystemTimeFields);
-    }
-
-    let mut system_time = SystemTimeFields::default();
-    unsafe { GetLocalTime(&mut system_time) };
-    LocalTime {
-        year: u32::from(system_time.year),
-        month: u32::from(system_time.month),
-        day: u32::from(system_time.day),
-        hour: u32::from(system_time.hour),
-        minute: u32::from(system_time.minute),
-        second: u32::from(system_time.second),
-    }
-}
-
-#[cfg(unix)]
-fn local_time() -> LocalTime {
-    #[repr(C)]
-    struct CalendarTime {
-        second: i32,
-        minute: i32,
-        hour: i32,
-        day_of_month: i32,
-        month: i32,
-        years_since_1900: i32,
-        day_of_week: i32,
-        day_of_year: i32,
-        daylight_saving: i32,
-        offset_seconds: std::ffi::c_long,
-        zone_name: *const std::ffi::c_char,
-    }
-
-    unsafe extern "C" {
-        fn localtime_r(
-            seconds: *const std::ffi::c_long,
-            result: *mut CalendarTime,
-        ) -> *mut CalendarTime;
-    }
-
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs()) as std::ffi::c_long;
-    let mut calendar = CalendarTime {
-        second: 0,
-        minute: 0,
-        hour: 0,
-        day_of_month: 0,
-        month: 0,
-        years_since_1900: 0,
-        day_of_week: 0,
-        day_of_year: 0,
-        daylight_saving: 0,
-        offset_seconds: 0,
-        zone_name: std::ptr::null(),
-    };
-    if unsafe { localtime_r(&seconds, &mut calendar) }.is_null() {
-        return LocalTime::default();
-    }
-    LocalTime {
-        year: (calendar.years_since_1900 + 1900) as u32,
-        month: (calendar.month + 1) as u32,
-        day: calendar.day_of_month as u32,
-        hour: calendar.hour as u32,
-        minute: calendar.minute as u32,
-        second: calendar.second as u32,
-    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 mod engine_state;
 mod events;
+mod tracy_capture;
 mod utils;
 pub mod vox_app_config;
 
@@ -59,6 +60,7 @@ use vox_framegraph::ExecutorHooks;
 use vox_ui::{UiRenderInfo, UiSystem, icon_array_texture_id, make_icon_rect, make_solid_rect};
 
 use crate::voxapp::engine_state::{EngineState, recreate_render_resources, resolve_render_extent};
+use crate::voxapp::tracy_capture::TracyCaptureSession;
 use crate::voxapp::vox_app_config::VoxAppConfig;
 
 pub struct VoxApp {
@@ -100,6 +102,7 @@ pub struct VoxApp {
     restored_world: Option<RestoredState>,
     world_save: Option<WorldSaveController>,
     performance: Option<PerformanceRecorder>,
+    tracy_capture: Option<TracyCaptureSession>,
     #[cfg(debug_assertions)]
     debug_api: Option<DebugApi>,
 }
@@ -111,6 +114,7 @@ impl VoxApp {
         let active_streaming_signature = config.config.streaming_pool_signature();
         let mut ecs = EcsWorld::new();
         ecs.configure_world_clock(&config.config, &config.cli);
+        let tracy_capture = TracyCaptureSession::start(&config.cli, &config.tracy_dir);
         Self {
             cli: config.cli,
             config: config.config,
@@ -150,6 +154,7 @@ impl VoxApp {
             restored_world: None,
             world_save: None,
             performance: None,
+            tracy_capture,
             #[cfg(debug_assertions)]
             debug_api: None,
         }
@@ -286,6 +291,16 @@ impl VoxApp {
             "tracing_memory_on_shutdown: untracked_frees ram={} vram={} vram_blocks={}",
             ram_untracked, vram_untracked, block_untracked
         );
+        if let Some(capture) = self.tracy_capture.as_mut() {
+            if capture.is_active() {
+                info!(
+                    "Captura Tracy final sera gravada em {}",
+                    capture.output_path().display()
+                );
+            } else {
+                capture.stop_if_unused();
+            }
+        }
         if !self.cli.full_teardown {
             info!(
                 "fast-exit: teardown Vulkan pulado (SO reclaim; use --full-teardown para teardown completo)"

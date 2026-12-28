@@ -1,0 +1,243 @@
+﻿diff --git a/capture/src/capture.cpp b/capture/src/capture.cpp
+index 0931acf..218d5f0 100644
+--- a/capture/src/capture.cpp
++++ b/capture/src/capture.cpp
+@@ -7,16 +7,20 @@
+ #include <atomic>
+ #include <chrono>
+ #include <inttypes.h>
++#include <memory>
+ #include <signal.h>
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string>
+ #include <sys/stat.h>
++#include <thread>
+ 
+ #include "../../server/TracyFileWrite.hpp"
+ #include "../../server/TracyPrint.hpp"
+ #include "../../server/TracySysUtil.hpp"
+ #include "../../server/TracyWorker.hpp"
++#include "../../public/common/TracyProtocol.hpp"
+ #include "../../public/common/TracyVersion.hpp"
+ #include "GitRef.hpp"
+ 
+@@ -27,11 +31,6 @@
+ #endif
+ 
+ 
+-// This atomic is written by a signal handler (SigInt). Traditionally that would
+-// have had to be `volatile sig_atomic_t`, and annoyingly, `bool` was
+-// technically not allowed there, even though in practice it would work.
+-// The good thing with C++11 atomics is that we can use atomic<bool> instead
+-// here and be on the actually supported path.
+ static std::atomic<bool> s_disconnect { false };
+ 
+ void SigInt( int )
+@@ -39,10 +38,121 @@ void SigInt( int )
+     s_disconnect.store(true, std::memory_order_relaxed);
+ }
+ 
++static bool IsProcessRunning( uint32_t processId )
++{
++    if( processId == 0 ) return true;
++#ifdef _WIN32
++    HANDLE handle = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, processId );
++    if( !handle )
++    {
++        return GetLastError() == ERROR_ACCESS_DENIED;
++    }
++    DWORD waitResult = WaitForSingleObject( handle, 0 );
++    CloseHandle( handle );
++    return waitResult == WAIT_TIMEOUT;
++#else
++    return kill( static_cast<pid_t>( processId ), 0 ) == 0;
++#endif
++}
++
++static bool ReplaceFileAtomic( const std::string& tempPath, const std::string& targetPath )
++{
++#ifdef _WIN32
++    auto toWide = []( const std::string& utf8 ) -> std::wstring {
++        if( utf8.empty() ) return {};
++        const int required = MultiByteToWideChar( CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0 );
++        if( required <= 0 ) return {};
++        std::wstring wide( static_cast<size_t>( required - 1 ), L'\0' );
++        MultiByteToWideChar( CP_UTF8, 0, utf8.c_str(), -1, wide.data(), required );
++        return wide;
++    };
++    const std::wstring wideTemp = toWide( tempPath );
++    const std::wstring wideTarget = toWide( targetPath );
++    if( wideTemp.empty() || wideTarget.empty() ) return false;
++    return MoveFileExW( wideTemp.c_str(), wideTarget.c_str(), MOVEFILE_REPLACE_EXISTING ) != 0;
++#else
++    return rename( tempPath.c_str(), targetPath.c_str() ) == 0;
++#endif
++}
++
++static bool WriteTraceAtomic(
++    tracy::Worker& worker,
++    const char* outputPath,
++    tracy::FileCompression compression,
++    int compressionLevel,
++    int streams,
++    bool lockData,
++    std::pair<uint64_t, uint64_t>* outStats )
++{
++    const std::string targetPath( outputPath );
++    const std::string tempPath = targetPath + ".tmp";
++    auto file = std::unique_ptr<tracy::FileWrite>(
++        tracy::FileWrite::Open( tempPath.c_str(), compression, compressionLevel, streams ) );
++    if( !file )
++    {
++        return false;
++    }
++    if( lockData )
++    {
++        tracy::Worker::MainThreadDataLockGuard lock = worker.ObtainLockForMainThread();
++        worker.Write( *file, false );
++    }
++    else
++    {
++        worker.Write( *file, false );
++    }
++    file->Finish();
++    if( outStats )
++    {
++        *outStats = file->GetCompressionStatistics();
++    }
++    file.reset();
++    if( !ReplaceFileAtomic( tempPath, targetPath ) )
++    {
++        unlink( tempPath.c_str() );
++        return false;
++    }
++    return true;
++}
++
++static int WaitForConnectionWatched( tracy::Worker& worker, uint32_t watchProcessId )
++{
++    if( watchProcessId == 0 )
++    {
++        return WaitForConnection( worker );
++    }
++    while( !worker.HasData() )
++    {
++        if( !IsProcessRunning( watchProcessId ) )
++        {
++            printf( "\nTarget process %" PRIu32 " exited before Tracy connected.\n", watchProcessId );
++            return 0;
++        }
++        const auto handshake = worker.GetHandshakeStatus();
++        if( handshake == tracy::HandshakeProtocolMismatch )
++        {
++            printf( "\nThe client you are trying to connect to uses incompatible protocol version.\nMake sure you are using the same Tracy version on both client and server.\n" );
++            return 1;
++        }
++        if( handshake == tracy::HandshakeNotAvailable )
++        {
++            printf( "\nThe client you are trying to connect to is no longer able to sent profiling data,\nbecause another server was already connected to it.\nYou can do the following:\n\n  1. Restart the client application.\n  2. Rebuild the client application with on-demand mode enabled.\n" );
++            return 2;
++        }
++        if( handshake == tracy::HandshakeDropped )
++        {
++            printf( "\nThe client you are trying to connect to has disconnected during the initial\nconnection handshake. Please check your network configuration.\n" );
++            return 3;
++        }
++        std::this_thread::sleep_for( std::chrono::milliseconds( 100 ) );
++    }
++    return 0;
++}
++
+ [[noreturn]] void Usage()
+ {
+     printf( "tracy-capture %i.%i.%i / %s\n\n", tracy::Version::Major, tracy::Version::Minor, tracy::Version::Patch, tracy::GitRef );
+-    printf( "Usage: capture -o output.tracy [-a address] [-p port] [-f] [-s seconds] [-m memlimit]\n" );
++    printf( "Usage: capture -o output.tracy [-a address] [-p port] [-f] [-s seconds] [-m memlimit] [-i checkpoint_seconds] [-P watch_pid]\n" );
+     exit( 1 );
+ }
+ 
+@@ -63,10 +173,12 @@ int main( int argc, char** argv )
+     const char* output = nullptr;
+     int port = 8086;
+     int seconds = -1;
++    int checkpointSeconds = 0;
++    uint32_t watchProcessId = 0;
+     int64_t memoryLimit = -1;
+ 
+     int c;
+-    while( ( c = getopt( argc, argv, "a:o:p:fs:m:" ) ) != -1 )
++    while( ( c = getopt( argc, argv, "a:o:p:fs:m:i:P:" ) ) != -1 )
+     {
+         switch( c )
+         {
+@@ -88,6 +200,13 @@ int main( int argc, char** argv )
+         case 'm':
+             memoryLimit = std::clamp( atoll( optarg ), 1ll, 999ll ) * tracy::GetPhysicalMemorySize() / 100;
+             break;
++        case 'i':
++            checkpointSeconds = atoi( optarg );
++            if( checkpointSeconds < 0 ) checkpointSeconds = 0;
++            break;
++        case 'P':
++            watchProcessId = static_cast<uint32_t>( strtoul( optarg, nullptr, 10 ) );
++            break;
+         default:
+             Usage();
+             break;
+@@ -115,8 +234,8 @@ int main( int argc, char** argv )
+     printf( "Connecting to %s:%i...", address, port );
+     fflush( stdout );
+     tracy::Worker worker( address, port, memoryLimit );
+-    int result = WaitForConnection( worker );
+-    if( result != 0 ) return result;
++    int result = WaitForConnectionWatched( worker, watchProcessId );
++    if( result != 0 || !worker.HasData() ) return result;
+     printf( "\nTimer resolution: %s\n", tracy::TimeToString( worker.GetResolution() ) );
+ 
+ #ifdef _WIN32
+@@ -131,6 +250,7 @@ int main( int argc, char** argv )
+     const auto firstTime = worker.GetFirstTime();
+ 
+     const auto t0 = std::chrono::high_resolution_clock::now();
++    auto lastCheckpoint = t0;
+     while( worker.IsConnected() )
+     {
+         if( s_disconnect.load( std::memory_order_relaxed ) )
+@@ -143,6 +263,19 @@ int main( int argc, char** argv )
+ 
+         PrintCaptureProgress( worker, firstTime, memoryLimit );
+ 
++        if( checkpointSeconds > 0 && worker.HasData() )
++        {
++            const auto now = std::chrono::high_resolution_clock::now();
++            if( std::chrono::duration_cast<std::chrono::seconds>( now - lastCheckpoint ).count() >= checkpointSeconds )
++            {
++                std::pair<uint64_t, uint64_t> checkpointStats { 0, 0 };
++                if( WriteTraceAtomic( worker, output, tracy::FileCompression::Fast, 0, 4, true, &checkpointStats ) )
++                {
++                    lastCheckpoint = now;
++                }
++            }
++        }
++
+         std::this_thread::sleep_for( std::chrono::milliseconds( 100 ) );
+         if( seconds != -1 )
+         {
+@@ -161,13 +294,10 @@ int main( int argc, char** argv )
+         worker.GetFrameCount( *worker.GetFramesBase() ), tracy::TimeToString( worker.GetLastTime() - firstTime ), tracy::RealToString( worker.GetZoneCount() ),
+         tracy::TimeToString( std::chrono::duration_cast<std::chrono::nanoseconds>( t1 - t0 ).count() ) );
+     fflush( stdout );
+-    auto f = std::unique_ptr<tracy::FileWrite>( tracy::FileWrite::Open( output, tracy::FileCompression::Zstd, 3, 4 ) );
+-    if( f )
++    std::pair<uint64_t, uint64_t> stats { 0, 0 };
++    if( WriteTraceAtomic( worker, output, tracy::FileCompression::Zstd, 3, 4, false, &stats ) )
+     {
+-        worker.Write( *f, false );
+         AnsiPrintf( ANSI_GREEN ANSI_BOLD, " done!\n" );
+-        f->Finish();
+-        const auto stats = f->GetCompressionStatistics();
+         printf( "Trace size %s (%.2f%% ratio)\n", tracy::MemSizeToString( stats.second ), 100.f * stats.second / stats.first );
+     }
+     else

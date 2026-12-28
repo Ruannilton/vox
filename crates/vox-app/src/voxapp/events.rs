@@ -56,6 +56,9 @@ impl ApplicationHandler for VoxApp {
 
         if self.cli.tracy {
             vox_tracy::tracing_startup();
+            if let Some(capture) = self.tracy_capture.as_mut() {
+                capture.mark_connected_phase();
+            }
         }
         #[cfg(debug_assertions)]
         if self.cli.debug_api_enabled {
