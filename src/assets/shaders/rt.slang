@@ -223,6 +223,26 @@ static const float RT_DENOISE_PLANE_SIGMA        = 4.0;
 static const uint  RT_DENOISE_FLAG_HISTORY_INDEX = 1u << 4u;
 static const uint  RT_DENOISE_GI_FLAG_VALID      = 1u << 30u;
 static const uint  RT_DENOISE_GI_FLAG_SKY_MISS   = 1u << 31u;
+static const int2  RT_CHECKER_PASS0_OFFSETS[8]   = {
+    int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1),
+    int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2)
+};
+static const float RT_CHECKER_PASS0_WEIGHTS[8]   = {
+    1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 0.5, 0.5
+};
+static const int2  RT_CHECKER_PASS1_OFFSETS[8]   = {
+    int2(-2, -2), int2(2, -2), int2(-2, 2), int2(2, 2),
+    int2(-4, 0), int2(4, 0), int2(0, -4), int2(0, 4)
+};
+static const float RT_CHECKER_PASS1_WEIGHTS[8]   = {
+    1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 0.5, 0.5
+};
+static const int2  RT_CHECKER_TRACED_RECON_OFFSETS[4] = {
+    int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1)
+};
+static const int2  RT_CHECKER_UNTRACED_RECON_OFFSETS[4] = {
+    int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)
+};
 
 bool rt_within_radius(float3 world_position) {
     float maximum_distance = rt_globals.gi_parameters.w;
@@ -273,68 +293,117 @@ bool rt_traced_pixel_from_half(int2 half_pixel, out int2 pixel) {
     return uint(half_pixel.x) < ((viewport_width + 1u) >> 1u);
 }
 
-void rt_denoise_image_impl(
+void rt_denoise_pass1_impl(
     RWTexture2D<float4> source,
     RWTexture2D<float4> destination,
     int2 pixel,
-    int step,
-    bool half_destination
+    int2 half_pixel
 ) {
     uint viewport_width = uint(rt_globals.viewport_and_flags.x);
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
 
-    int2 destination_pixel = half_destination ? int2(pixel.x >> 1, pixel.y) : pixel;
     uint center_packed = guide_normal_block_image.Load(int3(pixel, 0));
     uint center_block_id;
     float3 center_normal;
     unpack_guide_normal_block(center_packed, center_normal, center_block_id);
     if (center_block_id == 0u) {
-        destination[destination_pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        destination[half_pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
     float2 viewport_size = rt_globals.viewport_and_flags.xy;
     float center_depth = depth_image.Load(int3(pixel, 0));
     float3 center_world_pos = reconstruct_world_position(pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
     if (!rt_within_radius(center_world_pos)) {
-        destination[destination_pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        destination[half_pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
+    bool center_dynamic = is_dynamic_entity_guide(center_block_id);
+    float3 weighted_sum = source[half_pixel].rgb;
+    float weight_sum = 1.0;
+    [unroll]
+    for (int tap_index = 0; tap_index < 8; tap_index++) {
+        int2 tap = pixel + RT_CHECKER_PASS1_OFFSETS[tap_index];
+        if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
+        uint tap_packed = guide_normal_block_image.Load(int3(tap, 0));
+        uint tap_block_id;
+        float3 tap_normal;
+        unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
+        if (tap_block_id == 0u || is_dynamic_entity_guide(tap_block_id) != center_dynamic) continue;
+        float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
+        if (normal_weight <= 1e-4) continue;
+        float tap_depth = depth_image.Load(int3(tap, 0));
+        float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+        if (!rt_within_radius(tap_world_pos)) continue;
+        float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
+        float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
+        float weight = RT_CHECKER_PASS1_WEIGHTS[tap_index] * position_weight * normal_weight;
+        weighted_sum += source[int2(tap.x >> 1, tap.y)].rgb * weight;
+        weight_sum += weight;
+    }
+    destination[half_pixel] = float4(weighted_sum / max(weight_sum, 1e-5), 1.0);
+}
+
+void rt_denoise_image_impl(
+    RWTexture2D<float4> source,
+    RWTexture2D<float4> destination,
+    int2 pixel
+) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
+
+    uint center_packed = guide_normal_block_image.Load(int3(pixel, 0));
+    uint center_block_id;
+    float3 center_normal;
+    unpack_guide_normal_block(center_packed, center_normal, center_block_id);
+    if (center_block_id == 0u) {
+        destination[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+    float2 viewport_size = rt_globals.viewport_and_flags.xy;
+    float center_depth = depth_image.Load(int3(pixel, 0));
+    float3 center_world_pos = reconstruct_world_position(pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+    if (!rt_within_radius(center_world_pos)) {
+        destination[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    bool center_dynamic = is_dynamic_entity_guide(center_block_id);
     bool center_traced = rt_pixel_traced(pixel);
     int2 half_pixel = int2(pixel.x >> 1, pixel.y);
     float3 weighted_sum = center_traced ? source[half_pixel].rgb : float3(0.0);
     float weight_sum = center_traced ? 1.0 : 0.0;
-    int tap_step = center_traced ? step : 1;
+    float kernel_weight = center_traced ? 0.5 : 1.0;
     [unroll]
-    for (int axis = 0; axis < 2; axis++) {
-        [unroll]
-        for (int direction = -1; direction <= 1; direction += 2) {
-            int2 tap = pixel;
-            tap[axis] += direction * tap_step;
-            if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
-            uint tap_packed = guide_normal_block_image.Load(int3(tap, 0));
-            uint tap_block_id;
-            float3 tap_normal;
-            unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
-            if (tap_block_id != center_block_id) continue;
-            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
-            if (normal_weight <= 1e-4) continue;
-            float tap_depth = depth_image.Load(int3(tap, 0));
-            float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
-            if (!rt_within_radius(tap_world_pos)) continue;
-            float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
-            float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
-            float weight = position_weight * normal_weight;
-            weighted_sum += source[int2(tap.x >> 1, tap.y)].rgb * weight;
-            weight_sum += weight;
-        }
+    for (int tap_index = 0; tap_index < 4; tap_index++) {
+        int2 offset = center_traced
+            ? RT_CHECKER_TRACED_RECON_OFFSETS[tap_index]
+            : RT_CHECKER_UNTRACED_RECON_OFFSETS[tap_index];
+        int2 tap = pixel + offset;
+        if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
+        uint tap_packed = guide_normal_block_image.Load(int3(tap, 0));
+        uint tap_block_id;
+        float3 tap_normal;
+        unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
+        if (tap_block_id == 0u || is_dynamic_entity_guide(tap_block_id) != center_dynamic) continue;
+        float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
+        if (normal_weight <= 1e-4) continue;
+        float tap_depth = depth_image.Load(int3(tap, 0));
+        float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+        if (!rt_within_radius(tap_world_pos)) continue;
+        float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
+        float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
+        float weight = kernel_weight * position_weight * normal_weight;
+        weighted_sum += source[int2(tap.x >> 1, tap.y)].rgb * weight;
+        weight_sum += weight;
     }
     if (weight_sum <= 1e-4) {
         weighted_sum = source[half_pixel].rgb;
         weight_sum = 1.0;
     }
-    destination[destination_pixel] = float4(weighted_sum / max(weight_sum, 1e-5), 1.0);
+    destination[pixel] = float4(weighted_sum / max(weight_sum, 1e-5), 1.0);
 }
 
 float3 rt_cosine_hemisphere_sample(float2 random_values, float3 normal) {
@@ -420,6 +489,7 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     GiReservoir* curr_reservoirs = use_a ? gi_reservoirs_a_ptr() : gi_reservoirs_b_ptr();
 
     uint frame_index = uint(rt_globals.viewport_and_flags.z);
+    bool center_dynamic = is_dynamic_entity_guide(center_block_id);
     bool traced_this_frame = (((uint(pixel.x) ^ uint(pixel.y) ^ frame_index) & 1u) == 0u);
     bool reduced = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u;
     bool center_contributes = traced_this_frame
@@ -428,32 +498,27 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         ? rt_resolve_gi_reservoir(curr_reservoirs, pixel, half_width, center_world_pos, center_normal)
         : float3(0.0);
     float weight_sum = center_contributes ? 1.0 : 0.0;
-    int tap_step = traced_this_frame ? 2 : 1;
 
     [unroll]
-    for (int axis = 0; axis < 2; axis++) {
-        [unroll]
-        for (int direction = -1; direction <= 1; direction += 2) {
-            int2 tap = pixel;
-            tap[axis] += direction * tap_step;
-            if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
-            uint tap_packed = guide_normal_block_image.Load(int3(tap, 0));
-            uint tap_block_id;
-            float3 tap_normal;
-            unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
-            if (tap_block_id != center_block_id) continue;
-            if (reduced && !rt_gi_reservoir_has_samples(curr_reservoirs, tap, half_width)) continue;
-            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
-            if (normal_weight <= 1e-4) continue;
-            float tap_depth = depth_image.Load(int3(tap, 0));
-            float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
-            if (!rt_within_radius(tap_world_pos)) continue;
-            float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
-            float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
-            float weight = position_weight * normal_weight;
-            weighted_sum += rt_resolve_gi_reservoir(curr_reservoirs, tap, half_width, tap_world_pos, tap_normal) * weight;
-            weight_sum += weight;
-        }
+    for (int tap_index = 0; tap_index < 8; tap_index++) {
+        int2 tap = pixel + RT_CHECKER_PASS0_OFFSETS[tap_index];
+        if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
+        uint tap_packed = guide_normal_block_image.Load(int3(tap, 0));
+        uint tap_block_id;
+        float3 tap_normal;
+        unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
+        if (tap_block_id == 0u || is_dynamic_entity_guide(tap_block_id) != center_dynamic) continue;
+        if (reduced && !rt_gi_reservoir_has_samples(curr_reservoirs, tap, half_width)) continue;
+        float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
+        if (normal_weight <= 1e-4) continue;
+        float tap_depth = depth_image.Load(int3(tap, 0));
+        float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+        if (!rt_within_radius(tap_world_pos)) continue;
+        float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
+        float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
+        float weight = RT_CHECKER_PASS0_WEIGHTS[tap_index] * position_weight * normal_weight;
+        weighted_sum += rt_resolve_gi_reservoir(curr_reservoirs, tap, half_width, tap_world_pos, tap_normal) * weight;
+        weight_sum += weight;
     }
     filtered_output_image[half_pixel] = float4(weighted_sum / max(weight_sum, 1e-5), 1.0);
 }
@@ -461,14 +526,15 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_denoise_1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    int2 half_pixel = int2(dispatch_thread_id.xy);
     int2 pixel;
-    if (!rt_traced_pixel_from_half(int2(dispatch_thread_id.xy), pixel)) return;
-    rt_denoise_image_impl(filtered_output_image, history_a_image, pixel, 4, true);
+    if (!rt_traced_pixel_from_half(half_pixel, pixel)) return;
+    rt_denoise_pass1_impl(filtered_output_image, history_a_image, pixel, half_pixel);
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_denoise_2(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_denoise_image_impl(history_a_image, filtered_output_image, int2(dispatch_thread_id.xy), 2, false);
+    rt_denoise_image_impl(history_a_image, filtered_output_image, int2(dispatch_thread_id.xy));
 }
 
