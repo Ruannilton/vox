@@ -3,10 +3,32 @@ use bytemuck::{Pod, Zeroable};
 use thiserror::Error;
 
 pub const DEFAULT_MAX_ELEMENTS: u32 = 16384;
-// bit 0 = amostra atlas R8 | bit 1 = triangulo arbitrario (pos_size=xy0/xy1, uv_rect.xy=xy2, reserved=a0|a1<<8|a2<<16) | bit 2 = icone RGBA8 Texture2DArray (reserved=layer)
+// bit 0 = atlas R8 legado | bit 1 = triangulo arbitrario | bit 2 = icone RGBA8 Texture2DArray | bit 3 = atlas RGBA8 UI | bit 4 = atlas R8 texto | bit 5 = borda SDF | bit 6 = gradiente vertical | bit 7 = gradiente horizontal | bit 8 = sombra suave SDF
 pub const FLAG_TEXTURED: u32 = 1 << 0;
 pub const FLAG_TRIANGLE: u32 = 1 << 1;
 pub const FLAG_ICON_ARRAY: u32 = 1 << 2;
+pub const FLAG_UI_ATLAS: u32 = 1 << 3;
+pub const FLAG_TEXT_ATLAS: u32 = 1 << 4;
+pub const FLAG_BORDER: u32 = 1 << 5;
+pub const FLAG_GRADIENT_V: u32 = 1 << 6;
+pub const FLAG_GRADIENT_H: u32 = 1 << 7;
+pub const FLAG_SOFT_SHADOW: u32 = 1 << 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtlasTarget {
+    UiRgba8,
+    TextR8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AtlasUploadRegion {
+    pub target: AtlasTarget,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
 
 pub type VramAllocCallback = fn(usize, usize);
 pub type VramFreeCallback = fn(usize);

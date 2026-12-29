@@ -15,15 +15,16 @@ use crate::types::{
     VPACK_HEADER_BYTES_V2, VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4, VPACK_HEADER_BYTES_V5,
     VPACK_HEADER_BYTES_V6, VPACK_HEADER_BYTES_V7, VPACK_HEADER_BYTES_V8, VPACK_HEADER_BYTES_V9,
     VPACK_HEADER_BYTES_V10, VPACK_HEADER_BYTES_V11, VPACK_HEADER_BYTES_V12, VPACK_HEADER_BYTES_V13,
-    VPACK_HEADER_BYTES_V14, VPACK_HEADER_BYTES_V15, VPACK_HEADER_BYTES_V16, VPACK_SECTION_COUNT,
-    VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPACK_SECTION_COUNT_V4, VPACK_SECTION_COUNT_V5,
-    VPACK_SECTION_COUNT_V6, VPACK_SECTION_COUNT_V7, VPACK_SECTION_COUNT_V8, VPACK_SECTION_COUNT_V9,
-    VPACK_SECTION_COUNT_V10, VPACK_SECTION_COUNT_V11, VPACK_SECTION_COUNT_V12,
-    VPACK_SECTION_COUNT_V13, VPACK_SECTION_COUNT_V14, VPACK_SECTION_COUNT_V15,
-    VPACK_SECTION_COUNT_V16, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3,
+    VPACK_HEADER_BYTES_V14, VPACK_HEADER_BYTES_V15, VPACK_HEADER_BYTES_V16,
+    VPACK_HEADER_BYTES_V17, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3,
+    VPACK_SECTION_COUNT_V4, VPACK_SECTION_COUNT_V5, VPACK_SECTION_COUNT_V6, VPACK_SECTION_COUNT_V7,
+    VPACK_SECTION_COUNT_V8, VPACK_SECTION_COUNT_V9, VPACK_SECTION_COUNT_V10,
+    VPACK_SECTION_COUNT_V11, VPACK_SECTION_COUNT_V12, VPACK_SECTION_COUNT_V13,
+    VPACK_SECTION_COUNT_V14, VPACK_SECTION_COUNT_V15, VPACK_SECTION_COUNT_V16,
+    VPACK_SECTION_COUNT_V17, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3,
     VPCK_VERSION_V4, VPCK_VERSION_V5, VPCK_VERSION_V6, VPCK_VERSION_V7, VPCK_VERSION_V8,
     VPCK_VERSION_V9, VPCK_VERSION_V10, VPCK_VERSION_V11, VPCK_VERSION_V12, VPCK_VERSION_V13,
-    VPCK_VERSION_V14, VPCK_VERSION_V15, VPCK_VERSION_V16,
+    VPCK_VERSION_V14, VPCK_VERSION_V15, VPCK_VERSION_V16, VPCK_VERSION_V17,
 };
 use crate::vmod::has_wasm_magic;
 
@@ -85,9 +86,14 @@ pub enum VpackSectionId {
     BiomeProperties = 49,
     ParticleEffects = 50,
     StructureProperties = 51,
-    CaveConfig = 52,
-    UndergroundBiomes = 53,
-    OreRules = 54,
+    UiScreens = 52,
+    UiStyles = 53,
+    UiPatches = 54,
+    UiTextures = 55,
+    UiFonts = 56,
+    CaveConfig = 57,
+    UndergroundBiomes = 58,
+    OreRules = 59,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,6 +145,11 @@ pub struct VpackHeader {
     pub wfc_rules_count: u32,
     pub vegetation_rule_count: u32,
     pub particle_effect_count: u32,
+    pub ui_screen_count: u32,
+    pub ui_style_count: u32,
+    pub ui_patch_count: u32,
+    pub ui_texture_count: u32,
+    pub ui_font_count: u32,
     pub ore_rule_count: u32,
     pub texture_width: u32,
     pub texture_height: u32,
@@ -241,6 +252,36 @@ pub struct VpackStructureProperties {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackUiScreen {
+    pub name: String,
+    pub json_source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackUiStyle {
+    pub name: String,
+    pub json_source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackUiPatch {
+    pub name: String,
+    pub json_source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackUiTexture {
+    pub name: String,
+    pub png_bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackUiFont {
+    pub name: String,
+    pub font_bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VpackVegetationRule {
     pub species_name: String,
     pub json_source: String,
@@ -330,6 +371,11 @@ pub struct VpackData {
     pub biome_properties: Vec<VpackBiomeProperties>,
     pub particle_effects: Vec<VpackParticleEffect>,
     pub structure_properties: Vec<VpackStructureProperties>,
+    pub ui_screens: Vec<VpackUiScreen>,
+    pub ui_styles: Vec<VpackUiStyle>,
+    pub ui_patches: Vec<VpackUiPatch>,
+    pub ui_textures: Vec<VpackUiTexture>,
+    pub ui_fonts: Vec<VpackUiFont>,
     pub cave_config_json: String,
     pub underground_biomes_json: String,
     pub ore_rules: Vec<VpackOreRule>,
@@ -668,6 +714,21 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             true,
         ),
+        VPCK_VERSION_V17 => (
+            VPACK_HEADER_BYTES_V17,
+            VPACK_SECTION_COUNT_V17,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+        ),
         _ => (
             VPACK_HEADER_BYTES,
             VPACK_SECTION_COUNT,
@@ -783,7 +844,19 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     } else {
         0
     };
-    let ore_rule_count = if declared_version >= VPCK_VERSION {
+    let (ui_screen_count, ui_style_count, ui_patch_count, ui_texture_count, ui_font_count) =
+        if version >= VPCK_VERSION_V17 {
+            (
+                cursor.read_u32()?,
+                cursor.read_u32()?,
+                cursor.read_u32()?,
+                cursor.read_u32()?,
+                cursor.read_u32()?,
+            )
+        } else {
+            (0, 0, 0, 0, 0)
+        };
+    let ore_rule_count = if version >= VPCK_VERSION {
         cursor.read_u32()?
     } else {
         0
@@ -856,6 +929,11 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         wfc_rules_count,
         vegetation_rule_count,
         particle_effect_count,
+        ui_screen_count,
+        ui_style_count,
+        ui_patch_count,
+        ui_texture_count,
+        ui_font_count,
         ore_rule_count,
         texture_width,
         texture_height,
@@ -897,6 +975,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         VPCK_VERSION_V14 => VPACK_HEADER_BYTES_V14,
         VPCK_VERSION_V15 => VPACK_HEADER_BYTES_V15,
         VPCK_VERSION_V16 => VPACK_HEADER_BYTES_V16,
+        VPCK_VERSION_V17 => VPACK_HEADER_BYTES_V17,
         _ => VPACK_HEADER_BYTES,
     };
     let biome_globals_bytes: u64 = if header.version < VPCK_VERSION_V5 {
@@ -1376,6 +1455,76 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         })
         .collect()
     };
+    let ui_screens = if header.version < VPCK_VERSION_V17 {
+        Vec::new()
+    } else {
+        decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::UiScreens),
+            (header.ui_screen_count as usize) * 2,
+        )?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| VpackUiScreen {
+            name: pair[0].clone(),
+            json_source: pair[1].clone(),
+        })
+        .collect()
+    };
+    let ui_styles = if header.version < VPCK_VERSION_V17 {
+        Vec::new()
+    } else {
+        decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::UiStyles),
+            (header.ui_style_count as usize) * 2,
+        )?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| VpackUiStyle {
+            name: pair[0].clone(),
+            json_source: pair[1].clone(),
+        })
+        .collect()
+    };
+    let ui_patches = if header.version < VPCK_VERSION_V17 {
+        Vec::new()
+    } else {
+        decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::UiPatches),
+            (header.ui_patch_count as usize) * 2,
+        )?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| VpackUiPatch {
+            name: pair[0].clone(),
+            json_source: pair[1].clone(),
+        })
+        .collect()
+    };
+    let ui_textures = if header.version < VPCK_VERSION_V17 {
+        Vec::new()
+    } else {
+        decode_binary_entries(
+            section_bytes(raw_bytes, &header, VpackSectionId::UiTextures),
+            header.ui_texture_count as usize,
+        )?
+        .into_iter()
+        .map(|(name, png_bytes)| VpackUiTexture { name, png_bytes })
+        .collect()
+    };
+    let ui_fonts = if header.version < VPCK_VERSION_V17 {
+        Vec::new()
+    } else {
+        decode_binary_entries(
+            section_bytes(raw_bytes, &header, VpackSectionId::UiFonts),
+            header.ui_font_count as usize,
+        )?
+        .into_iter()
+        .map(|(name, font_bytes)| VpackUiFont { name, font_bytes })
+        .collect()
+    };
     let cave_config_json = if header.version < VPCK_VERSION {
         String::new()
     } else {
@@ -1578,12 +1727,52 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         biome_properties,
         particle_effects,
         structure_properties,
+        ui_screens,
+        ui_styles,
+        ui_patches,
+        ui_textures,
+        ui_fonts,
         cave_config_json,
         underground_biomes_json,
         ore_rules,
         fluid_names,
         fluid_definitions,
     })
+}
+
+fn decode_binary_entries(
+    raw_bytes: &[u8],
+    count: usize,
+) -> Result<Vec<(String, Vec<u8>)>, VpackError> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut entries = Vec::with_capacity(count);
+    let mut offset = 0usize;
+    for _ in 0..count {
+        if offset + 4 > raw_bytes.len() {
+            return Err(VpackError::MalformedStringTable);
+        }
+        let name_len =
+            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += 4;
+        if offset + name_len + 4 > raw_bytes.len() {
+            return Err(VpackError::MalformedStringTable);
+        }
+        let name = String::from_utf8(raw_bytes[offset..offset + name_len].to_vec())
+            .map_err(|_| VpackError::InvalidUtf8)?;
+        offset += name_len;
+        let data_len =
+            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += 4;
+        if offset + data_len > raw_bytes.len() {
+            return Err(VpackError::MalformedStringTable);
+        }
+        let data = raw_bytes[offset..offset + data_len].to_vec();
+        offset += data_len;
+        entries.push((name, data));
+    }
+    Ok(entries)
 }
 
 fn decode_entity_prefabs_section(
@@ -1945,7 +2134,8 @@ mod tests {
 
     fn minimal_pack(version: u32, header_bytes: usize, section_count: usize) -> Vec<u8> {
         let count_fields = match version {
-            VPCK_VERSION => 37,
+            VPCK_VERSION => 42,
+            VPCK_VERSION_V17 => 41,
             VPCK_VERSION_V15 | VPCK_VERSION_V16 => 36,
             VPCK_VERSION_V13 | VPCK_VERSION_V14 => 35,
             _ => 34,
@@ -2000,7 +2190,7 @@ mod tests {
             counts[35] = 1;
         }
         if version >= VPCK_VERSION {
-            counts[36] = 1;
+            counts[41] = 1;
         }
 
         let mut body = Vec::new();
@@ -2032,7 +2222,7 @@ mod tests {
     #[test]
     fn decode_biome_properties_and_particle_effects_from_current_version() {
         let raw_bytes = minimal_pack(VPCK_VERSION, VPACK_HEADER_BYTES, VPACK_SECTION_COUNT);
-        let decoded = decode_vpack(&raw_bytes).expect("v17 deve decodificar");
+        let decoded = decode_vpack(&raw_bytes).expect("v18 deve decodificar");
         assert_eq!(decoded.biome_properties[0].name, "core:prado");
         assert_eq!(
             decoded.biome_properties[0].json_source,
@@ -2060,17 +2250,30 @@ mod tests {
     }
 
     #[test]
-    fn encode_and_decode_v17_roundtrip() {
+    fn decode_version_17_without_underground_worldgen_sections() {
+        let raw_bytes = minimal_pack(
+            VPCK_VERSION_V17,
+            VPACK_HEADER_BYTES_V17,
+            VPACK_SECTION_COUNT_V17,
+        );
+        let decoded = decode_vpack(&raw_bytes).expect("v17 deve continuar abrindo");
+        assert!(decoded.cave_config_json.is_empty());
+        assert!(decoded.underground_biomes_json.is_empty());
+        assert!(decoded.ore_rules.is_empty());
+    }
+
+    #[test]
+    fn encode_and_decode_v18_roundtrip() {
         let raw_bytes = minimal_pack(VPCK_VERSION, VPACK_HEADER_BYTES, VPACK_SECTION_COUNT);
-        let mut original = decode_vpack(&raw_bytes).expect("v17 base");
+        let mut original = decode_vpack(&raw_bytes).expect("v18 base");
         original.cave_config_json = r#"{"enabled":true,"world_floor":4}"#.to_owned();
         original.underground_biomes_json = r#"{"biomes":[]}"#.to_owned();
         original.ore_rules = vec![VpackOreRule {
             ore_name: "core:coal".to_owned(),
             json_source: r#"{"name":"core:coal","block":"core:air"}"#.to_owned(),
         }];
-        let encoded = encode_vpack(&original).expect("encode v17");
-        let decoded = decode_vpack(&encoded).expect("decode v17");
+        let encoded = encode_vpack(&original).expect("encode v18");
+        let decoded = decode_vpack(&encoded).expect("decode v18");
         assert_eq!(decoded.cave_config_json, original.cave_config_json);
         assert_eq!(
             decoded.underground_biomes_json,
@@ -2354,6 +2557,31 @@ pub fn encode_vpack(data: &VpackData) -> Result<Vec<u8>, VpackError> {
                 .map(|entry| (entry.name.as_str(), entry.json_source.as_str())),
         )
     };
+    let ui_screens_bytes = encode_pair_strings(
+        data.ui_screens
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.json_source.as_str())),
+    );
+    let ui_styles_bytes = encode_pair_strings(
+        data.ui_styles
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.json_source.as_str())),
+    );
+    let ui_patches_bytes = encode_pair_strings(
+        data.ui_patches
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.json_source.as_str())),
+    );
+    let ui_textures_bytes = encode_binary_entries(
+        data.ui_textures
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.png_bytes.as_slice())),
+    );
+    let ui_fonts_bytes = encode_binary_entries(
+        data.ui_fonts
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.font_bytes.as_slice())),
+    );
     let cave_config_bytes = data.cave_config_json.as_bytes();
     let underground_biomes_bytes = data.underground_biomes_json.as_bytes();
     let ore_rules_bytes = encode_pair_strings(
@@ -2416,6 +2644,11 @@ pub fn encode_vpack(data: &VpackData) -> Result<Vec<u8>, VpackError> {
         &biome_properties_bytes,
         &particle_effects_bytes,
         &structure_properties_bytes,
+        &ui_screens_bytes,
+        &ui_styles_bytes,
+        &ui_patches_bytes,
+        &ui_textures_bytes,
+        &ui_fonts_bytes,
         cave_config_bytes,
         underground_biomes_bytes,
         &ore_rules_bytes,
@@ -2483,6 +2716,11 @@ pub fn encode_vpack(data: &VpackData) -> Result<Vec<u8>, VpackError> {
         data.wfc_rules.len() as u32,
         data.vegetation_rules.len() as u32,
         data.particle_effects.len() as u32,
+        data.ui_screens.len() as u32,
+        data.ui_styles.len() as u32,
+        data.ui_patches.len() as u32,
+        data.ui_textures.len() as u32,
+        data.ui_fonts.len() as u32,
         data.ore_rules.len() as u32,
         data.texture_mip_chain.width,
         data.texture_mip_chain.height,
@@ -2529,6 +2767,17 @@ fn encode_pair_strings<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> V
         flattened.push(second);
     }
     encode_string_table(&flattened)
+}
+
+fn encode_binary_entries<'a>(entries: impl Iterator<Item = (&'a str, &'a [u8])>) -> Vec<u8> {
+    let mut output = Vec::new();
+    for (name, data) in entries {
+        output.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        output.extend_from_slice(name.as_bytes());
+        output.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        output.extend_from_slice(data);
+    }
+    output
 }
 
 fn encode_wasm_modules_section(modules: &[VpackWasmModule]) -> Result<Vec<u8>, VpackError> {

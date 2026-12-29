@@ -169,6 +169,11 @@ ResolvedPack :: struct {
 	structure_tags:                  [dynamic]vpack.VpackStringPair,
 	block_rules:                     [dynamic]vpack.VpackStringPair,
 	world_tickers:                   [dynamic]vpack.VpackStringPair,
+	ui_screens:                      [dynamic]vpack.VpackStringPair,
+	ui_styles:                       [dynamic]vpack.VpackStringPair,
+	ui_patches:                      [dynamic]vpack.VpackStringPair,
+	ui_textures:                     [dynamic]vpack.VpackBinaryEntry,
+	ui_fonts:                        [dynamic]vpack.VpackBinaryEntry,
 	block_id_order:                  [dynamic]int,
 	absent_block_ids:                map[u32]string,
 	fluid_id_order:                  [dynamic]string,
@@ -336,6 +341,31 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_vegetation(&resolved, mod_id, entry)
 			case .PARTICLE_JSON:
 				register_particle(&resolved, mod_id, entry)
+			case .UI_SCREEN_JSON:
+				append(&resolved.ui_screens, vpack.VpackStringPair{
+					key   = strings.clone(fmt.tprintf("%s:%s", mod_id, entry.path)),
+					value = strings.clone(string(entry.data)),
+				})
+			case .UI_STYLE_JSON:
+				append(&resolved.ui_styles, vpack.VpackStringPair{
+					key   = strings.clone(fmt.tprintf("%s:%s", mod_id, entry.path)),
+					value = strings.clone(string(entry.data)),
+				})
+			case .UI_PATCH_JSON:
+				append(&resolved.ui_patches, vpack.VpackStringPair{
+					key   = strings.clone(fmt.tprintf("%s:%s", mod_id, entry.path)),
+					value = strings.clone(string(entry.data)),
+				})
+			case .UI_TEXTURE_PNG:
+				append(&resolved.ui_textures, vpack.VpackBinaryEntry{
+					name = strings.clone(fmt.tprintf("%s:%s", mod_id, entry.path)),
+					data = slice.clone(entry.data),
+				})
+			case .UI_FONT:
+				append(&resolved.ui_fonts, vpack.VpackBinaryEntry{
+					name = strings.clone(fmt.tprintf("%s:%s", mod_id, entry.path)),
+					data = slice.clone(entry.data),
+				})
 			}
 		}
 		for entry in mod_entry.archive.entries {

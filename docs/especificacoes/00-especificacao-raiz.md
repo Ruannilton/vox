@@ -80,8 +80,8 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
   - **Fase 2 (CPU)**: `vox_vpack::vegetation` escolhe as vencedoras por `priority` e, no empate, por hash de semente, posição e espécie. O resultado não depende da ordem de carregamento.
   - **Aplicação**: `VegetationManager` (`voxel_vegetation.rs`), na `voxel_worker`. Chunk ainda não enviado recebe as plantas no stamp; chunk pronto recebe pela fila de edições E1, depois das edições do jogador. Nenhum chunk espera pela vegetação. Precedência: jogador, estruturas de bioma, estruturas de vegetação, blocos de vegetação. As plantas geradas não entram no save.
   - **LOD coarse**: chunk coarse gerado antes das árvores é marcado como sujo quando elas ficam prontas.
-- **Cavernas e vida subterrânea (`underground-life` / `underground-worldgen`, `.vpack` v17)**:
-  - **`.vmod` e `.vpack` v17**: `VmodEntryKind::OreJson = 23` (`ores/*.json`); `.vpack` v17 (`VPCK_VERSION = 17`, `VPACK_SECTION_COUNT = 55`, `VPACK_HEADER_BYTES = 1292`) com seções `52 = CaveConfig`, `53 = UndergroundBiomes`, `54 = OreRules` e `ore_rule_count` (decodificação retrocompatível v2–v16).
+- **Cavernas e vida subterrânea (`underground-life` / `underground-worldgen`, `.vpack` v18)**:
+  - **`.vmod` e `.vpack` v18**: `VmodEntryKind::OreJson = 28` (`ores/*.json`); `.vpack` v18 (`VPCK_VERSION = 18`, `VPACK_SECTION_COUNT = 60`, `VPACK_HEADER_BYTES = 1392`) com seções `57 = CaveConfig`, `58 = UndergroundBiomes`, `59 = OreRules` e `ore_rule_count` (decodificação retrocompatível v2–v17).
   - **Binding `52` (`UndergroundGlobals`, 128 B)**: concentra ponteiros BDA para `CaveConfigGpu`, `CaveLayerGpu`, `UndergroundClimateGpu`, `UndergroundBiomeGpu`, filtros de superfície e regras/tabelas de minérios sem alterar `BiomeGlobals` nem `BiomeDefinition`.
   - **Cavernas configuráveis (`worldgen.caves`)**: camadas `tunnel`, `cavern` e `fissure` com ruído/fractal/oitavas/warp 3D, limites de profundidade/altitude, entradas e guarda de água, além de integração opcional com grafos 3D (`Noise3D`, `DomainWarp3D`, opcodes `13`/`14`, entradas `WorldY`/`Depth`/`ColumnHeight` `8..=10`).
   - **Biomas subterrâneos 3D (`worldgen.underground_biomes`)**: clima 3D independente avaliado em grade `3×3×3` de 4 voxels com interpolação trilinear na GPU (`generate_voxels`) e na CPU (`BiomeLookup::cave_biome_at_column` / `atmosphere.rs`), modulando `cave_width_scale`, `carving` e `deep_block`.
@@ -137,8 +137,11 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 
 ## 8. UI GPU-Driven
 
-- `crates/vox-ui` não depende de `vox-engine`; integra via `UiSetup` e `UiRenderInfo`.
-- Host `egui` + `egui-winit` traduz comandos para `UIElement` (64 B) em SSBO ring, renderizado por mesh shader (`bin/ui.spv`) em um único draw por frame sem task shader e sem depth.
+- `crates/vox-ui` não depende de `vox-engine` (Regra 13); integra via `UiSetup`, `UiRenderInfo`, `UiBundle` e `UiDataStore`.
+- **Motor retido declarativo (`moddable-ui`)**: `UiRuntime` baseado em `taffy` (Flexbox/Grid), `cosmic-text` (shaping e rasterização UTF-8 sob demanda), `UiTextureAtlas` (`1024×1024` RGBA8 para sprites/9-slice), `text_atlas` (`1024×1024` R8 para glifos) e uploads via staging ring por `frames_in_flight` sem `device_wait_idle`. Coexiste em transição com `egui` (menu e seletor Tab).
+- **Formato em `.vmod`/`.vpack` v17 (`57` seções, header `1340 B`, retrocompatível v2–v16)**: `VmodEntryKind 23..27` e seções `52..56` (`UI_SCREENS`, `UI_STYLES`, `UI_PATCHES`, `UI_TEXTURES`, `UI_FONTS`). Mods adicionam, modificam ou removem elementos via âncoras (`slot:<nome>`) e patches (`append`, `prepend`, `insert_before`, `insert_after`, `modify`, `replace`, `remove`).
+- **Leitura de dados e ações (`ui_bridge.rs`, `vox:ui_action`)**: `UiDataStore` reativo + `ComponentReflectionCatalog` lendo componentes ECS nativos e dinâmicos (`vox_reflect`) via `ecs.player.*`, `ecs.target.*` e `ecs.context.*`; botões/ações emitem `UiActionMessage` (40 B, `MESSAGE_UI_ACTION`) no `DynamicMessageBus`.
+- **Renderização GPU-driven**: `UiElement` (64 B) em SSBO ring, renderizado por mesh shader (`bin/ui.spv`) em um único draw por frame sem task shader e sem depth, com bindings `0 = SSBO`, `1 = egui atlas`, `2 = icon_array`, `3 = ui_atlas`, `4 = text_atlas` e flags para sprites UI, glifos, borda SDF, gradientes linear V/H e sombra suave SDF.
 
 ---
 

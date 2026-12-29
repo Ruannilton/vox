@@ -15,10 +15,13 @@ use crate::world_conditions::WorldConditionCatalog;
 
 pub const TARGET_HIGHLIGHT_TINT: f32 = 1.4;
 pub const GAMEPLAY_REACH_DISTANCE: f32 = 12.0;
+pub const HOTBAR_SLOT_COUNT: usize = 10;
 
 #[derive(Clone, Debug, Default)]
 pub struct GameplayManager {
     pub target: PhysicsRayHit,
+    pub hotbar_slots: [u32; HOTBAR_SLOT_COUNT],
+    pub active_hotbar_slot: usize,
     pub selected_block: u32,
     pub selected_mob_species: u16,
     pub last_placement_allowed: bool,
@@ -36,17 +39,44 @@ pub struct GameplayManager {
 impl GameplayManager {
     pub fn new() -> Self {
         Self {
-            selected_block: 1,
+            hotbar_slots: [0; HOTBAR_SLOT_COUNT],
+            active_hotbar_slot: 0,
+            selected_block: 0,
             selected_mob_species: crate::mob::MOB_SPECIES_HERBIVORE_ID,
             last_placement_allowed: true,
             ..Default::default()
         }
     }
 
+    pub fn select_hotbar_slot(&mut self, slot_index: usize) {
+        if slot_index >= HOTBAR_SLOT_COUNT {
+            return;
+        }
+        self.active_hotbar_slot = slot_index;
+        self.selected_block = self.hotbar_slots[slot_index];
+    }
+
+    pub fn set_hotbar_slot(&mut self, slot_index: usize, block_id: u32) {
+        if slot_index >= HOTBAR_SLOT_COUNT {
+            return;
+        }
+        self.hotbar_slots[slot_index] = block_id;
+        if slot_index == self.active_hotbar_slot {
+            self.selected_block = block_id;
+        }
+    }
+
+    pub fn cycle_hotbar_slot(&mut self, direction: i32) {
+        let next = (self.active_hotbar_slot as i32 + direction)
+            .rem_euclid(HOTBAR_SLOT_COUNT as i32) as usize;
+        self.select_hotbar_slot(next);
+    }
+
     pub fn set_selected_block(&mut self, block_id: u32) {
         if block_id == 0 {
             return;
         }
+        self.hotbar_slots[self.active_hotbar_slot] = block_id;
         self.selected_block = block_id;
     }
 
@@ -175,13 +205,8 @@ impl GameplayManager {
         }
     }
 
-    pub fn cycle_selected_block(&mut self, assets: &VoxelAssets, direction: i32) {
-        let block_names = if assets.loaded {
-            assets.block_names.as_slice()
-        } else {
-            &[]
-        };
-        self.selected_block = cycled_block(block_names, self.selected_block, direction);
+    pub fn cycle_selected_block(&mut self, _assets: &VoxelAssets, direction: i32) {
+        self.cycle_hotbar_slot(direction);
     }
 
     pub fn mouse_press_at_body(
@@ -224,6 +249,10 @@ impl GameplayManager {
     ) {
         if button_index == 0 {
             let _zone = vox_tracy::zone_span("gameplay_place_block");
+            if self.selected_block == 0 {
+                self.stats_noop += 1;
+                return;
+            }
             let hit = self.target;
             let zero_normal = hit.normal == [0, 0, 0];
             if hit.result != PhysicsRayResult::Hit || zero_normal {
@@ -373,6 +402,7 @@ pub fn gameplay_aabb_intersects_voxel(
     true
 }
 
+#[cfg(test)]
 fn cycled_block(block_names: &[String], selected_block: u32, direction: i32) -> u32 {
     let available: Vec<u32> = block_names
         .iter()

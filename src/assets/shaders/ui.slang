@@ -1,8 +1,14 @@
 static const uint ELEMENTS_PER_GROUP = 32;
-// bit 0 = amostra atlas R8 | bit 1 = triangulo arbitrario (pos_size=xy0/xy1, uv_rect.xy=xy2, reserved=a0|a1<<8|a2<<16) | bit 2 = icone RGBA8 Texture2DArray (reserved=layer)
+// bit 0 = atlas R8 legado | bit 1 = triangulo arbitrario | bit 2 = icone RGBA8 Texture2DArray | bit 3 = atlas RGBA8 UI | bit 4 = atlas R8 texto | bit 5 = borda SDF | bit 6 = gradiente vertical | bit 7 = gradiente horizontal | bit 8 = sombra suave SDF
 static const uint FLAG_TEXTURED      = 1u;
 static const uint FLAG_TRIANGLE      = 2u;
 static const uint FLAG_ICON_ARRAY    = 4u;
+static const uint FLAG_UI_ATLAS      = 8u;
+static const uint FLAG_TEXT_ATLAS    = 16u;
+static const uint FLAG_BORDER        = 32u;
+static const uint FLAG_GRADIENT_V    = 64u;
+static const uint FLAG_GRADIENT_H    = 128u;
+static const uint FLAG_SOFT_SHADOW   = 256u;
 
 struct UIElement
 {
@@ -26,6 +32,8 @@ struct PushConstants
 [[vk::binding(0, 0)]] StructuredBuffer<UIElement>   elements;
 [[vk::binding(1, 0)]] Sampler2D                     atlas;
 [[vk::binding(2, 0)]] Sampler2DArray                icon_array;
+[[vk::binding(3, 0)]] Sampler2D                     ui_atlas;
+[[vk::binding(4, 0)]] Sampler2D                     text_atlas;
 
 struct VertexOut
 {
@@ -123,6 +131,15 @@ float sd_rounded_box(float2 p, float2 half_size, float r)
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+float4 unpack_rgba8(uint packed)
+{
+    return float4(
+        float((packed >>  0) & 0xFFu),
+        float((packed >>  8) & 0xFFu),
+        float((packed >> 16) & 0xFFu),
+        float((packed >> 24) & 0xFFu)) / 255.0;
+}
+
 [shader("fragment")]
 float4 frag_main(VertexOut v) : SV_Target0
 {
@@ -133,14 +150,21 @@ float4 frag_main(VertexOut v) : SV_Target0
         p.x >= e.clip_rect.z || p.y >= e.clip_rect.w)
         discard;
 
-    float4 c = float4(
-        float((e.color >>  0) & 0xFF),
-        float((e.color >>  8) & 0xFF),
-        float((e.color >> 16) & 0xFF),
-        float((e.color >> 24) & 0xFF)) / 255.0;
+    float4 c = unpack_rgba8(e.color);
 
     if (pc.target_srgb != 0)
         c.rgb = srgb_to_linear(c.rgb);
+
+    if ((e.flags & (FLAG_GRADIENT_V | FLAG_GRADIENT_H)) != 0)
+    {
+        float4 c_end = unpack_rgba8(e.reserved);
+        if (pc.target_srgb != 0)
+            c_end.rgb = srgb_to_linear(c_end.rgb);
+        float2 size = max(e.pos_size.zw, float2(1.0, 1.0));
+        float2 unit_uv = saturate(v.local / size + 0.5);
+        float t = ((e.flags & FLAG_GRADIENT_H) != 0) ? unit_uv.x : unit_uv.y;
+        c = lerp(c, c_end, t);
+    }
 
     if ((e.flags & FLAG_ICON_ARRAY) != 0)
     {
@@ -148,6 +172,21 @@ float4 frag_main(VertexOut v) : SV_Target0
         if (pc.target_srgb != 0)
             texel.rgb = srgb_to_linear(texel.rgb);
         return float4(c.rgb * texel.rgb, c.a * texel.a);
+    }
+
+    if ((e.flags & FLAG_UI_ATLAS) != 0)
+    {
+        float4 texel = ui_atlas.SampleLevel(v.uv, 0);
+        if (pc.target_srgb != 0)
+            texel.rgb = srgb_to_linear(texel.rgb);
+        float coverage = 1.0;
+        if (e.corner_radius > 0.0)
+        {
+            float2 half_size = e.pos_size.zw * 0.5;
+            float  r = min(e.corner_radius, min(half_size.x, half_size.y));
+            coverage *= saturate(0.5 - sd_rounded_box(v.local, half_size, r));
+        }
+        return float4(c.rgb * texel.rgb, c.a * texel.a * coverage);
     }
 
     float coverage = 1.0;
@@ -161,7 +200,28 @@ float4 frag_main(VertexOut v) : SV_Target0
         if ((e.flags & FLAG_TEXTURED) != 0)
             coverage *= atlas.SampleLevel(v.uv, 0).r;
 
-        if (e.corner_radius > 0.0)
+        if ((e.flags & FLAG_TEXT_ATLAS) != 0)
+            coverage *= text_atlas.SampleLevel(v.uv, 0).r;
+
+        if ((e.flags & FLAG_SOFT_SHADOW) != 0)
+        {
+            float blur = float(e.reserved & 0xFFFFu) / 16.0;
+            float2 half_size = max(e.pos_size.zw * 0.5 - blur, float2(0.0, 0.0));
+            float r = min(e.corner_radius, min(half_size.x, half_size.y));
+            float d = sd_rounded_box(v.local, half_size, r);
+            coverage *= saturate(0.5 - d / max(blur, 1.0));
+        }
+        else if ((e.flags & FLAG_BORDER) != 0)
+        {
+            float border_width = float(e.reserved & 0xFFFFu) / 16.0;
+            float2 half_size = e.pos_size.zw * 0.5;
+            float r = min(e.corner_radius, min(half_size.x, half_size.y));
+            float d = sd_rounded_box(v.local, half_size, r);
+            float outer = saturate(0.5 - d);
+            float inner = saturate(0.5 - (d + border_width));
+            coverage *= saturate(outer - inner);
+        }
+        else if (e.corner_radius > 0.0)
         {
             float2 half_size = e.pos_size.zw * 0.5;
             float  r = min(e.corner_radius, min(half_size.x, half_size.y));

@@ -931,6 +931,11 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
                     project.ecs_systems.push(sys);
                 }
             }
+            VmodEntryKind::UiScreenJson
+            | VmodEntryKind::UiStyleJson
+            | VmodEntryKind::UiPatchJson
+            | VmodEntryKind::UiTexturePng
+            | VmodEntryKind::UiFont => {}
         }
     }
 

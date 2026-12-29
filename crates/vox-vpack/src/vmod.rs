@@ -36,7 +36,12 @@ pub enum VmodEntryKind {
     FluidJson = 20,
     VegetationJson = 21,
     ParticleJson = 22,
-    OreJson = 23,
+    UiScreenJson = 23,
+    UiStyleJson = 24,
+    UiPatchJson = 25,
+    UiTexturePng = 26,
+    UiFont = 27,
+    OreJson = 28,
 }
 
 impl VmodEntryKind {
@@ -65,7 +70,12 @@ impl VmodEntryKind {
             20 => Some(Self::FluidJson),
             21 => Some(Self::VegetationJson),
             22 => Some(Self::ParticleJson),
-            23 => Some(Self::OreJson),
+            23 => Some(Self::UiScreenJson),
+            24 => Some(Self::UiStyleJson),
+            25 => Some(Self::UiPatchJson),
+            26 => Some(Self::UiTexturePng),
+            27 => Some(Self::UiFont),
+            28 => Some(Self::OreJson),
             _ => None,
         }
     }

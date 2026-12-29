@@ -89,6 +89,11 @@ fn content_label(kind: VmodEntryKind) -> &'static str {
         VmodEntryKind::FluidJson => "Fluidos",
         VmodEntryKind::VegetationJson => "Vegetação",
         VmodEntryKind::ParticleJson => "Partículas",
+        VmodEntryKind::UiScreenJson => "Telas de interface",
+        VmodEntryKind::UiStyleJson => "Estilos de interface",
+        VmodEntryKind::UiPatchJson => "Patches de interface",
+        VmodEntryKind::UiTexturePng => "Texturas de interface",
+        VmodEntryKind::UiFont => "Fontes de interface",
         VmodEntryKind::OreJson => "Minérios",
     }
 }

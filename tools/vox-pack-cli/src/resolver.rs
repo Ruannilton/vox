@@ -124,6 +124,12 @@ pub(crate) struct StringPair {
     pub(crate) value: String,
 }
 
+#[derive(Clone)]
+pub(crate) struct BinaryEntry {
+    pub(crate) name: String,
+    pub(crate) data: Vec<u8>,
+}
+
 pub(crate) struct ResolvedPack {
     pub(crate) mods: Vec<(String, String)>,
     pub(crate) worldgen: BiomeGlobals,
@@ -171,6 +177,11 @@ pub(crate) struct ResolvedPack {
     pub(crate) structure_tags: Vec<StringPair>,
     pub(crate) block_rules: Vec<StringPair>,
     pub(crate) world_tickers: Vec<StringPair>,
+    pub(crate) ui_screens: Vec<StringPair>,
+    pub(crate) ui_styles: Vec<StringPair>,
+    pub(crate) ui_patches: Vec<StringPair>,
+    pub(crate) ui_textures: Vec<BinaryEntry>,
+    pub(crate) ui_fonts: Vec<BinaryEntry>,
     pub(crate) block_id_order: Vec<i32>,
     pub(crate) absent_block_ids: BTreeMap<u32, String>,
     pub(crate) fluid_id_order: Vec<String>,
@@ -299,6 +310,11 @@ pub(crate) fn resolve_mods(
         structure_tags: Vec::new(),
         block_rules: Vec::new(),
         world_tickers: Vec::new(),
+        ui_screens: Vec::new(),
+        ui_styles: Vec::new(),
+        ui_patches: Vec::new(),
+        ui_textures: Vec::new(),
+        ui_fonts: Vec::new(),
         block_id_order: Vec::new(),
         absent_block_ids: BTreeMap::new(),
         fluid_id_order: Vec::new(),
@@ -387,6 +403,36 @@ pub(crate) fn resolve_mods(
                 VmodEntryKind::VegetationJson => register_vegetation(&mut resolved, mod_id, entry)?,
                 VmodEntryKind::OreJson => register_ore(&mut resolved, mod_id, entry)?,
                 VmodEntryKind::ParticleJson => register_particle(&mut resolved, mod_id, entry)?,
+                VmodEntryKind::UiScreenJson => {
+                    resolved.ui_screens.push(StringPair {
+                        key: format!("{mod_id}:{}", entry.path),
+                        value: String::from_utf8_lossy(&entry.data).into_owned(),
+                    });
+                }
+                VmodEntryKind::UiStyleJson => {
+                    resolved.ui_styles.push(StringPair {
+                        key: format!("{mod_id}:{}", entry.path),
+                        value: String::from_utf8_lossy(&entry.data).into_owned(),
+                    });
+                }
+                VmodEntryKind::UiPatchJson => {
+                    resolved.ui_patches.push(StringPair {
+                        key: format!("{mod_id}:{}", entry.path),
+                        value: String::from_utf8_lossy(&entry.data).into_owned(),
+                    });
+                }
+                VmodEntryKind::UiTexturePng => {
+                    resolved.ui_textures.push(BinaryEntry {
+                        name: format!("{mod_id}:{}", entry.path),
+                        data: entry.data.clone(),
+                    });
+                }
+                VmodEntryKind::UiFont => {
+                    resolved.ui_fonts.push(BinaryEntry {
+                        name: format!("{mod_id}:{}", entry.path),
+                        data: entry.data.clone(),
+                    });
+                }
                 _ => {}
             }
         }

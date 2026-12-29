@@ -8,7 +8,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Branch**: `antigravity/underground-worldgen`
 - **Atualizado em**: 2026-12-28 23:12
 - **Próximo passo**: `UGW-17` (validação no CI/CD do GitHub e captura Tracy/VUIDs)
-- **Bloqueios e achados**: planejado sobre a arquitetura de `origin/main` (`.vpack` v16, 52 seções, header 1240 B, ferramentas de empacotamento em Rust). As alterações locais pré-existentes em `docs/tracking/backlog.md`, `mods/core/ecs/core.wasm` e `crates/vox-engine/cache/wasm/*.cwasm` foram mantidas intactas e fora dos commits. Builds e testes locais de `UGW-04` em diante foram pulados por instrução do usuário (validação pelo CI/CD do GitHub). Colisão conhecida: `.vpack` v17 (`55` seções, header `1292 B`, seções `52..=54`, `VmodEntryKind::OreJson = 23`) colide com a branch não mergeada `antigravity/moddable-ui` (`VmodEntryKind 23..=27`, seções `52..=56`); quem integrar a segunda branch na `main` deve subir para v18 e realocar os IDs.
+- **Bloqueios e achados**: planejado sobre a arquitetura de `origin/main` (`.vpack` v16, 52 seções, header 1240 B, ferramentas de empacotamento em Rust). As alterações locais pré-existentes em `docs/tracking/backlog.md`, `mods/core/ecs/core.wasm` e `crates/vox-engine/cache/wasm/*.cwasm` foram mantidas intactas e fora dos commits. Builds e testes locais de `UGW-04` em diante foram pulados por instrução do usuário (validação pelo CI/CD do GitHub). Conflito com `antigravity/moddable-ui` (`.vpack` v17, `VmodEntryKind 23..=27`, seções `52..=56`) resolvido ao integrar `origin/main`: `underground-worldgen` foi promovida para `.vpack` v18 (`60` seções, header `1392 B`, seções `57..=59`, `VmodEntryKind::OreJson = 28`).
 
 ## Regras de Execução
 
@@ -45,10 +45,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: criar `crates/vox-vpack/src/caves.rs` (schema `worldgen.caves`, defaults retrocompatíveis, compilação GPU e `evaluate_cave_carve_cpu`), `crates/vox-vpack/src/underground.rs` (schema `worldgen.underground_biomes` + campos subterrâneos de bioma, grade trilinear de 4 voxels e `evaluate_underground_biome_cpu`) e `crates/vox-vpack/src/ores.rs` (schema `ores/*.json`, validação completa, compilação ordenada por prioridade e `evaluate_chunk_ores_cpu`), além das structs POD GPU em `types.rs` com asserts de tamanho/offset.
   - **Validação**: `vox test caves` + `vox test underground` + `vox test ores` + `vox test binary_struct_layouts_match_vpack_abi` verdes.
 
-- [x] **UGW-05 — Evoluir `.vmod` (`OreJson`) e `.vpack` para v17 em `crates/vox-vpack`**
+- [x] **UGW-05 — Evoluir `.vmod` (`OreJson`) e `.vpack` para v18 em `crates/vox-vpack`**
   - **Depende de**: `UGW-04`
-  - **Escopo**: adicionar `VmodEntryKind::OreJson = 23` em `crates/vox-vpack/src/vmod.rs`; evoluir `crates/vox-vpack/src/types.rs` e `format.rs` para `VPCK_VERSION = 17`, `VPACK_SECTION_COUNT = 55`, `VPACK_HEADER_BYTES = 1292` (seções `52 = CaveConfig`, `53 = UndergroundBiomes`, `54 = OreRules` e `ore_rule_count`), preservando decodificação retrocompatível de v2–v16 sem alterar `BiomeGlobals` nem `BiomeDefinition`.
-  - **Validação**: `vox test vmod` + `vox test format` verdes (incluindo roundtrip v17 e leitura de pacote v16 existente).
+  - **Escopo**: adicionar `VmodEntryKind::OreJson = 28` em `crates/vox-vpack/src/vmod.rs`; evoluir `crates/vox-vpack/src/types.rs` e `format.rs` para `VPCK_VERSION = 18`, `VPACK_SECTION_COUNT = 60`, `VPACK_HEADER_BYTES = 1392` (seções `57 = CaveConfig`, `58 = UndergroundBiomes`, `59 = OreRules` e `ore_rule_count`), preservando decodificação retrocompatível de v2–v17 sem alterar `BiomeGlobals` nem `BiomeDefinition`.
+  - **Validação**: `vox test vmod` + `vox test format` verdes (incluindo roundtrip v18 e leitura de pacote v16/v17 existente).
 
 - [x] **UGW-06 — Integrar cavernas, biomas subterrâneos e minérios em `vox-mod-cli` e `vox-pack-cli`**
   - **Depende de**: `UGW-05`

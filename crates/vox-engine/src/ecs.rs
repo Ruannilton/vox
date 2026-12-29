@@ -388,6 +388,7 @@ impl EcsWorld {
         world.insert_resource(crate::spatial_index::SpatialEntityGrid::default());
         world.insert_resource(crate::world_conditions::WorldConditionCatalog::default());
         world.insert_resource(crate::chunk_ticker::ChunkTickerRegistry::default());
+        world.insert_resource(crate::wasm_ecs_runtime::ComponentReflectionCatalog::with_native_schemas());
         world.insert_resource(crate::voxel_explosion::ExplosionWavefrontQueue::default());
         world.insert_resource(crate::voxel_multiblock::BudgetedBfsQueue::default());
         world.insert_resource(crate::flora_tickers::NativeTickerCatalog::default());
@@ -665,6 +666,11 @@ impl EcsWorld {
                         self.world.trigger(SpawnMobAction);
                     }
                     GLFW_KEY_TAB => actions.toggle_selector_modal = true,
+                    key_code if !ui_capture_keyboard => {
+                        if let Some(slot_index) = hotbar_slot_for_key(key_code) {
+                            self.select_hotbar_slot(slot_index);
+                        }
+                    }
                     _ => {}
                 },
                 (EventType::KeyRelease, EventPayload::Key(key)) => {
@@ -878,6 +884,12 @@ impl EcsWorld {
             .remove_resource::<WasmEcsManager>()
             .unwrap_or_default();
         for module in &assets.ecs_wasm_modules {
+            if let Some(mut catalog) = self
+                .world
+                .get_resource_mut::<crate::wasm_ecs_runtime::ComponentReflectionCatalog>()
+            {
+                catalog.register_from_wasm(&module.wasm_bytes);
+            }
             if let Err(error) = manager.load_and_schedule_module(
                 &mut self.world,
                 &mut self.fixed_schedule,
@@ -1743,6 +1755,42 @@ impl EcsWorld {
             .selected_block
     }
 
+    pub fn hotbar_slots(&self) -> [u32; crate::gameplay::HOTBAR_SLOT_COUNT] {
+        self.world
+            .resource::<GameplayState>()
+            .manager
+            .hotbar_slots
+    }
+
+    pub fn active_hotbar_slot(&self) -> usize {
+        self.world
+            .resource::<GameplayState>()
+            .manager
+            .active_hotbar_slot
+    }
+
+    pub fn select_hotbar_slot(&mut self, slot_index: usize) {
+        let selected_block = {
+            let mut gameplay = self.world.resource_mut::<GameplayState>();
+            gameplay.manager.select_hotbar_slot(slot_index);
+            gameplay.manager.selected_block
+        };
+        self.world
+            .resource_mut::<InterpolatedRenderPose>()
+            .selected_block = selected_block;
+    }
+
+    pub fn set_hotbar_slot(&mut self, slot_index: usize, block_id: u32) {
+        let selected_block = {
+            let mut gameplay = self.world.resource_mut::<GameplayState>();
+            gameplay.manager.set_hotbar_slot(slot_index, block_id);
+            gameplay.manager.selected_block
+        };
+        self.world
+            .resource_mut::<InterpolatedRenderPose>()
+            .selected_block = selected_block;
+    }
+
     pub fn set_selected_block(&mut self, block_id: u32) {
         if block_id == 0 {
             return;
@@ -1754,6 +1802,51 @@ impl EcsWorld {
         self.world
             .resource_mut::<InterpolatedRenderPose>()
             .selected_block = block_id;
+    }
+
+    pub fn targeted_voxel(&self) -> Option<([i32; 3], u32)> {
+        let gameplay_state = self.world.get_resource::<GameplayState>()?;
+        if gameplay_state.manager.target.result == crate::physics::PhysicsRayResult::Hit {
+            Some((
+                gameplay_state.manager.target.voxel,
+                gameplay_state.manager.target.block_id.into(),
+            ))
+        } else {
+            None
+        }
+    }
+
+    pub fn targeted_voxel_entity_bits(&self) -> Option<u64> {
+        let (coord, _) = self.targeted_voxel()?;
+        let index = self
+            .world
+            .get_resource::<crate::stateful_voxel::VoxelEntityIndex>()?;
+        index.get(coord).map(Entity::to_bits)
+    }
+
+    pub fn emit_ui_action_message(
+        &mut self,
+        screen_id: &str,
+        action: &str,
+        target_entity: u64,
+        int_param: i64,
+        float_param: f32,
+    ) {
+        let payload = vox_mod_abi::UiActionMessage {
+            action_hash: vox_mod_abi::ui_hash_name(action),
+            screen_hash: vox_mod_abi::ui_hash_name(screen_id),
+            target_entity,
+            int_param,
+            float_param,
+            flags: 0,
+        };
+        if let Some(mut bus) = self
+            .world
+            .get_resource_mut::<crate::wasm_ecs_runtime::DynamicMessageBus>()
+            && let Some(handle) = bus.handle_by_name(vox_mod_abi::MESSAGE_UI_ACTION)
+        {
+            bus.push_next(handle, bytemuck::bytes_of(&payload));
+        }
     }
 
     pub fn selected_mob_species(&self) -> u16 {
@@ -2410,6 +2503,16 @@ pub fn emit_neighbor_changed_for_edit(
     let mut bus = world.resource_mut::<DynamicMessageBus>();
     for payload in payloads {
         bus.push_current(neighbor_handle, bytemuck::bytes_of(&payload));
+    }
+}
+
+fn hotbar_slot_for_key(key_code: i32) -> Option<usize> {
+    match key_code {
+        49..=57 => Some((key_code - 49) as usize),
+        48 => Some(9),
+        321..=329 => Some((key_code - 321) as usize),
+        320 => Some(9),
+        _ => None,
     }
 }
 
