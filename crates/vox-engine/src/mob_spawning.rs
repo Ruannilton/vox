@@ -54,7 +54,7 @@ struct SpawnWorldView<'a> {
 }
 
 #[derive(bevy_ecs::system::SystemParam)]
-struct MobSpawningResources<'w> {
+pub(crate) struct MobSpawningResources<'w> {
     clock: Res<'w, SimulationClock>,
     world_clock: Res<'w, WorldClock>,
     spawn_catalog: Res<'w, MobSpawnCatalog>,

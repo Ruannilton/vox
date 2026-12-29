@@ -389,7 +389,7 @@ pub(crate) fn mob_growth_system(
 }
 
 #[derive(bevy_ecs::system::SystemParam)]
-struct MobReproductionResources<'w> {
+pub(crate) struct MobReproductionResources<'w> {
     clock: Res<'w, SimulationClock>,
     catalog: Res<'w, MobSpeciesCatalog>,
     spawner: Res<'w, MobSpawnerState>,

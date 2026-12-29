@@ -114,7 +114,7 @@ type UtilityAiMobQuery<'w, 's> = Query<
 >;
 
 #[derive(bevy_ecs::system::SystemParam)]
-struct UtilityAiResources<'w> {
+pub(crate) struct UtilityAiResources<'w> {
     clock: Res<'w, SimulationClock>,
     world_clock: Option<Res<'w, WorldClock>>,
     catalog: Res<'w, MobSpeciesCatalog>,

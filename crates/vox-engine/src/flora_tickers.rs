@@ -717,7 +717,7 @@ impl NativeTickerCatalog {
 }
 
 #[derive(SystemParam)]
-struct FloraTickerResources<'w> {
+pub(crate) struct FloraTickerResources<'w> {
     clock: Res<'w, SimulationClock>,
     catalog: ResMut<'w, NativeTickerCatalog>,
     conditions: Res<'w, WorldConditionCatalog>,
