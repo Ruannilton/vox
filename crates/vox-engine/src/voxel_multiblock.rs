@@ -740,7 +740,7 @@ impl MultiblockRegistry {
             for module in modules {
                 match runtime.compile_handler(&module.handler_name, &module.wasm_bytes) {
                     Ok(handler) => {
-                        compiled_handlers.push((module.handler_name.clone(), handler));
+                        compiled_handlers.push((module.handler_name.as_str(), handler));
                     }
                     Err(error) => {
                         tracing::error!(
@@ -754,7 +754,7 @@ impl MultiblockRegistry {
         }
         let registered_count = compiled_handlers.len();
         for (handler_name, handler) in compiled_handlers {
-            self.register_handler(&handler_name, StructureHandler::Wasm(handler));
+            self.register_handler(handler_name, StructureHandler::Wasm(handler));
         }
         registered_count
     }
@@ -1266,7 +1266,8 @@ impl MultiblockRegistry {
         let mut seen = HashSet::new();
         let mut missing = Vec::new();
         for &coord in chunk_coords {
-            for tier in self.active_tiers.clone() {
+            for tier_index in 0..self.active_tiers.len() {
+                let tier = self.active_tiers[tier_index];
                 let margin = match tier {
                     StructureTier::Standard | StructureTier::Vegetation => 0,
                     StructureTier::Large => standard_margin,
