@@ -9,10 +9,18 @@ use crate::voxel_mirror::VoxelEditRequest;
 use crate::voxel_types::{
     CHUNK_SIZE, ChunkCoordinate, EDIT_RESULT_APPLIED, EDIT_RESULT_CODE_MASK,
     EDIT_RESULT_FLAG_CHUNK_EMPTY, EDIT_RESULT_NOOP, EditChunkJob, MAX_EDIT_JOBS_PER_FLUSH,
-    MAX_EDITS_PER_CHUNK_PER_FLUSH, MAX_EDITS_PER_FLUSH, pack_voxel_edit,
+    MAX_EDITS_PER_CHUNK_PER_FLUSH, MAX_EDITS_PER_FLUSH, SURFACE_CACHE_MAX_DIRTY_SPHERES,
+    pack_voxel_edit,
 };
 
 pub const EDIT_FLUSH_INTERVAL_MS: f64 = 100.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EditLightingImpact {
+    pub job_count: u32,
+    pub dirty_spheres: Vec<([f32; 3], f32)>,
+    pub major_edit_centers: Vec<[f32; 3]>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditChunkTarget {
@@ -242,6 +250,73 @@ impl EditManager {
                     })
             })
             .collect()
+    }
+
+    pub fn staged_lighting_impact(
+        &self,
+        frame_index: u32,
+        frames_in_flight: u32,
+    ) -> EditLightingImpact {
+        let frame_slot = (frame_index % frames_in_flight) as usize;
+        if self.ring_counts[frame_slot].edit_count > 0 || self.staged_edits.is_empty() {
+            return EditLightingImpact::default();
+        }
+        let mut impact = EditLightingImpact::default();
+        for (job, meta) in self.staged_jobs.iter().zip(&self.staged_job_metas) {
+            if meta.is_vegetation || job.edit_count == 0 {
+                continue;
+            }
+            let first = job.first_edit as usize;
+            let end = first + job.edit_count as usize;
+            let mut min_world = [i32::MAX; 3];
+            let mut max_world = [i32::MIN; 3];
+            let mut has_major_cause = false;
+            for offset in first..end {
+                let packed_edit = self.staged_edits[offset];
+                let voxel_index = packed_edit & 0x7FFF;
+                let local_x = (voxel_index & 31) as i32;
+                let local_z = ((voxel_index >> 5) & 31) as i32;
+                let local_y = ((voxel_index >> 10) & 31) as i32;
+                let world_x = meta.coordinate[0] * CHUNK_SIZE + local_x;
+                let world_y = meta.coordinate[1] * CHUNK_SIZE + local_y;
+                let world_z = meta.coordinate[2] * CHUNK_SIZE + local_z;
+                min_world[0] = min_world[0].min(world_x);
+                min_world[1] = min_world[1].min(world_y);
+                min_world[2] = min_world[2].min(world_z);
+                max_world[0] = max_world[0].max(world_x);
+                max_world[1] = max_world[1].max(world_y);
+                max_world[2] = max_world[2].max(world_z);
+                let cause = self
+                    .staged_edit_causes
+                    .get(offset)
+                    .copied()
+                    .unwrap_or(vox_mod_abi::EDIT_CAUSE_UNKNOWN);
+                if !matches!(
+                    cause,
+                    vox_mod_abi::EDIT_CAUSE_GROWTH
+                        | vox_mod_abi::EDIT_CAUSE_SPREAD
+                        | vox_mod_abi::EDIT_CAUSE_TICKER
+                ) {
+                    has_major_cause = true;
+                }
+            }
+            let center = [
+                (min_world[0] + max_world[0] + 1) as f32 * 0.5,
+                (min_world[1] + max_world[1] + 1) as f32 * 0.5,
+                (min_world[2] + max_world[2] + 1) as f32 * 0.5,
+            ];
+            let half_dx = (max_world[0] - min_world[0] + 1) as f32 * 0.5;
+            let half_dy = (max_world[1] - min_world[1] + 1) as f32 * 0.5;
+            let half_dz = (max_world[2] - min_world[2] + 1) as f32 * 0.5;
+            let half_extent = (half_dx * half_dx + half_dy * half_dy + half_dz * half_dz).sqrt();
+            if impact.dirty_spheres.len() < SURFACE_CACHE_MAX_DIRTY_SPHERES {
+                impact.dirty_spheres.push((center, half_extent + 8.0));
+            }
+            if has_major_cause {
+                impact.major_edit_centers.push(center);
+            }
+        }
+        impact
     }
 
     pub fn write_ring(
@@ -914,5 +989,29 @@ mod tests {
         let dirty = manager.stage_vegetation(ready_target, |_, _| false, |_, _| {});
         assert!(dirty.is_empty());
         assert!(!manager.has_unresolved_edits_for([0, 0, 0]));
+    }
+
+    #[test]
+    fn staged_lighting_impact_classifies_edit_causes() {
+        let mut manager = EditManager::new();
+        manager.enqueue_with_cause([1, 2, 3], 4, vox_mod_abi::EDIT_CAUSE_GROWTH);
+        manager.stage_flush(ready_target, |_, _, _, _| {});
+        let growth_impact = manager.staged_lighting_impact(0, 2);
+        assert_eq!(growth_impact.dirty_spheres.len(), 1);
+        assert!(growth_impact.major_edit_centers.is_empty());
+
+        let mut player_manager = EditManager::new();
+        player_manager.enqueue_with_cause([5, 6, 7], 8, vox_mod_abi::EDIT_CAUSE_PLAYER);
+        player_manager.stage_flush(ready_target, |_, _, _, _| {});
+        let player_impact = player_manager.staged_lighting_impact(0, 2);
+        assert_eq!(player_impact.dirty_spheres.len(), 1);
+        assert_eq!(player_impact.major_edit_centers.len(), 1);
+
+        let mut veg_manager = EditManager::new();
+        veg_manager.enqueue_vegetation([0, 0, 0], 5, vec![pack_voxel_edit(1, 9)]);
+        veg_manager.stage_vegetation(ready_target, |_, _| false, |_, _| {});
+        let veg_impact = veg_manager.staged_lighting_impact(0, 2);
+        assert!(veg_impact.dirty_spheres.is_empty());
+        assert!(veg_impact.major_edit_centers.is_empty());
     }
 }

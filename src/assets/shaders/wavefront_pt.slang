@@ -19,11 +19,15 @@ static const uint  GI_RESTIR_MAX_M           = 12u;
 static const uint  GI_RESTIR_MAX_AGE         = 24u;
 static const uint  GI_REDUCED_MAX_M          = 24u;
 static const uint  GI_REDUCED_MAX_AGE        = 96u;
+static const uint  GI_NEE_CANDIDATES         = 8u;
 static const float GI_JACOBIAN_CLAMP         = 2.0;
 static const float GI_RADIANCE_CLAMP         = 16.0;
 static const float GI_REL_DEPTH_TOLERANCE    = 0.05;
 static const float GI_NORMAL_MIN_DOT         = 0.9;
 static const int   GI_SPATIAL_RADIUS         = 6;
+static const int   GI_SPATIAL_RADIUS_X       = 3;
+static const float GI_PLANE_DISTANCE_LIMIT   = 0.35;
+static const float GI_TEMPORAL_PLANE_LIMIT   = 0.25;
 
 GiReservoir* curr_gi_reservoirs_ptr() {
     bool use_a = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_HISTORY_INDEX) != 0u;
@@ -168,15 +172,11 @@ void wf_raygen(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             bool traces_this_frame = !reduced || ((dispatch_thread_id.x ^ (frame_index >> 1u)) & 1u) == 0u;
             if (rt_within_radius(world_position) && traces_this_frame) {
                 uint pixel_index = uint(pixel.x) + uint(pixel.y) * viewport_width;
-                uint seed = pixel_index ^ (frame_index * 0x9E3779B9u);
-                float u1 = float(pcg_hash(seed)) * (1.0 / 4294967296.0);
-                float u2 = float(pcg_hash(seed ^ 0x85EBCA6Bu)) * (1.0 / 4294967296.0);
-                uint2 reduced_offset = uint2(
+                uint2 direction_offset = uint2(
                     uint(pixel.x) * RT_LOW_DISCREPANCY_STEP.x + uint(pixel.y) * RT_LOW_DISCREPANCY_STEP.y,
                     pcg_hash(pixel_index));
-                float2 direction_sample = reduced
-                    ? rt_low_discrepancy_sample(frame_index >> 2u, reduced_offset)
-                    : float2(u1, u2);
+                uint direction_index = reduced ? (frame_index >> 2u) : (frame_index >> 1u);
+                float2 direction_sample = rt_low_discrepancy_sample(direction_index, direction_offset);
                 float3 bounce_direction = rt_cosine_hemisphere_sample(direction_sample, normal);
                 int3 unused_own_voxel;
                 float3 bounce_origin = compute_voxel_ray_origin(world_position, normal, block_id, unused_own_voxel);
@@ -377,12 +377,15 @@ void wf_hit_shade(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             hit_albedo = rt_sample_block_albedo(hit_point, hit_normal, hit_definition, face_index);
         }
 
+        float hit_metallic = saturate(hit_definition.base_metallic);
+        float3 diffuse_albedo = hit_albedo * (1.0 - hit_metallic);
+
         float3 immediate_radiance = rt_hit_emission(hit_definition);
         float3 shadow_origin = hit_point + hit_normal * 0.01;
 
         float3 sun_direction = light_globals.sun_direction.xyz;
         float ndl = max(dot(hit_normal, sun_direction), 0.0);
-        float3 sun_contrib = ndl > 0.0 ? (light_globals.sun_color.rgb * ndl * hit_albedo * (1.0 - saturate(hit_definition.base_metallic))) : float3(0.0);
+        float3 sun_contrib = ndl > 0.0 ? (light_globals.sun_color.rgb * ndl * diffuse_albedo) : float3(0.0);
         float sun_lum = gi_luminance(sun_contrib);
 
         float3 nee_contrib = float3(0.0);
@@ -395,36 +398,71 @@ void wf_hit_shade(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             int cell_index = entity_light_grid_cell_from_world(hit_point);
             if (cell_index >= 0) {
                 uint2 header = entity_light_grid_headers_ptr()[uint(cell_index)];
-                uint cell_count = header.y;
+                uint cell_capacity = header.x >> 20u;
+                uint cell_count = min(header.y, cell_capacity);
                 if (cell_count > 0u) {
                     uint base_offset = header.x & 0xFFFFFu;
+                    bool exhaustive = cell_count <= GI_NEE_CANDIDATES;
+                    uint candidate_count = exhaustive ? cell_count : GI_NEE_CANDIDATES;
+                    float importance_multiplier = exhaustive ? 1.0 : (float(cell_count) / float(candidate_count));
                     uint pick_seed = seed ^ 0x9E3779B9u ^ uint(cell_index);
-                    uint pick = entity_light_pcg_hash(pick_seed) % cell_count;
-                    uint instance_index = entity_light_grid_indices_ptr()[base_offset + pick];
-                    LightInstance instance = entity_light_instances_ptr()[instance_index];
-                    uint packed_sample = 0u;
-                    float3 sample_point = resolve_light_sample_point(
-                        instance, hit_point, 0u, true, pick_seed ^ 0x517CC1B7u, packed_sample);
-                    float3 local_radiance;
-                    float3 local_direction;
-                    float local_distance;
-                    evaluate_light_sample(
-                        instance, hit_point, hit_normal, sample_point,
-                        local_radiance, local_direction, local_distance);
-                    if (entity_light_luminance(local_radiance) > 1e-5) {
-                        float3 scaled_nee = min(local_radiance * float(cell_count) * hit_albedo, float3(GI_RADIANCE_CLAMP));
+                    uint start_offset = exhaustive ? 0u : (entity_light_pcg_hash(pick_seed) % cell_count);
+                    float hit_shadow_fade = shadow_distance_fade(hit_point);
+
+                    float3 unshadowed_nee = float3(0.0);
+                    float shadow_weight_sum = 0.0;
+                    float3 chosen_shadow_radiance = float3(0.0);
+                    float chosen_shadow_luma = 0.0;
+
+                    for (uint candidate_index = 0u; candidate_index < candidate_count; candidate_index++) {
+                        uint list_offset = candidate_index;
+                        if (!exhaustive) {
+                            uint bucket_start = (candidate_index * cell_count) / candidate_count;
+                            uint bucket_end = ((candidate_index + 1u) * cell_count) / candidate_count;
+                            uint bucket_size = max(bucket_end - bucket_start, 1u);
+                            uint jitter = entity_light_pcg_hash(pick_seed ^ (candidate_index * 0x85EBCA6Bu)) % bucket_size;
+                            list_offset = (start_offset + bucket_start + jitter) % cell_count;
+                        }
+                        uint instance_index = entity_light_grid_indices_ptr()[base_offset + list_offset];
+                        LightInstance instance = entity_light_instances_ptr()[instance_index];
+                        uint packed_sample = 0u;
+                        float3 sample_point = resolve_light_sample_point(
+                            instance, hit_point, 0u, true, pick_seed ^ (candidate_index * 0xC2B2AE35u) ^ 0x517CC1B7u, packed_sample);
+                        float3 local_radiance;
+                        float3 local_direction;
+                        float local_distance;
+                        evaluate_light_sample(
+                            instance, hit_point, hit_normal, sample_point,
+                            local_radiance, local_direction, local_distance);
+                        float local_luma = entity_light_luminance(local_radiance);
+                        if (local_luma <= 1e-5) {
+                            continue;
+                        }
                         bool cast_shadow = bounce_shadows_enabled
                             && (instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u
-                            && shadow_distance_fade(hit_point) > 0.0
+                            && hit_shadow_fade > 0.0
                             && min(max(local_distance - 0.02, 0.0), light_globals.params.x) > 0.02;
-                        if (cast_shadow) {
-                            nee_contrib = scaled_nee;
-                            nee_direction = local_direction;
-                            nee_distance = local_distance;
-                            nee_needs_shadow = true;
+                        if (!cast_shadow) {
+                            unshadowed_nee += local_radiance * importance_multiplier;
                         } else {
-                            immediate_radiance += scaled_nee;
+                            float candidate_weight = local_luma * importance_multiplier;
+                            shadow_weight_sum += candidate_weight;
+                            float pick_shadow = float(pcg_hash(pick_seed ^ (candidate_index * 0x27D4EB2Du))) * (1.0 / 4294967296.0);
+                            if (pick_shadow * shadow_weight_sum <= candidate_weight) {
+                                chosen_shadow_radiance = local_radiance;
+                                chosen_shadow_luma = local_luma;
+                                nee_direction = local_direction;
+                                nee_distance = local_distance;
+                                nee_needs_shadow = true;
+                            }
                         }
+                    }
+
+                    immediate_radiance = min(immediate_radiance + unshadowed_nee * diffuse_albedo, float3(GI_RADIANCE_CLAMP));
+                    if (nee_needs_shadow && chosen_shadow_luma > 1e-5) {
+                        nee_contrib = min(chosen_shadow_radiance * (shadow_weight_sum / chosen_shadow_luma) * diffuse_albedo, float3(GI_RADIANCE_CLAMP));
+                    } else {
+                        nee_needs_shadow = false;
                     }
                 }
             }
@@ -627,8 +665,8 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                     uint prev_block_id;
                     float3 prev_normal;
                     unpack_guide_normal_block(prev_packed, prev_normal, prev_block_id);
-                    matched_guide = (!is_dynamic_entity_guide(prev_block_id)
-                        && prev_block_id == block_id
+                    matched_guide = (prev_block_id != 0u
+                        && !is_dynamic_entity_guide(prev_block_id)
                         && dot(prev_normal, normal) > GI_NORMAL_MIN_DOT);
                 } else {
                     float subpixel_x = uv.x * viewport_size.x - float(base_prev_pixel.x) - 0.5;
@@ -640,7 +678,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                     uint block_a;
                     float3 norm_a;
                     unpack_guide_normal_block(packed_a, norm_a, block_a);
-                    if ((uint(cand_a.x) & 1u) == prev_parity && block_a == block_id && dot(norm_a, normal) > GI_NORMAL_MIN_DOT) {
+                    if ((uint(cand_a.x) & 1u) == prev_parity && block_a != 0u && !is_dynamic_entity_guide(block_a) && dot(norm_a, normal) > GI_NORMAL_MIN_DOT) {
                         prev_pixel = cand_a;
                         matched_guide = true;
                     } else {
@@ -649,7 +687,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                         uint block_b;
                         float3 norm_b;
                         unpack_guide_normal_block(packed_b, norm_b, block_b);
-                        if ((uint(cand_b.x) & 1u) == prev_parity && block_b == block_id && dot(norm_b, normal) > GI_NORMAL_MIN_DOT) {
+                        if ((uint(cand_b.x) & 1u) == prev_parity && block_b != 0u && !is_dynamic_entity_guide(block_b) && dot(norm_b, normal) > GI_NORMAL_MIN_DOT) {
                             prev_pixel = cand_b;
                             matched_guide = true;
                         }
@@ -662,7 +700,9 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                         prev_pixel, prev_depth, viewport_size, rt_globals.prev_inv_view_projection_matrix);
                     float self_dist = length(world_position - rt_globals.previous_camera_position.xyz);
                     float prev_dist = length(prev_world_pos - rt_globals.previous_camera_position.xyz);
-                    if (abs(self_dist - prev_dist) <= GI_REL_DEPTH_TOLERANCE * max(self_dist, 1e-3)) {
+                    float plane_distance = abs(dot(normal, prev_world_pos - world_position));
+                    if (abs(self_dist - prev_dist) <= GI_REL_DEPTH_TOLERANCE * max(self_dist, 1e-3)
+                        && plane_distance <= GI_TEMPORAL_PLANE_LIMIT) {
                         uint prev_half_idx = uint(prev_pixel.x >> 1) + uint(prev_pixel.y) * half_width;
                         GiReservoir prev_res = prev_gi_reservoirs_ptr()[prev_half_idx];
                         if (sky_change_rate > 0.01 && (prev_res.hit_normal_flags & GI_FLAG_SKY_MISS) != 0u) {
@@ -679,14 +719,13 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                         unpack_gi_weight_meta(prev_res.weight_and_meta, prev_weight_y, prev_m, prev_age);
                         if ((prev_res.hit_normal_flags & GI_FLAG_VALID) != 0u
                             && prev_m > 0u
-                            && prev_age < maximum_age
-                            && (prev_weight_y > 0.0 || reduced)) {
+                            && prev_age < maximum_age) {
                             uint clamped_prev_m = min(prev_m, maximum_confidence);
                             float p_hat_prev = evaluate_gi_target_pdf(
                                 prev_res, world_position, normal, dummy_dir, dummy_dist);
                             float jacobian = compute_gi_jacobian(prev_res, world_position, prev_world_pos);
                             float w_prev = p_hat_prev * prev_weight_y * float(clamped_prev_m) * jacobian;
-                            if (w_prev > 0.0 || reduced) {
+                            if (prev_weight_y <= 0.0 || w_prev > 0.0 || reduced) {
                                 w_sum += w_prev;
                                 total_m += clamped_prev_m;
                                 uint seed = (uint(pixel.x) + uint(pixel.y) * viewport_width)
@@ -799,7 +838,7 @@ bool write_spatial_reservoir(uint3 dispatch_thread_id, out WfShadowRayItem visib
     [unroll]
     for (uint tap_idx = 0u; tap_idx < 3u; tap_idx++) {
         uint tap_seed = pcg_hash(base_seed ^ (tap_idx * 0x9E3779B9u));
-        int ox = int(tap_seed % uint(GI_SPATIAL_RADIUS * 2 + 1)) - GI_SPATIAL_RADIUS;
+        int ox = int(tap_seed % uint(GI_SPATIAL_RADIUS_X * 2 + 1)) - GI_SPATIAL_RADIUS_X;
         int oy = int((tap_seed >> 8u) % uint(GI_SPATIAL_RADIUS * 2 + 1)) - GI_SPATIAL_RADIUS;
         if (ox == 0 && oy == 0) continue;
         int2 tap_half = int2(int(dispatch_thread_id.x) + ox, int(dispatch_thread_id.y) + oy);
@@ -814,13 +853,14 @@ bool write_spatial_reservoir(uint3 dispatch_thread_id, out WfShadowRayItem visib
         uint tap_block_id;
         float3 tap_normal;
         unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
-        if (tap_block_id != block_id || dot(normal, tap_normal) <= GI_NORMAL_MIN_DOT) continue;
+        if (tap_block_id == 0u || is_dynamic_entity_guide(tap_block_id) != is_dynamic_entity_guide(block_id) || dot(normal, tap_normal) <= GI_NORMAL_MIN_DOT) continue;
 
         float tap_depth = depth_image.Load(int3(tap_pixel, 0));
         float3 tap_world_pos = reconstruct_world_position(
             tap_pixel, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
         float tap_cam_dist = length(tap_world_pos - push_constants.camera_position);
         if (abs(self_cam_dist - tap_cam_dist) > GI_REL_DEPTH_TOLERANCE * max(self_cam_dist, 1e-3)) continue;
+        if (abs(dot(normal, tap_world_pos - world_position)) > GI_PLANE_DISTANCE_LIMIT) continue;
 
         uint tap_half_idx = uint(tap_half.x) + uint(tap_half.y) * half_width;
         GiReservoir tap_res = gi_reservoirs_temp_ptr()[tap_half_idx];
@@ -828,9 +868,13 @@ bool write_spatial_reservoir(uint3 dispatch_thread_id, out WfShadowRayItem visib
         uint tap_m;
         uint tap_age;
         unpack_gi_weight_meta(tap_res.weight_and_meta, tap_weight_y, tap_m, tap_age);
-        if ((tap_res.hit_normal_flags & GI_FLAG_VALID) == 0u || tap_m == 0u || tap_weight_y <= 0.0) continue;
+        if ((tap_res.hit_normal_flags & GI_FLAG_VALID) == 0u || tap_m == 0u) continue;
 
         uint clamped_tap_m = min(tap_m, 4u);
+        if (tap_weight_y <= 0.0) {
+            total_m += clamped_tap_m;
+            continue;
+        }
         float3 tap_dir;
         float tap_dist;
         float p_hat_tap = evaluate_gi_target_pdf(tap_res, world_position, normal, tap_dir, tap_dist);

@@ -136,6 +136,7 @@ bool try_temporal_reservoir_reuse(
     float3 ray_origin,
     float shadow_fade,
     int3 own_voxel,
+    bool stochastic_initial_cell,
     inout uint out_stable_id,
     inout uint out_packed_sample,
     inout float out_p_hat,
@@ -167,10 +168,11 @@ bool try_temporal_reservoir_reuse(
     uint previous_linear = uint(previous_pixel.y) * viewport_width + uint(previous_pixel.x);
     UnpackedReservoir temporal = unpack_reservoir(read_previous_reservoir(previous_linear));
     uint clamped_m = min(temporal.confidence_m, ENTITY_LIGHT_RESTIR_MAX_M);
-    if (temporal.stable_id == 0u ||
-        clamped_m == 0u ||
-        temporal.weight_y <= 0.0 ||
-        temporal.age >= ENTITY_LIGHT_RESTIR_MAX_AGE) {
+    bool empty_temporal_sample = temporal.stable_id == 0u || temporal.weight_y <= 0.0;
+    if (clamped_m == 0u || temporal.age >= ENTITY_LIGHT_RESTIR_MAX_AGE) {
+        return false;
+    }
+    if (empty_temporal_sample && out_stable_id != 0u && !stochastic_initial_cell) {
         return false;
     }
 
@@ -188,6 +190,16 @@ bool try_temporal_reservoir_reuse(
     float previous_depth = length(previous_world_pos - rt_globals.previous_camera_position.xyz);
     if (abs(current_depth - previous_depth) > 0.1 * max(current_depth, 1e-3)) {
         return false;
+    }
+
+    if (empty_temporal_sample) {
+        uint total_m = 1u + clamped_m;
+        out_final_weight_y = out_p_hat > 1e-8
+            ? (combined_weight_sum / (float(total_m) * out_p_hat))
+            : 0.0;
+        out_confidence_m = min(total_m, ENTITY_LIGHT_RESTIR_MAX_M);
+        out_age = out_stable_id == 0u ? min(temporal.age + 1u, ENTITY_LIGHT_RESTIR_MAX_AGE) : 0u;
+        return true;
     }
 
     int moved_index = lookup_light_instance_by_stable_id(temporal.stable_id);
@@ -658,9 +670,15 @@ bool write_initial_reservoir(int2 pixel) {
         return false;
     }
 
-    if (cell_index >= 0 && entity_light_grid_headers_ptr()[uint(cell_index)].y == 0u) {
-        write_current_reservoir(pixel_linear, pack_reservoir(0u, 0.0, 1u, 0u, 0u));
-        return false;
+    bool stochastic_initial_cell = false;
+    if (cell_index >= 0) {
+        uint2 cell_header = entity_light_grid_headers_ptr()[uint(cell_index)];
+        uint cell_count = min(cell_header.y, cell_header.x >> 20u);
+        if (cell_count == 0u) {
+            write_current_reservoir(pixel_linear, pack_reservoir(0u, 0.0, 1u, 0u, 0u));
+            return false;
+        }
+        stochastic_initial_cell = cell_count > ENTITY_LIGHT_INITIAL_SAMPLES;
     }
 
     uint frame_tick = light_globals.viewport_and_frame.z;
@@ -704,6 +722,7 @@ bool write_initial_reservoir(int2 pixel) {
             ray_origin,
             shadow_fade,
             own_voxel,
+            stochastic_initial_cell,
             out_stable_id,
             out_packed_sample,
             out_p_hat,

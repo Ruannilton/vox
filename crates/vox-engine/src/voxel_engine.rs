@@ -14,7 +14,7 @@ use vox_vpack::worldgen_column_topographic_cpu;
 use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
 use crate::physics::{BlockPhysicsTables, PhysicsRayHit, physics_raycast_with_mirror};
 use crate::voxel_assets::VoxelAssets;
-use crate::voxel_edit::{EditManager, voxel_chunk_and_index};
+use crate::voxel_edit::{EditLightingImpact, EditManager, voxel_chunk_and_index};
 use crate::voxel_fluid_worker::FluidCapture;
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_hydrology::{HYDRO_TILE_TEXELS, HydroTileSample, HydrologyTableSlot};
@@ -919,18 +919,23 @@ impl VoxelEngine {
         signal_value: u64,
         edit_jobs_ptr: *mut EditChunkJob,
         voxel_edits_ptr: *mut u32,
-    ) -> u32 {
-        let count = self.shared.edit.lock().write_ring(
+    ) -> EditLightingImpact {
+        let mut guard = self.shared.edit.lock();
+        let mut impact = guard.staged_lighting_impact(frame_index, self.frames_in_flight);
+        let count = guard.write_ring(
             frame_index,
             self.frames_in_flight,
             signal_value,
             edit_jobs_ptr,
             voxel_edits_ptr,
         );
-        if count > 0 {
-            worker_wake(&self.shared);
+        drop(guard);
+        if count == 0 {
+            return EditLightingImpact::default();
         }
-        count
+        worker_wake(&self.shared);
+        impact.job_count = count;
+        impact
     }
 
     pub(crate) fn mirror(&self) -> &Arc<RwLock<MirrorManager>> {
