@@ -876,6 +876,7 @@ impl GlSceneRenderer {
                             eroded_height: params.graph_context_eroded_height,
                             temperature: params.graph_context_temperature,
                             humidity: params.graph_context_humidity,
+                            ..GraphEvalContext::default()
                         };
                         eval_graph_value_cpu(
                             compiled_ref,

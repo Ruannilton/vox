@@ -370,6 +370,7 @@ impl VoxModStudioApp {
             FolderCollection::Structures => &self.structure_filter_input,
             FolderCollection::Mobs => &self.mob_filter_input,
             FolderCollection::Vegetation => self.vegetation_editor.input(VegetationInput::Filter),
+            FolderCollection::Ores => &self.ore_editor.filter_input,
         };
         input.read(cx).value().to_lowercase()
     }
@@ -402,6 +403,7 @@ pub(crate) fn folder_collection_of_tab(tab: StudioTab) -> Option<FolderCollectio
         StudioTab::Structures => Some(FolderCollection::Structures),
         StudioTab::Mobs => Some(FolderCollection::Mobs),
         StudioTab::Vegetation => Some(FolderCollection::Vegetation),
+        StudioTab::Ores => Some(FolderCollection::Ores),
         _ => None,
     }
 }
@@ -461,6 +463,7 @@ fn disk_category_of(collection: FolderCollection) -> DiskCategory {
         FolderCollection::Structures => DiskCategory::Structure,
         FolderCollection::Mobs => DiskCategory::Mob,
         FolderCollection::Vegetation => DiskCategory::Vegetation,
+        FolderCollection::Ores => DiskCategory::Ore,
     }
 }
 

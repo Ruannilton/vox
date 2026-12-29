@@ -5,5 +5,8 @@
     "top": "basalt_top",
     "sides": "basalt_side",
     "bottom": "basalt_top"
-  }
+  },
+  "tags": [
+    "natural_stone"
+  ]
 }

@@ -33,6 +33,9 @@ public struct CoreTopographicPipeline : IWorldPipeline {
         ctx.eroded_height = 0.0;
         ctx.temperature = 0.0;
         ctx.humidity = 0.0;
+        ctx.world_y = 0.0;
+        ctx.depth = 0.0;
+        ctx.column_height = 0.0;
 
         float base_height = (globals.terrain_graph_id != NOISE_GRAPH_INVALID_ID)
             ? eval_graph_value(globals.terrain_graph_id, globals.semente, ctx)
@@ -152,6 +155,15 @@ public struct CoreTopographicPipeline : IWorldPipeline {
             return 0u;
         }
         BiomeGlobals globals = biome_globals[0];
+        UndergroundGlobals ug = underground_globals[0];
+        if (column.underground_biome_entry != UNDERGROUND_BIOME_NONE
+            && ug.underground_biomes_address != 0ull
+            && voxel_world_position.y <= int(column.height) - int(min(biome.profundidade_subsuperficie, 65536u))) {
+            UndergroundBiomeGpu ug_biome = ((UndergroundBiomeGpu*)ug.underground_biomes_address)[column.underground_biome_entry];
+            if (ug_biome.deep_block != 0u) {
+                return ug_biome.deep_block;
+            }
+        }
         if (voxel_world_position.y <= int(column.height) && column.slope > globals.cliff_slope_threshold) {
             return biome.bloco_profundo;
         }

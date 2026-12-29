@@ -16,6 +16,7 @@ pub(crate) enum DiskCategory {
     WorldgenScript,
     WorldgenGraph,
     Vegetation,
+    Ore,
 }
 
 #[derive(Clone, Debug)]
@@ -354,6 +355,14 @@ fn item_files(project: &ModProject) -> Result<Vec<ItemFile>, StudioIoError> {
             species.name(),
             species.relative_path().to_string(),
             species.content().as_bytes().to_vec(),
+        );
+    }
+    for ore in &project.ores {
+        push(
+            DiskCategory::Ore,
+            ore.name(),
+            ore.relative_path().to_string(),
+            ore.content().as_bytes().to_vec(),
         );
     }
     let mut paths = BTreeSet::new();

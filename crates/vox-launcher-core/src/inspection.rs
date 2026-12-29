@@ -89,5 +89,6 @@ fn content_label(kind: VmodEntryKind) -> &'static str {
         VmodEntryKind::FluidJson => "Fluidos",
         VmodEntryKind::VegetationJson => "Vegetação",
         VmodEntryKind::ParticleJson => "Partículas",
+        VmodEntryKind::OreJson => "Minérios",
     }
 }

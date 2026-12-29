@@ -1,0 +1,26 @@
+{
+  "name": "amethyst_vein",
+  "block": "amethyst_block",
+  "host_blocks": [
+    "#natural_stone"
+  ],
+  "biomes": [
+    "gruta_de_cristal"
+  ],
+  "altitude": {
+    "min": 10,
+    "max": 140
+  },
+  "distribution": {
+    "kind": "uniform"
+  },
+  "veins_per_chunk": 6.0,
+  "chance": 1.0,
+  "vein_size": {
+    "min": 4,
+    "max": 9
+  },
+  "vein_shape": "ellipsoid",
+  "air_exposure": "require",
+  "priority": 45
+}

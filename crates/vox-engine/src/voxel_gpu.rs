@@ -29,6 +29,7 @@ use crate::voxel_types::{
     SparseTemplateDescriptor, SpecialVoxelRecord, StampChunkJob, TargetHighlightUbo,
     TemplateMeshlet, VisibleChunk, VisibleCoarseChunk, WORK_QUEUE_STATE_WORDS,
 };
+use crate::voxel_underground_gpu::UndergroundGpu;
 use crate::voxel_vegetation_gpu::{VegetationGpu, create_vegetation_gpu};
 use crate::vulkan::{GpuBuffer, GpuContext, GpuImage, fill_buffer_zero};
 
@@ -151,6 +152,8 @@ pub struct VoxelGpu {
     pub mob_pipeline_layout: vk::PipelineLayout,
     pub worldgen_columns_pipeline: vk::Pipeline,
     pub generation_pipeline: vk::Pipeline,
+    pub decorate_underground_pipeline: vk::Pipeline,
+    pub generate_ores_pipeline: vk::Pipeline,
     pub worldgen_probe_pipeline: vk::Pipeline,
     pub packing_pipeline: vk::Pipeline,
     pub stamp_pipeline: vk::Pipeline,
@@ -203,6 +206,7 @@ pub struct VoxelGpu {
     pub worldgen_probe_command_buffer: vk::CommandBuffer,
     pub worldgen_probe_fence: vk::Fence,
     pub vegetation: Option<VegetationGpu>,
+    pub underground: UndergroundGpu,
 }
 
 impl VoxelGpu {
@@ -1036,6 +1040,8 @@ impl VoxelGpu {
             subvoxel_translucent_pipeline: vk::Pipeline::null(),
             worldgen_columns_pipeline: vk::Pipeline::null(),
             generation_pipeline: vk::Pipeline::null(),
+            decorate_underground_pipeline: vk::Pipeline::null(),
+            generate_ores_pipeline: vk::Pipeline::null(),
             worldgen_probe_pipeline: vk::Pipeline::null(),
             packing_pipeline: vk::Pipeline::null(),
             stamp_pipeline: vk::Pipeline::null(),
@@ -1079,6 +1085,7 @@ impl VoxelGpu {
             worldgen_probe_command_buffer,
             worldgen_probe_fence,
             vegetation: create_vegetation_gpu(gpu, &assets.vegetation_rules)?,
+            underground: UndergroundGpu::create(gpu, assets)?,
         };
 
         let linked_worldgen = crate::slang_linker::link_worldgen_shaders(shader_dir, assets)
@@ -1537,6 +1544,8 @@ impl VoxelGpu {
                 &mut self.packing_pipeline,
                 &mut self.worldgen_probe_pipeline,
                 &mut self.generation_pipeline,
+                &mut self.decorate_underground_pipeline,
+                &mut self.generate_ores_pipeline,
                 &mut self.worldgen_columns_pipeline,
             ] {
                 if *pipeline != vk::Pipeline::null() {
@@ -1606,6 +1615,7 @@ impl VoxelGpu {
         if let Some(mut vegetation) = self.vegetation.take() {
             vegetation.destroy(gpu);
         }
+        self.underground.destroy(gpu);
         self.pbr_dummy.destroy(gpu);
         self.albedo_palette.destroy(gpu);
 

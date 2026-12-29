@@ -1,5 +1,8 @@
 {
   "name": "deepslate_emerald_ore",
   "mesh": "builtin:cube",
-  "texture": "deepslate_emerald_ore"
+  "texture": "deepslate_emerald_ore",
+  "tags": [
+    "ore"
+  ]
 }

@@ -20,6 +20,7 @@ const ENGINE_WORLDGEN_BASE_FILES: &[&str] = &[
     "worldgen_chunk.slang",
     "worldgen_lod.slang",
     "worldgen_probe.slang",
+    "worldgen_underground.slang",
     "vegetation_candidates.slang",
     "lib/constants.slang",
     "lib/gpu_types.slang",
@@ -42,15 +43,19 @@ pub(crate) enum WorldgenEntryPoint {
     LodGenerate,
     ProbeColumns,
     VegetationCandidates,
+    DecorateUnderground,
+    GenerateOres,
 }
 
 impl WorldgenEntryPoint {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Columns2d,
         Self::GenerateVoxels,
         Self::LodGenerate,
         Self::ProbeColumns,
         Self::VegetationCandidates,
+        Self::DecorateUnderground,
+        Self::GenerateOres,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -60,6 +65,8 @@ impl WorldgenEntryPoint {
             Self::LodGenerate => "lod_generate",
             Self::ProbeColumns => "probe_worldgen_columns",
             Self::VegetationCandidates => "vegetation_candidates",
+            Self::DecorateUnderground => "decorate_underground",
+            Self::GenerateOres => "generate_ores",
         }
     }
 
@@ -69,6 +76,7 @@ impl WorldgenEntryPoint {
             Self::LodGenerate => "worldgen_lod.slang",
             Self::ProbeColumns => "worldgen_probe.slang",
             Self::VegetationCandidates => "vegetation_candidates.slang",
+            Self::DecorateUnderground | Self::GenerateOres => "worldgen_underground.slang",
         }
     }
 }

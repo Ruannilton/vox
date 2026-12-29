@@ -46,6 +46,16 @@ pub(crate) fn init_pipelines_and_descriptors(
         voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::GenerateVoxels as usize],
         c"generate_voxels",
     )?;
+    voxel_gpu.decorate_underground_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::DecorateUnderground as usize],
+        c"decorate_underground",
+    )?;
+    voxel_gpu.generate_ores_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::GenerateOres as usize],
+        c"generate_ores",
+    )?;
     voxel_gpu.worldgen_probe_pipeline = create_compute_pipeline(
         gpu,
         voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::ProbeColumns as usize],
@@ -1090,6 +1100,7 @@ pub(crate) fn update_descriptor_set(gpu: &GpuContext, config: &Config, voxel_gpu
     if let Some(vegetation) = &voxel_gpu.vegetation {
         binding_buffers[51] = vegetation.globals.handle;
     }
+    binding_buffers[52] = voxel_gpu.underground.globals.handle;
 
     let mut buffer_infos = [vk::DescriptorBufferInfo::default(); DESCRIPTOR_SET_BINDING_COUNT];
     for (index, &buffer_handle) in binding_buffers.iter().enumerate() {

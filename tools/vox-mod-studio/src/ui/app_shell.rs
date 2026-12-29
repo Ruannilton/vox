@@ -50,6 +50,7 @@ use crate::slang_validator::{
 };
 use crate::ui::app_shell_ecs::replaced_on_disk_note;
 use crate::ui::app_shell_mob_spawn::{MobSpawnEditorState, MobSpawnNumber};
+use crate::ui::app_shell_ores::OreEditorState;
 use crate::ui::app_shell_vegetation::{VegetationEditorState, VegetationNumber};
 use crate::ui::app_shell_wfc::WfcEditorState;
 use crate::ui::biomes_tab::render_biomes_tab;
@@ -72,6 +73,7 @@ use crate::ui::manifest_tab::render_manifest_tab;
 use crate::ui::mobs_tab::{parse_mob_rig_for_key, render_mobs_tab, sorted_mob_keys};
 use crate::ui::scripts_tab::render_scripts_tab;
 use crate::ui::structures_tab::render_structures_tab;
+use crate::ui::ores_tab::render_ores_tab;
 use crate::ui::vegetation_tab::render_vegetation_tab;
 use crate::ui::viewport_image::{ViewportImageCache, bgra_to_render_image, rgba_to_render_image};
 use crate::voxel_picker::{StructureHistory, VoxelPickHit, VoxelTool};
@@ -107,6 +109,7 @@ pub enum StudioTab {
     Blocks = 0,
     Biomes = 1,
     Structures = 2,
+    Ores = 9,
     Mobs = 3,
     Ecs = 4,
     Scripts = 5,
@@ -297,6 +300,7 @@ pub struct VoxModStudioApp {
     pub saved_scripts: Vec<ScriptAsset>,
     pub saved_mob_definitions: BTreeMap<String, String>,
     pub(crate) vegetation_editor: VegetationEditorState,
+    pub(crate) ore_editor: OreEditorState,
     pub(crate) mob_spawn_editor: MobSpawnEditorState,
     pub saved_mob_rigs: BTreeMap<String, String>,
     pub saved_blockbench_models: BTreeMap<String, String>,
@@ -2461,6 +2465,7 @@ impl VoxModStudioApp {
         ));
 
         let vegetation_editor = VegetationEditorState::new(&project, window, cx);
+        let ore_editor = OreEditorState::new(&project, window, cx);
         let mob_spawn_editor = MobSpawnEditorState::new(window, cx);
         let mut app = Self {
             project,
@@ -2480,6 +2485,7 @@ impl VoxModStudioApp {
             saved_ecs_components,
             saved_ecs_systems,
             vegetation_editor,
+            ore_editor,
             mob_spawn_editor,
             active_tab: StudioTab::Blocks,
             selected_block_index: 0,
@@ -5293,6 +5299,7 @@ impl VoxModStudioApp {
         self.saved_ecs_scripts = project.ecs_scripts.clone();
         self.saved_mob_definitions = project.mob_definitions.clone();
         self.vegetation_editor.reset(&project);
+        self.ore_editor.reset(&project);
         self.saved_mob_rigs = project.mob_rigs.clone();
         self.saved_blockbench_models = project.blockbench_models.clone();
         self.saved_manifest = project.manifest.clone();
@@ -6421,6 +6428,7 @@ impl VoxModStudioApp {
                     || self.project.blockbench_models != self.saved_blockbench_models
             }
             StudioTab::Vegetation => self.project.vegetation != self.vegetation_editor.saved,
+            StudioTab::Ores => self.project.ores != self.ore_editor.saved,
             StudioTab::Ecs => {
                 self.project.ecs_components != self.saved_ecs_components
                     || self.project.ecs_systems != self.saved_ecs_systems
@@ -6650,6 +6658,7 @@ impl VoxModStudioApp {
         self.saved_ecs_scripts = self.project.ecs_scripts.clone();
         self.saved_mob_definitions = self.project.mob_definitions.clone();
         self.vegetation_editor.mark_saved(&self.project);
+        self.ore_editor.mark_saved(&self.project);
         self.saved_mob_rigs = self.project.mob_rigs.clone();
         self.saved_blockbench_models = self.project.blockbench_models.clone();
         self.saved_worldgen_scripts = self.project.worldgen_scripts.clone();
@@ -6767,6 +6776,7 @@ impl VoxModStudioApp {
             StudioTab::WorldgenGraphs,
             StudioTab::Manifest,
             StudioTab::Vegetation,
+            StudioTab::Ores,
         ]
         .into_iter()
         .any(|tab| self.is_tab_dirty(tab));
@@ -7349,6 +7359,7 @@ impl VoxModStudioApp {
             StudioTab::Structures => Some(DiskCategory::Structure),
             StudioTab::Mobs => Some(DiskCategory::Mob),
             StudioTab::Vegetation => Some(DiskCategory::Vegetation),
+            StudioTab::Ores => Some(DiskCategory::Ore),
             StudioTab::Scripts if self.script_editor_mode == ScriptEditorMode::WorldgenSlang => {
                 Some(DiskCategory::WorldgenScript)
             }
@@ -7371,6 +7382,7 @@ impl VoxModStudioApp {
             StudioTab::Biomes => self.discard_biomes_edits(window, cx),
             StudioTab::Structures => self.discard_structures_edits(window, cx),
             StudioTab::Vegetation => self.discard_vegetation_edits(window, cx),
+            StudioTab::Ores => self.discard_ore_edits(window, cx),
             StudioTab::Mobs => {
                 self.project.mob_definitions = self.saved_mob_definitions.clone();
                 self.project.mob_rigs = self.saved_mob_rigs.clone();
@@ -7521,6 +7533,7 @@ impl VoxModStudioApp {
                 StudioTab::Structures => self.structure_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Mobs => self.mob_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Vegetation => self.focus_vegetation_filter(window, cx),
+                StudioTab::Ores => self.focus_ore_filter(window, cx),
                 StudioTab::Ecs => {
                     let filter_input = match self.ecs_sub_mode {
                         0 => &self.ecs_component_filter_input,
@@ -8340,6 +8353,7 @@ impl Render for VoxModStudioApp {
             StudioTab::Structures => render_structures_tab(self, window, cx).into_any_element(),
             StudioTab::Mobs => render_mobs_tab(self, window, cx).into_any_element(),
             StudioTab::Vegetation => render_vegetation_tab(self, window, cx).into_any_element(),
+            StudioTab::Ores => render_ores_tab(self, window, cx).into_any_element(),
             StudioTab::Ecs => render_ecs_tab(self, window, cx).into_any_element(),
             StudioTab::Scripts => render_scripts_tab(self, window, cx).into_any_element(),
             StudioTab::WorldgenGraphs => render_graphs_tab(self, window, cx).into_any_element(),
@@ -8420,6 +8434,7 @@ impl Render for VoxModStudioApp {
                         (StudioTab::Biomes, "Biomas"),
                         (StudioTab::Structures, "Estruturas"),
                         (StudioTab::Vegetation, "Vegetação"),
+                        (StudioTab::Ores, "Minérios"),
                         (StudioTab::Mobs, "Mobs"),
                         (StudioTab::Ecs, "ECS"),
                         (StudioTab::Scripts, "Scripts"),
@@ -8451,6 +8466,9 @@ impl Render for VoxModStudioApp {
                                 if tab == StudioTab::Vegetation {
                                     this.sync_vegetation_controls(window, cx);
                                     this.vegetation_editor.map.invalidate();
+                                }
+                                if tab == StudioTab::Ores {
+                                    this.sync_ore_controls(window, cx);
                                 }
                                 if tab == StudioTab::Mobs {
                                     this.sync_mob_spawn_controls(window, cx);

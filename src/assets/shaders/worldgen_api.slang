@@ -78,6 +78,29 @@ public static const uint NOISE_OP_OUTPUT = 9u;
 public static const uint NOISE_OP_SMOOTH_SELECT = 10u;
 public static const uint NOISE_OP_CLAMP = 11u;
 public static const uint NOISE_OP_TERRACE = 12u;
+public static const uint NOISE_OP_NOISE_3D = 13u;
+public static const uint NOISE_OP_DOMAIN_WARP_3D = 14u;
+
+// bit 0 = caves | bit 1 = underground biomes | bit 2 = ores
+public static const uint UNDERGROUND_FLAG_CAVES = 1u;
+public static const uint UNDERGROUND_FLAG_BIOMES = 2u;
+public static const uint UNDERGROUND_FLAG_ORES = 4u;
+
+// bit 0 = enabled
+public static const uint CAVE_CONFIG_FLAG_ENABLED = 1u;
+// bit 0 = layer enabled
+public static const uint CAVE_LAYER_FLAG_ENABLED = 1u;
+public static const uint CAVE_LAYER_KIND_TUNNEL = 0u;
+public static const uint CAVE_LAYER_KIND_CAVERN = 1u;
+public static const uint CAVE_LAYER_KIND_FISSURE = 2u;
+public static const uint CAVE_GRAPH_MODE_OR = 0u;
+public static const uint CAVE_GRAPH_MODE_AND = 1u;
+public static const uint CAVE_GRAPH_MODE_REPLACE = 2u;
+
+// bit 0 = enabled | bit 1 = carving allowed
+public static const uint UNDERGROUND_BIOME_FLAG_ENABLED = 1u;
+public static const uint UNDERGROUND_BIOME_FLAG_ALLOW_CARVING = 2u;
+public static const uint UNDERGROUND_BIOME_NONE = 0xFFFFFFFFu;
 
 public struct ColumnSample {
     public uint  height;
@@ -85,6 +108,8 @@ public struct ColumnSample {
     public float raw_height;
     public float slope;
     public uint  allows_carving;
+    public uint  underground_biome_entry;
+    public float cave_width_scale;
 };
 
 public struct GraphEvalContext {
@@ -96,6 +121,9 @@ public struct GraphEvalContext {
     public float eroded_height;
     public float temperature;
     public float humidity;
+    public float world_y;
+    public float depth;
+    public float column_height;
 };
 
 public float worldgen_noise_2d(int seed, int noise_type, float frequency, int octaves, float2 position) {
@@ -127,6 +155,26 @@ public float worldgen_noise_2d_fractal(
     noise_state.lacunarity = lacunarity > 0.0 ? lacunarity : 2.0;
     noise_state.gain = gain > 0.0 ? gain : 0.5;
     return fnlGetNoise2D(noise_state, position.x, position.y);
+}
+
+public float worldgen_noise_3d_fractal(
+    int seed,
+    int noise_type,
+    int fractal_type,
+    float frequency,
+    int octaves,
+    float lacunarity,
+    float gain,
+    float3 position
+) {
+    fnl_state noise_state = fnlCreateState(seed);
+    noise_state.noise_type = noise_type;
+    noise_state.fractal_type = octaves > 1 ? fractal_type : FNL_FRACTAL_NONE;
+    noise_state.frequency = frequency;
+    noise_state.octaves = octaves;
+    noise_state.lacunarity = lacunarity > 0.0 ? lacunarity : 2.0;
+    noise_state.gain = gain > 0.0 ? gain : 0.5;
+    return fnlGetNoise3D(noise_state, position.x, position.y, position.z);
 }
 
 int graph_fractal_type(uint fractal_type) {
@@ -179,6 +227,9 @@ public float eval_graph_value(uint graph_id, uint seed, GraphEvalContext ctx) {
             case 5u: value = ctx.eroded_height; break;
             case 6u: value = ctx.temperature; break;
             case 7u: value = ctx.humidity; break;
+            case 8u: value = ctx.world_y; break;
+            case 9u: value = ctx.depth; break;
+            case 10u: value = ctx.column_height; break;
             default: value = 0.0; break;
             }
         } else if (op.kind == NOISE_OP_NOISE_2D) {
@@ -194,6 +245,37 @@ public float eval_graph_value(uint graph_id, uint seed, GraphEvalContext ctx) {
                 op.param2,
                 float2(sx, sz)
             );
+        } else if (op.kind == NOISE_OP_NOISE_3D) {
+            float vertical_stretch = op.param3 > 0.0 ? op.param3 : 1.0;
+            float sx = (op.src_a == NOISE_REG_NONE) ? ctx.raw_x : regs[min(op.src_a, 15u)];
+            float sy = (op.src_b == NOISE_REG_NONE) ? (ctx.world_y * vertical_stretch) : regs[min(op.src_b, 15u)];
+            float sz = (op.src_c == NOISE_REG_NONE) ? ctx.raw_z : regs[min(op.src_c, 15u)];
+            value = worldgen_noise_3d_fractal(
+                int(graph_seed ^ op.seed_offset),
+                biome_noise_type(op.noise_type),
+                graph_fractal_type(op.sub_op),
+                op.param0,
+                int(max(op.octaves, 1u)),
+                op.param1,
+                op.param2,
+                float3(sx, sy, sz)
+            );
+        } else if (op.kind == NOISE_OP_DOMAIN_WARP_3D) {
+            float sx = (op.src_a == NOISE_REG_NONE) ? ctx.raw_x : regs[min(op.src_a, 15u)];
+            float sy = (op.src_b == NOISE_REG_NONE) ? ctx.world_y : regs[min(op.src_b, 15u)];
+            float sz = (op.src_c == NOISE_REG_NONE) ? ctx.raw_z : regs[min(op.src_c, 15u)];
+            float base_coord = (op.extra0 == 1u) ? sy : ((op.extra0 == 2u) ? sz : sx);
+            float n = worldgen_noise_3d_fractal(
+                int(graph_seed ^ op.seed_offset),
+                biome_noise_type(op.noise_type),
+                graph_fractal_type(op.sub_op),
+                op.param0,
+                int(max(op.octaves, 1u)),
+                op.param2,
+                op.param3,
+                float3(sx, sy, sz)
+            );
+            value = base_coord + n * op.param1;
         } else if (op.kind == NOISE_OP_MATH_UNARY) {
             float input = (op.src_a == NOISE_REG_NONE) ? 0.0 : regs[min(op.src_a, 15u)];
             switch (op.sub_op) {
@@ -427,13 +509,125 @@ public uint biome_seed_cave_tunnel(uint seed, uint tunnel_index) {
     return seed ^ ((tunnel_index + 1u) * 0x5BD1E995u);
 }
 
+public float3 sample_underground_climate_3d(int3 world_pos, int column_height) {
+    UndergroundGlobals ug = underground_globals[0];
+    if (ug.underground_climate_address == 0ull) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    UndergroundClimateGpu climate = *((UndergroundClimateGpu*)ug.underground_climate_address);
+    uint base_seed = biome_globals[0].semente ^ climate.seed_offset;
+    GraphEvalContext ctx;
+    ctx.raw_x = float(world_pos.x);
+    ctx.raw_z = float(world_pos.z);
+    ctx.warped_x = float(world_pos.x);
+    ctx.warped_z = float(world_pos.z);
+    ctx.base_height = 0.0;
+    ctx.eroded_height = 0.0;
+    ctx.temperature = 0.0;
+    ctx.humidity = 0.0;
+    ctx.world_y = float(world_pos.y);
+    ctx.depth = float(column_height - world_pos.y);
+    ctx.column_height = float(column_height);
+
+    uint graph_ids[3] = {
+        climate.temperature_graph_id,
+        climate.humidity_graph_id,
+        climate.weirdness_graph_id
+    };
+    uint salts[3] = { 0x51F01001u, 0x51F02002u, 0x51F03003u };
+    float freqs[3] = {
+        climate.temperature_frequency,
+        climate.humidity_frequency,
+        climate.weirdness_frequency
+    };
+    float3 result = float3(0.0, 0.0, 0.0);
+    int noise_type = biome_noise_type(climate.noise_type);
+    int octaves = int(max(climate.octaves, 1u));
+    int fractal = (climate.octaves > 1u) ? FNL_FRACTAL_FBM : FNL_FRACTAL_NONE;
+    float3 sample_pos = float3(float(world_pos.x), float(world_pos.y) * climate.vertical_scale, float(world_pos.z));
+    for (uint channel = 0u; channel < 3u; channel++) {
+        if (graph_ids[channel] != NOISE_GRAPH_INVALID_ID) {
+            result[channel] = eval_graph_value(graph_ids[channel], base_seed ^ salts[channel], ctx);
+        } else {
+            result[channel] = worldgen_noise_3d_fractal(
+                int(base_seed ^ salts[channel]),
+                noise_type,
+                fractal,
+                freqs[channel],
+                octaves,
+                2.0,
+                0.5,
+                sample_pos
+            );
+        }
+    }
+    return result;
+}
+
+public uint select_underground_biome(uint surface_biome_index, int world_y, int depth, float3 climate) {
+    UndergroundGlobals ug = underground_globals[0];
+    if ((ug.flags & UNDERGROUND_FLAG_BIOMES) == 0u
+        || ug.underground_biome_count == 0u
+        || ug.underground_biomes_address == 0ull) {
+        return UNDERGROUND_BIOME_NONE;
+    }
+    UndergroundBiomeGpu* biomes = (UndergroundBiomeGpu*)ug.underground_biomes_address;
+    uint* surface_filters = (uint*)ug.underground_surface_filters_address;
+    uint best_entry = UNDERGROUND_BIOME_NONE;
+    float best_dist_sq = 1e30;
+    for (uint i = 0u; i < ug.underground_biome_count; i++) {
+        UndergroundBiomeGpu b = biomes[i];
+        if ((b.flags & UNDERGROUND_BIOME_FLAG_ENABLED) == 0u) continue;
+        if (depth < b.depth_min || depth > b.depth_max || world_y < b.altitude_min || world_y > b.altitude_max) {
+            continue;
+        }
+        if (b.surface_filter_count > 0u && ug.underground_surface_filters_address != 0ull) {
+            bool allowed = false;
+            for (uint j = 0u; j < b.surface_filter_count; j++) {
+                if (surface_filters[b.surface_filter_first + j] == surface_biome_index) {
+                    allowed = true;
+                    break;
+                }
+            }
+            if (!allowed) continue;
+        }
+        float dt = climate.x - b.climate_target_x;
+        float dh = climate.y - b.climate_target_y;
+        float dw = climate.z - b.climate_target_z;
+        float dist_sq = (dt * dt + dh * dh + dw * dw) * b.climate_weight;
+        if (dist_sq < best_dist_sq) {
+            best_dist_sq = dist_sq;
+            best_entry = i;
+        }
+    }
+    return best_entry;
+}
+
 public bool column_allows_caves(int world_x, int world_z, uint column_height) {
     BiomeGlobals globals = biome_globals[0];
-    if (float(column_height) <= globals.sea_level + float(CAVE_SEA_MARGIN)) {
+    UndergroundGlobals ug = underground_globals[0];
+    int sea_margin = CAVE_SEA_MARGIN;
+    int water_guard_radius = CAVE_WATER_STEP * CAVE_WATER_STEPS;
+    if (ug.cave_config_address != 0ull) {
+        if ((ug.flags & UNDERGROUND_FLAG_CAVES) == 0u) {
+            return false;
+        }
+        CaveConfigGpu cfg = *((CaveConfigGpu*)ug.cave_config_address);
+        if ((cfg.flags & CAVE_CONFIG_FLAG_ENABLED) == 0u) {
+            return false;
+        }
+        sea_margin = cfg.sea_margin;
+        water_guard_radius = cfg.water_guard_radius;
+    }
+    if (float(column_height) <= globals.sea_level + float(sea_margin)) {
         return false;
     }
-    for (int step_z = -CAVE_WATER_STEPS; step_z <= CAVE_WATER_STEPS; step_z++) {
-        for (int step_x = -CAVE_WATER_STEPS; step_x <= CAVE_WATER_STEPS; step_x++) {
+    if (water_guard_radius <= 0) {
+        return true;
+    }
+    int steps = (water_guard_radius + CAVE_WATER_STEP - 1) / CAVE_WATER_STEP;
+    for (int step_z = -steps; step_z <= steps; step_z++) {
+        for (int step_x = -steps; step_x <= steps; step_x++) {
             HydroTileSample sample;
             bool is_known = sample_hydrology_tile(
                 world_x + step_x * CAVE_WATER_STEP,
@@ -449,6 +643,22 @@ public bool column_allows_caves(int world_x, int world_z, uint column_height) {
 }
 
 public int cave_roof_thickness(int world_x, int world_z, uint seed) {
+    UndergroundGlobals ug = underground_globals[0];
+    if (ug.cave_config_address != 0ull) {
+        CaveConfigGpu cfg = *((CaveConfigGpu*)ug.cave_config_address);
+        float noise = worldgen_noise_2d_fractal(
+            int(seed ^ cfg.entrance_seed_offset),
+            biome_noise_type(cfg.entrance_noise_type),
+            (cfg.entrance_octaves > 1u) ? FNL_FRACTAL_FBM : FNL_FRACTAL_NONE,
+            cfg.entrance_frequency,
+            int(max(cfg.entrance_octaves, 1u)),
+            2.0,
+            0.5,
+            float2(float(world_x), float(world_z))
+        );
+        float opening = smoothstep(cfg.entrance_start, cfg.entrance_full, noise);
+        return int(ceil(float(cfg.minimum_roof) * (1.0 - opening)));
+    }
     float entrance_noise = worldgen_noise_2d_freq(
         int(biome_seed_cave_tunnel(seed, 2u)),
         WORLDGEN_NOISE_OPENSIMPLEX2,
@@ -459,19 +669,111 @@ public int cave_roof_thickness(int world_x, int world_z, uint seed) {
     return int(ceil(float(CAVE_MINIMUM_ROOF) * (1.0 - opening)));
 }
 
+bool evaluate_cave_layer(uint seed, uint layer_index, CaveLayerGpu layer, int depth, int3 world_pos, float width_scale) {
+    if ((layer.flags & CAVE_LAYER_FLAG_ENABLED) == 0u) {
+        return false;
+    }
+    if (depth < layer.depth_min || depth > layer.depth_max || world_pos.y < layer.altitude_min || world_pos.y > layer.altitude_max) {
+        return false;
+    }
+    float depth_span = float(max(layer.depth_max - layer.depth_min, 1));
+    float depth_ratio = clamp(float(depth - layer.depth_min) / depth_span, 0.0, 1.0);
+    float width = (layer.threshold + layer.deep_widening * depth_ratio) * width_scale;
+    if (width <= 0.0) {
+        return false;
+    }
+    float3 sample_pos = float3(float(world_pos.x), float(world_pos.y) * layer.vertical_stretch, float(world_pos.z));
+    uint base_seed = seed ^ layer.seed_offset ^ ((layer_index + 1u) * 0x9E3779B9u);
+    if (layer.warp_amplitude > 0.0 && layer.warp_frequency > 0.0) {
+        sample_pos.x += worldgen_noise_3d(int(base_seed ^ 0x85EBCA6Bu), FNL_NOISE_OPENSIMPLEX2, layer.warp_frequency, sample_pos) * layer.warp_amplitude;
+        sample_pos.z += worldgen_noise_3d(int(base_seed ^ 0x5E5E535Au), FNL_NOISE_OPENSIMPLEX2, layer.warp_frequency, sample_pos) * layer.warp_amplitude;
+        sample_pos.y += worldgen_noise_3d(int(base_seed ^ 0x94D7110Bu), FNL_NOISE_OPENSIMPLEX2, layer.warp_frequency, sample_pos) * layer.warp_amplitude * 0.5;
+    }
+    int noise_type = biome_noise_type(layer.noise_type);
+    int fractal = (layer.octaves > 1u) ? graph_fractal_type(layer.fractal_type) : FNL_FRACTAL_NONE;
+    int octaves = int(max(layer.octaves, 1u));
+    float lacunarity = layer.lacunarity > 0.0 ? layer.lacunarity : 2.0;
+    float gain = layer.gain > 0.0 ? layer.gain : 0.5;
+    if (layer.kind == CAVE_LAYER_KIND_CAVERN) {
+        return worldgen_noise_3d_fractal(int(base_seed), noise_type, fractal, layer.frequency, octaves, lacunarity, gain, sample_pos) > (1.0 - width);
+    }
+    if (layer.kind == CAVE_LAYER_KIND_FISSURE) {
+        return abs(worldgen_noise_3d_fractal(int(base_seed), noise_type, fractal, layer.frequency, octaves, lacunarity, gain, sample_pos)) <= width;
+    }
+    uint first_seed = (layer.seed_offset == 0u && layer_index == 0u) ? (seed ^ 0x5BD1E995u) : base_seed;
+    uint second_seed = (layer.seed_offset == 0u && layer_index == 0u) ? (seed ^ (2u * 0x5BD1E995u)) : (base_seed ^ 0x5BD1E995u);
+    if (abs(worldgen_noise_3d_fractal(int(first_seed), noise_type, fractal, layer.frequency, octaves, lacunarity, gain, sample_pos)) > width) {
+        return false;
+    }
+    return abs(worldgen_noise_3d_fractal(int(second_seed), noise_type, fractal, layer.frequency, octaves, lacunarity, gain, sample_pos)) <= width;
+}
+
 public bool cave_carves(ColumnSample column, int3 voxel_world_position) {
     int depth = max(int(column.height) - voxel_world_position.y, -1);
     if (depth == -1 && voxel_world_position.y == int(column.height) + 1) {
         depth = 0;
         voxel_world_position.y -= 1;
     }
-    if (column.allows_carving == 0u
-        || depth < 0
-        || depth > CAVE_MAXIMUM_DEPTH
-        || voxel_world_position.y < CAVE_WORLD_FLOOR) {
+    if (column.allows_carving == 0u || depth < 0) {
         return false;
     }
     uint seed = biome_globals[0].semente;
+    UndergroundGlobals ug = underground_globals[0];
+    if (ug.cave_config_address != 0ull) {
+        if ((ug.flags & UNDERGROUND_FLAG_CAVES) == 0u) {
+            return false;
+        }
+        CaveConfigGpu cfg = *((CaveConfigGpu*)ug.cave_config_address);
+        if ((cfg.flags & CAVE_CONFIG_FLAG_ENABLED) == 0u
+            || depth > cfg.maximum_depth
+            || voxel_world_position.y < cfg.world_floor) {
+            return false;
+        }
+        if (column.underground_biome_entry != UNDERGROUND_BIOME_NONE && ug.underground_biomes_address != 0ull) {
+            UndergroundBiomeGpu ug_biome = ((UndergroundBiomeGpu*)ug.underground_biomes_address)[column.underground_biome_entry];
+            if ((ug_biome.flags & UNDERGROUND_BIOME_FLAG_ALLOW_CARVING) == 0u) {
+                return false;
+            }
+        }
+        if (depth < cfg.minimum_roof && depth < cave_roof_thickness(voxel_world_position.x, voxel_world_position.z, seed)) {
+            return false;
+        }
+        float safe_width_scale = clamp(column.cave_width_scale, 0.0, 4.0);
+        bool layers_hit = false;
+        if (!(ug.cave_graph_id != NOISE_GRAPH_INVALID_ID && ug.cave_graph_mode == CAVE_GRAPH_MODE_REPLACE)
+            && ug.cave_layers_address != 0ull) {
+            CaveLayerGpu* layers = (CaveLayerGpu*)ug.cave_layers_address;
+            for (uint layer_index = 0u; layer_index < ug.cave_layer_count; layer_index++) {
+                if (evaluate_cave_layer(seed, layer_index, layers[layer_index], depth, voxel_world_position, safe_width_scale)) {
+                    layers_hit = true;
+                    break;
+                }
+            }
+        }
+        if (ug.cave_graph_id == NOISE_GRAPH_INVALID_ID) {
+            return layers_hit;
+        }
+        GraphEvalContext ctx;
+        ctx.raw_x = float(voxel_world_position.x);
+        ctx.raw_z = float(voxel_world_position.z);
+        ctx.warped_x = float(voxel_world_position.x);
+        ctx.warped_z = float(voxel_world_position.z);
+        ctx.base_height = 0.0;
+        ctx.eroded_height = 0.0;
+        ctx.temperature = 0.0;
+        ctx.humidity = 0.0;
+        ctx.world_y = float(voxel_world_position.y);
+        ctx.depth = float(depth);
+        ctx.column_height = float(column.height);
+        bool graph_hit = eval_graph_value(ug.cave_graph_id, seed, ctx) >= ug.cave_graph_threshold;
+        if (ug.cave_graph_mode == CAVE_GRAPH_MODE_AND) return layers_hit && graph_hit;
+        if (ug.cave_graph_mode == CAVE_GRAPH_MODE_REPLACE) return graph_hit;
+        return layers_hit || graph_hit;
+    }
+
+    if (depth > CAVE_MAXIMUM_DEPTH || voxel_world_position.y < CAVE_WORLD_FLOOR) {
+        return false;
+    }
     float width = CAVE_TUNNEL_WIDTH
         + CAVE_DEEP_WIDENING * float(depth) / float(CAVE_MAXIMUM_DEPTH);
     float3 position = float3(voxel_world_position) * float3(1.0, CAVE_VERTICAL_STRETCH, 1.0);

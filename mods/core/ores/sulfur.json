@@ -1,0 +1,31 @@
+{
+  "name": "sulfur",
+  "block": "sulfur",
+  "host_blocks": [
+    "#natural_stone"
+  ],
+  "biomes": [
+    "gruta_vulcanica"
+  ],
+  "altitude": {
+    "min": 4,
+    "max": 56
+  },
+  "distribution": {
+    "kind": "uniform"
+  },
+  "veins_per_chunk": 10.0,
+  "chance": 1.0,
+  "vein_size": {
+    "min": 4,
+    "max": 10
+  },
+  "vein_shape": "sheet",
+  "near_blocks": [
+    {
+      "block": "basalt",
+      "radius": 2
+    }
+  ],
+  "priority": 42
+}

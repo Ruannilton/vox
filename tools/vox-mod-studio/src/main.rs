@@ -14,6 +14,8 @@ mod item_folders;
 mod mob_spawn_model;
 mod model;
 mod noise_preview;
+mod ore_model;
+mod ore_preview;
 mod presets;
 mod slang_validator;
 mod ui;

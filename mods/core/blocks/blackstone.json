@@ -5,5 +5,8 @@
     "top": "blackstone_top",
     "sides": "blackstone",
     "bottom": "blackstone_top"
-  }
+  },
+  "tags": [
+    "natural_stone"
+  ]
 }

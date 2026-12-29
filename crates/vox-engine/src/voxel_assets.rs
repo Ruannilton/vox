@@ -8,9 +8,12 @@ use tracing::info;
 use vox_vpack::atmosphere::{BiomeAtmosphere, compile_biome_atmospheres};
 use vox_vpack::particles::{ParticleCatalog, ParticleEmitter, ParticleError};
 use vox_vpack::mob_spawn_rules::{MobSpawnCatalog, MobSpawnRules};
+use vox_vpack::caves::CompiledCaveConfig;
+use vox_vpack::ores::{CompiledOreRules, OreCatalog};
 use vox_vpack::terrain_fit::{
     CompiledStructureRoads, CompiledTerrainFit, compile_structure_properties,
 };
+use vox_vpack::underground::CompiledUndergroundBiomes;
 use vox_vpack::vegetation::{VegetationCatalog, VegetationRules};
 use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
@@ -107,6 +110,9 @@ pub struct VoxelAssets {
     pub(crate) wfc_areas: Vec<Option<Arc<WfcArea>>>,
     pub biome_structures: Vec<BiomeStructureEntry>,
     pub vegetation_rules: Arc<VegetationRules>,
+    pub cave_config: Arc<CompiledCaveConfig>,
+    pub underground_biomes: Arc<CompiledUndergroundBiomes>,
+    pub ore_rules: Arc<CompiledOreRules>,
     pub biome_atmospheres: Arc<[BiomeAtmosphere]>,
     pub particle_catalog: Arc<ParticleCatalog>,
     pub block_particle_emitters: Arc<std::collections::HashMap<u16, Vec<ParticleEmitter>>>,
@@ -240,6 +246,42 @@ impl VoxelAssets {
                     path: target_path.clone(),
                     message: format!("falha ao compilar grafos de ruido: {}", error),
                 })?;
+
+        let cave_config = CompiledCaveConfig::from_json_or_default(
+            &decoded.cave_config_json,
+            &compiled_noise_graphs,
+        )
+        .map(Arc::new)
+        .map_err(|error| AssetsError::Validation {
+            path: target_path.clone(),
+            message: error.to_string(),
+        })?;
+
+        let underground_biomes = CompiledUndergroundBiomes::from_json_or_fallback(
+            &decoded.underground_biomes_json,
+            &decoded.biome_definitions,
+            decoded.biome_globals.num_biomas as usize,
+            &compiled_noise_graphs,
+        )
+        .map(Arc::new)
+        .map_err(|error| AssetsError::Validation {
+            path: target_path.clone(),
+            message: error.to_string(),
+        })?;
+
+        let ore_rules = CompiledOreRules::compile(
+            &decoded.ore_rules,
+            &OreCatalog {
+                block_names: &decoded.block_names,
+                block_tags: &decoded.block_tags,
+                biome_names: &decoded.biome_names,
+            },
+        )
+        .map(Arc::new)
+        .map_err(|error| AssetsError::Validation {
+            path: target_path.clone(),
+            message: error.to_string(),
+        })?;
         let can_use_cpu_worldgen_parity = supports_cpu_worldgen_parity(
             &decoded.worldgen_config.pipeline_name,
             &decoded.worldgen_config.default_biome_generator,
@@ -363,6 +405,9 @@ impl VoxelAssets {
             wfc_areas,
             biome_structures: decoded.biome_structures,
             vegetation_rules,
+            cave_config,
+            underground_biomes,
+            ore_rules,
             biome_atmospheres: atmosphere.biomes,
             particle_catalog: atmosphere.particles,
             block_particle_emitters: atmosphere.block_emitters,

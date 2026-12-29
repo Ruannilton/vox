@@ -1,5 +1,8 @@
 {
   "name": "amethyst_block",
   "mesh": "builtin:cube",
-  "texture": "amethyst_block"
+  "texture": "amethyst_block",
+  "tags": [
+    "ore"
+  ]
 }

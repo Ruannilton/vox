@@ -1,14 +1,18 @@
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use vox_vpack::caves::{CaveConfigDocument, CaveLayerDocument, CaveLayerKind, CaveNoiseType};
 
-use crate::model::{ValidationSeverity, WorldgenConfig};
+use crate::model::{
+    UndergroundBiomesWorldgenConfig, ValidationSeverity, WorldgenConfig,
+};
 use crate::ui::app_shell::VoxModStudioApp;
 use crate::ui::controls::{
-    render_bottom_dock, render_inspector_section, render_vertical_resize_handle,
-    render_workspace_toolbar,
+    render_bottom_dock, render_inspector_section, render_segmented,
+    render_vertical_resize_handle, render_workspace_toolbar,
 };
 use crate::ui::theme::{
     SPACE_1, SPACE_2, SPACE_3, SPACE_4, studio_accent, studio_danger, studio_field, studio_muted,
@@ -282,7 +286,272 @@ pub fn render_manifest_tab(
                                                         )),
                                                 ),
                                         ),
-                                ),
+                                )
+                                .child({
+                                    let caves = wg.caves.clone().unwrap_or_default();
+                                    let layer_count = caves.layers.len();
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .pt(px(SPACE_2))
+                                        .gap(px(SPACE_2))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(studio_text())
+                                                        .child("Geração de Cavernas (worldgen.caves)"),
+                                                )
+                                                .child(
+                                                    Button::new("caves-layer-add")
+                                                        .label("+ Camada")
+                                                        .h(px(24.0))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            let wg = this
+                                                                .project
+                                                                .manifest
+                                                                .worldgen
+                                                                .get_or_insert_with(
+                                                                    WorldgenConfig::default,
+                                                                );
+                                                            let caves = wg.caves.get_or_insert_with(
+                                                                CaveConfigDocument::default,
+                                                            );
+                                                            if caves.layers.len() < 16 {
+                                                                caves.layers.push(
+                                                                    CaveLayerDocument {
+                                                                        name: format!(
+                                                                            "camada_{}",
+                                                                            caves.layers.len() + 1
+                                                                        ),
+                                                                        ..CaveLayerDocument::default()
+                                                                    },
+                                                                );
+                                                                this.mark_project_dirty();
+                                                                cx.notify();
+                                                            }
+                                                        })),
+                                                ),
+                                        )
+                                        .child(
+                                            Checkbox::new("caves-enabled")
+                                                .label("Ativar cavernas configuráveis")
+                                                .checked(caves.enabled)
+                                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                                    let wg = this
+                                                        .project
+                                                        .manifest
+                                                        .worldgen
+                                                        .get_or_insert_with(
+                                                            WorldgenConfig::default,
+                                                        );
+                                                    let caves = wg
+                                                        .caves
+                                                        .get_or_insert_with(
+                                                            CaveConfigDocument::default,
+                                                        );
+                                                    caves.enabled = *checked;
+                                                    this.mark_project_dirty();
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_family(mono.clone())
+                                                .text_color(studio_muted())
+                                                .child(format!(
+                                                    "Piso {} · Prof. máx. {} · Teto mín. {} · Guarda água {} · Camadas {}",
+                                                    caves.world_floor,
+                                                    caves.maximum_depth,
+                                                    caves.minimum_roof,
+                                                    caves.water_guard_radius,
+                                                    layer_count
+                                                )),
+                                        )
+                                        .children(caves.layers.into_iter().enumerate().map(
+                                            |(layer_idx, layer)| {
+                                                let kind_idx = match layer.kind {
+                                                    CaveLayerKind::Tunnel => 0,
+                                                    CaveLayerKind::Cavern => 1,
+                                                    CaveLayerKind::Fissure => 2,
+                                                };
+                                                div()
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap(px(SPACE_2))
+                                                    .child(
+                                                        Checkbox::new(SharedString::from(format!(
+                                                            "cave-layer-en-{layer_idx}"
+                                                        )))
+                                                        .label(if layer.name.is_empty() {
+                                                            format!("Camada {}", layer_idx + 1)
+                                                        } else {
+                                                            layer.name
+                                                        })
+                                                        .checked(layer.enabled)
+                                                        .on_click(cx.listener(
+                                                            move |this, checked: &bool, _, cx| {
+                                                                if let Some(layer) = this
+                                                                    .project
+                                                                    .manifest
+                                                                    .worldgen
+                                                                    .get_or_insert_with(
+                                                                        WorldgenConfig::default,
+                                                                    )
+                                                                    .caves
+                                                                    .get_or_insert_with(
+                                                                        CaveConfigDocument::default,
+                                                                    )
+                                                                    .layers
+                                                                    .get_mut(layer_idx)
+                                                                {
+                                                                    layer.enabled = *checked;
+                                                                    this.mark_project_dirty();
+                                                                    cx.notify();
+                                                                }
+                                                            },
+                                                        )),
+                                                    )
+                                                    .child(render_segmented(
+                                                        &format!("cave-layer-kind-{layer_idx}"),
+                                                        &[
+                                                            ("tun", "Túnel"),
+                                                            ("cav", "Caverna"),
+                                                            ("fis", "Fissura"),
+                                                        ],
+                                                        kind_idx,
+                                                        move |this, idx, _, cx| {
+                                                            if let Some(layer) = this
+                                                                .project
+                                                                .manifest
+                                                                .worldgen
+                                                                .get_or_insert_with(
+                                                                    WorldgenConfig::default,
+                                                                )
+                                                                .caves
+                                                                .get_or_insert_with(
+                                                                    CaveConfigDocument::default,
+                                                                )
+                                                                .layers
+                                                                .get_mut(layer_idx)
+                                                            {
+                                                                layer.kind = match idx {
+                                                                    1 => CaveLayerKind::Cavern,
+                                                                    2 => CaveLayerKind::Fissure,
+                                                                    _ => CaveLayerKind::Tunnel,
+                                                                };
+                                                                this.mark_project_dirty();
+                                                                cx.notify();
+                                                            }
+                                                        },
+                                                        cx,
+                                                    ))
+                                                    .child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "cave-layer-del-{layer_idx}"
+                                                        )))
+                                                        .label("Remover")
+                                                        .h(px(24.0))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                let caves = this
+                                                                    .project
+                                                                    .manifest
+                                                                    .worldgen
+                                                                    .get_or_insert_with(
+                                                                        WorldgenConfig::default,
+                                                                    )
+                                                                    .caves
+                                                                    .get_or_insert_with(
+                                                                        CaveConfigDocument::default,
+                                                                    );
+                                                                if layer_idx < caves.layers.len() {
+                                                                    caves.layers.remove(layer_idx);
+                                                                    this.mark_project_dirty();
+                                                                    cx.notify();
+                                                                }
+                                                            },
+                                                        )),
+                                                    )
+                                            },
+                                        ))
+                                })
+                                .child({
+                                    let climate = wg
+                                        .underground_biomes
+                                        .as_ref()
+                                        .map(|u| u.climate.clone())
+                                        .unwrap_or_default();
+                                    let noise_idx = match climate.noise_type {
+                                        CaveNoiseType::Simplex => 0,
+                                        CaveNoiseType::Perlin => 1,
+                                        CaveNoiseType::Cellular => 2,
+                                    };
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .pt(px(SPACE_2))
+                                        .gap(px(SPACE_2))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(studio_text())
+                                                .child("Clima Subterrâneo (worldgen.underground_biomes)"),
+                                        )
+                                        .child(render_segmented(
+                                            "ug-climate-noise",
+                                            &[
+                                                ("smp", "Simplex"),
+                                                ("prl", "Perlin"),
+                                                ("cel", "Cellular"),
+                                            ],
+                                            noise_idx,
+                                            |this, idx, _, cx| {
+                                                let wg = this
+                                                    .project
+                                                    .manifest
+                                                    .worldgen
+                                                    .get_or_insert_with(WorldgenConfig::default);
+                                                let ug = wg.underground_biomes.get_or_insert_with(
+                                                    || UndergroundBiomesWorldgenConfig {
+                                                        climate: Default::default(),
+                                                    },
+                                                );
+                                                ug.climate.noise_type = match idx {
+                                                    1 => CaveNoiseType::Perlin,
+                                                    2 => CaveNoiseType::Cellular,
+                                                    _ => CaveNoiseType::Simplex,
+                                                };
+                                                this.mark_project_dirty();
+                                                cx.notify();
+                                            },
+                                            cx,
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_family(mono.clone())
+                                                .text_color(studio_muted())
+                                                .child(format!(
+                                                    "Temp {:.4} · Umid {:.4} · Estr. {:.4} · Escala Y {:.2} · Oitavas {}",
+                                                    climate.temperature_frequency,
+                                                    climate.humidity_frequency,
+                                                    climate.weirdness_frequency,
+                                                    climate.vertical_scale,
+                                                    climate.octaves
+                                                )),
+                                        )
+                                }),
                         ),
                 )
                 .child(render_bottom_dock(
@@ -350,6 +619,7 @@ pub fn render_manifest_tab(
                             .child(info_row("Origem", &source_path, mono.clone()))
                             .child(info_row("Blocos", &app.project.blocks.len().to_string(), mono.clone()))
                             .child(info_row("Biomas", &app.project.biomes.len().to_string(), mono.clone()))
+                            .child(info_row("Minérios", &app.project.ores.len().to_string(), mono.clone()))
                             .child(info_row(
                                 "Estruturas",
                                 &(app.project.static_structures.len()

@@ -1,5 +1,8 @@
 {
   "name": "diorite",
   "mesh": "builtin:cube",
-  "texture": "diorite"
+  "texture": "diorite",
+  "tags": [
+    "natural_stone"
+  ]
 }

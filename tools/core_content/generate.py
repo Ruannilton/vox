@@ -8,6 +8,7 @@ from blocks import append_block_order, retag_existing_blocks, write_building_blo
 from check import find_problems
 from meshes import write_meshes
 from mobs import write_mobs
+from ores import write_ores
 from output import CORE_DIRECTORY, discard_stale_files
 from plants import write_plants
 from structures import write_structures
@@ -25,6 +26,7 @@ def main() -> int:
     retag_existing_blocks()
     write_mobs()
     write_biomes(write_structures())
+    write_ores()
     append_block_order(blocks.names, previous)
     GENERATED_BLOCKS.write_text("\n".join(blocks.names) + "\n", encoding="utf-8")
     discard_stale_files()

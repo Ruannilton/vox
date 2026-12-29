@@ -220,6 +220,7 @@ pub fn generate_noise_preview(
                             eroded_height: params.graph_context_eroded_height,
                             temperature: params.graph_context_temperature,
                             humidity: params.graph_context_humidity,
+                            ..GraphEvalContext::default()
                         };
                         let value =
                             eval_graph_value_cpu(compiled, selected_graph_index, params.seed, context);

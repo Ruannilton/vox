@@ -104,6 +104,9 @@ float2 vegetation_climate(int2 position) {
     context.eroded_height = 0.0;
     context.temperature = 0.0;
     context.humidity = 0.0;
+    context.world_y = 0.0;
+    context.depth = 0.0;
+    context.column_height = 0.0;
     uint graph_ids[4] = {
         globals.terrain_graph_id,
         globals.erosion_graph_id,
@@ -271,6 +274,8 @@ void vegetation_candidates(uint3 group_id : SV_GroupID, uint3 local_id : SV_Grou
             column.raw_height = float(height);
             column.slope = slope;
             column.allows_carving = column_allows_caves(position.x, position.y, column.height) ? 1u : 0u;
+            column.underground_biome_entry = UNDERGROUND_BIOME_NONE;
+            column.cave_width_scale = 1.0;
             uint surface_block = worldgen_block_at(
                 biome_definitions[biome_index],
                 column,

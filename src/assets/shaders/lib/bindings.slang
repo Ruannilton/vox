@@ -58,6 +58,7 @@ import lib.gpu_types;
 [[vk::binding(49, 0)]] StructuredBuffer<uint>                       coarse_stamp_cells;
 [[vk::binding(50, 0)]] StructuredBuffer<WorldgenProbeGlobals>       worldgen_probe_globals;
 [[vk::binding(51, 0)]] StructuredBuffer<VegetationGlobals>          vegetation_globals;
+[[vk::binding(52, 0)]] StructuredBuffer<UndergroundGlobals>         underground_globals;
 
 [[vk::binding(0, 1)]]  Texture2D<float>           depth_image;
 [[vk::binding(1, 1)]]  Texture2D<uint>            guide_normal_block_image;

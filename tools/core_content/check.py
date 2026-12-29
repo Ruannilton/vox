@@ -28,6 +28,7 @@ class Checker:
         self.structures = load_folder(core / "structures")
         self.biomes = load_folder(core / "biomes")
         self.vegetation = load_folder(core / "vegetation")
+        self.ores = load_folder(core / "ores") if (core / "ores").is_dir() else {}
         self.mobs = {name: content for name, content in load_folder(core / "mobs").items()}
         self.effects = {path.stem for path in (core / "particles").glob("*.json")}
         self.textures = {path.relative_to(core / "textures").with_suffix("").as_posix() for path in (core / "textures").rglob("*.png")}
@@ -73,6 +74,11 @@ class Checker:
             owner = f"bioma {name}"
             for key in ("surface_block", "subsurface_block", "deep_block"):
                 self.expect_block(biome[key], owner)
+            for key in ("floor_block", "wall_block", "ceiling_block"):
+                if key in biome and biome[key]:
+                    self.expect_block(biome[key], owner)
+            if "surface_biomes" in biome:
+                self.expect_biomes(biome["surface_biomes"], owner)
             totals = {"standard": 0, "large": 0}
             for entry in biome.get("structures", []):
                 structure = self.structures.get(local(entry["structure"]))
@@ -157,6 +163,27 @@ class Checker:
                     self.expect_block(soil, owner)
             self.check_particles(mob, owner)
 
+    def check_ores(self) -> None:
+        for name, ore in self.ores.items():
+            owner = f"minerio {name}"
+            self.expect_block(ore["block"], owner)
+            for host in ore.get("host_blocks", []):
+                self.expect_block(host, owner)
+            for entry in ore.get("replace_map", []):
+                self.expect_block(entry["host"], owner)
+                self.expect_block(entry["block"], owner)
+            self.expect_biomes(ore.get("biomes", []), owner)
+            self.expect_biomes([entry["biome"] for entry in ore.get("biome_chances", [])], owner)
+            for key in ("avoid_blocks", "near_blocks"):
+                for entry in ore.get(key, []):
+                    if "block" in entry and entry["block"]:
+                        block_name = local(entry["block"])
+                        if block_name not in ("air", "water"):
+                            self.expect_block(entry["block"], owner)
+                    if "tag" in entry and entry["tag"]:
+                        tag_name = entry["tag"] if entry["tag"].startswith("#") else f"#{entry['tag']}"
+                        self.expect_block(tag_name, owner)
+
     def check_order(self) -> None:
         order = json.loads((self.core / "mod.json").read_text(encoding="utf-8"))["block_order"]
         self.expect(len(order) == len(set(order)), "mod.json: block_order tem nomes repetidos")
@@ -170,6 +197,7 @@ def find_problems(core: Path) -> list[str]:
     checker.check_biomes()
     checker.check_structures()
     checker.check_vegetation()
+    checker.check_ores()
     checker.check_mobs()
     checker.check_order()
     return checker.problems

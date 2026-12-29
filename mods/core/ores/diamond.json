@@ -1,0 +1,36 @@
+{
+  "name": "diamond",
+  "block": "diamond_ore",
+  "host_blocks": [
+    "#natural_stone"
+  ],
+  "replace_map": [
+    {
+      "host": "deepslate",
+      "block": "deepslate_diamond_ore"
+    }
+  ],
+  "altitude": {
+    "min": 4,
+    "max": 32
+  },
+  "distribution": {
+    "kind": "triangular",
+    "peak": 12
+  },
+  "veins_per_chunk": 4.0,
+  "chance": 0.85,
+  "vein_size": {
+    "min": 2,
+    "max": 6
+  },
+  "vein_shape": "cluster",
+  "air_exposure": "avoid",
+  "avoid_blocks": [
+    {
+      "block": "water",
+      "radius": 3
+    }
+  ],
+  "priority": 50
+}

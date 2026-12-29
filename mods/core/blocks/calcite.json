@@ -1,5 +1,8 @@
 {
   "name": "calcite",
   "mesh": "builtin:cube",
-  "texture": "calcite"
+  "texture": "calcite",
+  "tags": [
+    "natural_stone"
+  ]
 }

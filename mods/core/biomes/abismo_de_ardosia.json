@@ -1,0 +1,47 @@
+{
+  "name": "abismo_de_ardosia",
+  "underground": true,
+  "depth": {
+    "min": 65,
+    "max": 160
+  },
+  "altitude": {
+    "min": 4,
+    "max": 72
+  },
+  "climate": {
+    "temperature": -0.5,
+    "humidity": 0.1,
+    "weirdness": -0.4
+  },
+  "surface_block": "deepslate",
+  "floor_block": "deepslate",
+  "subsurface_block": "tuff",
+  "deep_block": "deepslate",
+  "wall_block": "deepslate",
+  "ceiling_block": "deepslate",
+  "floor_depth": 2,
+  "cave_modifier": {
+    "width_scale": 1.25,
+    "carving": true
+  },
+  "atmosphere": {
+    "grass": [0.72, 0.78, 0.86],
+    "foliage": [0.72, 0.78, 0.86],
+    "water": [0.7, 0.78, 0.88],
+    "sky": [0.55, 0.6, 0.7],
+    "fog": {
+      "color": [0.14, 0.16, 0.22],
+      "density": 0.028,
+      "base": 40,
+      "height": 28
+    }
+  },
+  "particles": [
+    {
+      "effect": "esporos",
+      "density": 0.1
+    }
+  ],
+  "layers": []
+}

@@ -1,5 +1,8 @@
 {
   "name": "redstone_ore",
   "mesh": "builtin:cube",
-  "texture": "redstone_ore"
+  "texture": "redstone_ore",
+  "tags": [
+    "ore"
+  ]
 }

@@ -1,0 +1,30 @@
+{
+  "name": "lapis",
+  "block": "lapis_ore",
+  "host_blocks": [
+    "#natural_stone"
+  ],
+  "replace_map": [
+    {
+      "host": "deepslate",
+      "block": "deepslate_lapis_ore"
+    }
+  ],
+  "altitude": {
+    "min": 6,
+    "max": 56
+  },
+  "distribution": {
+    "kind": "triangular",
+    "peak": 26
+  },
+  "veins_per_chunk": 5.0,
+  "chance": 1.0,
+  "vein_size": {
+    "min": 3,
+    "max": 7
+  },
+  "vein_shape": "cluster",
+  "air_exposure": "avoid",
+  "priority": 35
+}

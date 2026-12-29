@@ -37,6 +37,8 @@ pub(crate) struct ModWorldgenConfig {
     pub(crate) temperature_frequency: Option<f64>,
     pub(crate) humidity_frequency: Option<f64>,
     pub(crate) world_offset: Option<[f64; 2]>,
+    pub(crate) caves: Option<Value>,
+    pub(crate) underground_biomes: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -131,6 +133,8 @@ pub(crate) struct ResolvedPack {
     pub(crate) worldgen_erosion_graph: String,
     pub(crate) worldgen_temperature_graph: String,
     pub(crate) worldgen_humidity_graph: String,
+    pub(crate) worldgen_caves: Option<Map<String, Value>>,
+    pub(crate) worldgen_underground_biomes: Option<Map<String, Value>>,
     pub(crate) textures: BTreeMap<String, ResolvedTextureEntry>,
     pub(crate) meshes: BTreeMap<String, ResolvedMeshEntry>,
     pub(crate) emitters: BTreeMap<String, ResolvedObjectEntry>,
@@ -143,6 +147,8 @@ pub(crate) struct ResolvedPack {
     pub(crate) structure_index: HashMap<String, usize>,
     pub(crate) vegetation: Vec<ResolvedObjectEntry>,
     pub(crate) vegetation_index: HashMap<String, usize>,
+    pub(crate) ores: Vec<ResolvedObjectEntry>,
+    pub(crate) ore_index: HashMap<String, usize>,
     pub(crate) particles: Vec<ResolvedObjectEntry>,
     pub(crate) particle_index: HashMap<String, usize>,
     pub(crate) wasm_modules: Vec<ResolvedWasmEntry>,
@@ -255,6 +261,8 @@ pub(crate) fn resolve_mods(
         worldgen_erosion_graph: String::new(),
         worldgen_temperature_graph: String::new(),
         worldgen_humidity_graph: String::new(),
+        worldgen_caves: None,
+        worldgen_underground_biomes: None,
         textures: BTreeMap::new(),
         meshes: BTreeMap::new(),
         emitters: BTreeMap::new(),
@@ -267,6 +275,8 @@ pub(crate) fn resolve_mods(
         structure_index: HashMap::new(),
         vegetation: Vec::new(),
         vegetation_index: HashMap::new(),
+        ores: Vec::new(),
+        ore_index: HashMap::new(),
         particles: Vec::new(),
         particle_index: HashMap::new(),
         wasm_modules: Vec::new(),
@@ -375,6 +385,7 @@ pub(crate) fn resolve_mods(
                 VmodEntryKind::BiomeJson => register_biomes(&mut resolved, mod_id, entry)?,
                 VmodEntryKind::StructureJson => register_structures(&mut resolved, mod_id, entry)?,
                 VmodEntryKind::VegetationJson => register_vegetation(&mut resolved, mod_id, entry)?,
+                VmodEntryKind::OreJson => register_ore(&mut resolved, mod_id, entry)?,
                 VmodEntryKind::ParticleJson => register_particle(&mut resolved, mod_id, entry)?,
                 _ => {}
             }
@@ -520,6 +531,53 @@ fn apply_worldgen_config(
     }
     if let Some(offset) = cfg.world_offset {
         globals.offset_mundial = [offset[0] as f32, offset[1] as f32];
+    }
+    if let Some(ref caves_value) = cfg.caves {
+        let caves_object = caves_value
+            .as_object()
+            .ok_or_else(|| format!("mod '{mod_id}': worldgen.caves deve ser um objeto JSON"))?;
+        let mut qualified = caves_object.clone();
+        if let Some(graph_name) = qualified
+            .get("cave_graph")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            qualified.insert(
+                "cave_graph".to_string(),
+                Value::String(canonicalize_resource_id(mod_id, graph_name)),
+            );
+        }
+        resolved.worldgen_caves = Some(match resolved.worldgen_caves.take() {
+            Some(existing) => merge_json_objects(&existing, &qualified),
+            None => qualified,
+        });
+    }
+    if let Some(ref underground_value) = cfg.underground_biomes {
+        let underground_object = underground_value.as_object().ok_or_else(|| {
+            format!("mod '{mod_id}': worldgen.underground_biomes deve ser um objeto JSON")
+        })?;
+        let mut qualified = underground_object.clone();
+        if let Some(climate_object) = qualified.get_mut("climate").and_then(Value::as_object_mut) {
+            for graph_key in ["temperature_graph", "humidity_graph", "weirdness_graph"] {
+                if let Some(graph_name) = climate_object
+                    .get(graph_key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                {
+                    climate_object.insert(
+                        graph_key.to_string(),
+                        Value::String(canonicalize_resource_id(mod_id, graph_name)),
+                    );
+                }
+            }
+        }
+        resolved.worldgen_underground_biomes =
+            Some(match resolved.worldgen_underground_biomes.take() {
+                Some(existing) => merge_json_objects(&existing, &qualified),
+                None => qualified,
+            });
     }
     Ok(())
 }
@@ -1115,6 +1173,70 @@ fn register_vegetation(
     Ok(())
 }
 
+fn register_ore(
+    resolved: &mut ResolvedPack,
+    mod_id: &str,
+    entry: &VmodEntry,
+) -> Result<(), String> {
+    let parsed: Value = serde_json::from_slice(&entry.data)
+        .map_err(|_| format!("{mod_id}:{}: JSON inválido", entry.path))?;
+    let object = parsed.as_object().ok_or_else(|| {
+        format!(
+            "{mod_id}:{}: regra de minério deve ser objeto JSON",
+            entry.path
+        )
+    })?;
+    let ore_name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "{mod_id}:{}: regra de minério sem campo 'name'",
+                entry.path
+            )
+        })?;
+    if ore_name.contains(':') {
+        return Err(format!(
+            "{mod_id}:{}: nome de minério '{ore_name}' não deve conter ':' (use pasta overrides/ para modificar outro mod)",
+            entry.path
+        ));
+    }
+    let canonical = canonicalize_resource_id(mod_id, ore_name);
+    if let Some(&existing_index) = resolved.ore_index.get(&canonical) {
+        return Err(format!(
+            "colisão acidental de regra de minério '{canonical}': definida por '{}' e novamente por '{mod_id}' (use override explícito em overrides/)",
+            resolved.ores[existing_index].owner_mod
+        ));
+    }
+    let index = resolved.ores.len();
+    resolved.ores.push(ResolvedObjectEntry {
+        canonical_name: canonical.clone(),
+        owner_mod: mod_id.to_string(),
+        fields: qualify_ore_object(mod_id, object),
+    });
+    resolved.ore_index.insert(canonical, index);
+    Ok(())
+}
+
+fn apply_ore_override(
+    resolved: &mut ResolvedPack,
+    mod_id: &str,
+    ore_index: usize,
+    mode: &str,
+    object: &Map<String, Value>,
+) {
+    let mut qualified_patch = qualify_ore_object(mod_id, object);
+    qualified_patch.remove("override");
+    qualified_patch.remove("mode");
+    if mode == "replace" {
+        resolved.ores[ore_index].fields = qualified_patch;
+        return;
+    }
+    resolved.ores[ore_index].fields =
+        merge_json_objects(&resolved.ores[ore_index].fields, &qualified_patch);
+}
+
 fn apply_vegetation_override(
     resolved: &mut ResolvedPack,
     mod_id: &str,
@@ -1186,6 +1308,18 @@ fn apply_override(
         return Ok(());
     }
 
+    let ore_index = resolved.ore_index.get(target_name).copied();
+    if entry.path.starts_with("overrides/ores/") {
+        let Some(index) = ore_index else {
+            return Err(format!(
+                "{mod_id}:{}: regra de minério '{target_name}' não encontrada em nenhum mod anterior",
+                entry.path
+            ));
+        };
+        apply_ore_override(resolved, mod_id, index, mode, object);
+        return Ok(());
+    }
+
     if let Some(&block_idx) = resolved.block_index.get(target_name) {
         let mut qualified_patch = qualify_block_object(mod_id, object);
         qualified_patch.remove("override");
@@ -1237,6 +1371,11 @@ fn apply_override(
 
     if let Some(index) = vegetation_index {
         apply_vegetation_override(resolved, mod_id, index, mode, object);
+        return Ok(());
+    }
+
+    if let Some(index) = ore_index {
+        apply_ore_override(resolved, mod_id, index, mode, object);
         return Ok(());
     }
 
@@ -1310,14 +1449,32 @@ fn qualify_biome_object(mod_id: &str, source: &Map<String, Value>) -> Map<String
     let mut result = Map::with_capacity(source.len());
     for (key, value) in source {
         let new_value = match key.as_str() {
-            "surface_block" | "subsurface_block" | "deep_block" | "plant_block" => {
-                match value.as_str() {
-                    Some(block_string) if !block_string.is_empty() => {
-                        Value::String(canonicalize_resource_id(mod_id, block_string))
-                    }
-                    _ => value.clone(),
+            "surface_block"
+            | "subsurface_block"
+            | "deep_block"
+            | "floor_block"
+            | "wall_block"
+            | "ceiling_block"
+            | "plant_block" => match value.as_str() {
+                Some(block_string) if !block_string.is_empty() => {
+                    Value::String(canonicalize_resource_id(mod_id, block_string))
                 }
-            }
+                _ => value.clone(),
+            },
+            "surface_biomes" => match value.as_array() {
+                Some(biomes_array) => Value::Array(
+                    biomes_array
+                        .iter()
+                        .map(|item| match item.as_str() {
+                            Some(biome_name) if !biome_name.is_empty() => {
+                                Value::String(canonicalize_resource_id(mod_id, biome_name))
+                            }
+                            _ => item.clone(),
+                        })
+                        .collect(),
+                ),
+                None => value.clone(),
+            },
             "particles" => qualify_particle_emitters(mod_id, value),
             "structures" => match value.as_array() {
                 Some(structures_array) => {
@@ -1404,6 +1561,121 @@ fn qualify_vegetation_reference(mod_id: &str, value: &Value) -> Value {
         }
         _ => value.clone(),
     }
+}
+
+fn qualify_ore_object(mod_id: &str, source: &Map<String, Value>) -> Map<String, Value> {
+    let mut result = Map::with_capacity(source.len());
+    for (key, value) in source {
+        let new_value = match key.as_str() {
+            "name" => qualify_vegetation_reference(mod_id, value),
+            "block" => qualify_ore_block_reference(mod_id, value),
+            "host_blocks" => match value.as_array() {
+                Some(array) => Value::Array(
+                    array
+                        .iter()
+                        .map(|item| qualify_ore_block_reference(mod_id, item))
+                        .collect(),
+                ),
+                None => value.clone(),
+            },
+            "replace_map" => match value.as_array() {
+                Some(array) => Value::Array(
+                    array
+                        .iter()
+                        .map(|item| match item.as_object() {
+                            Some(entry_obj) => {
+                                let mut qualified_entry = entry_obj.clone();
+                                if let Some(host) = entry_obj.get("host") {
+                                    qualified_entry.insert(
+                                        "host".to_string(),
+                                        qualify_ore_block_reference(mod_id, host),
+                                    );
+                                }
+                                if let Some(block) = entry_obj.get("block") {
+                                    qualified_entry.insert(
+                                        "block".to_string(),
+                                        qualify_ore_block_reference(mod_id, block),
+                                    );
+                                }
+                                Value::Object(qualified_entry)
+                            }
+                            None => item.clone(),
+                        })
+                        .collect(),
+                ),
+                None => value.clone(),
+            },
+            "biomes" => match value.as_array() {
+                Some(array) => Value::Array(
+                    array
+                        .iter()
+                        .map(|item| qualify_vegetation_reference(mod_id, item))
+                        .collect(),
+                ),
+                None => value.clone(),
+            },
+            "biome_chances" => match value.as_array() {
+                Some(array) => Value::Array(
+                    array
+                        .iter()
+                        .map(|item| match item.as_object() {
+                            Some(entry_obj) => {
+                                let mut qualified_entry = entry_obj.clone();
+                                if let Some(biome) = entry_obj.get("biome") {
+                                    qualified_entry.insert(
+                                        "biome".to_string(),
+                                        qualify_vegetation_reference(mod_id, biome),
+                                    );
+                                }
+                                Value::Object(qualified_entry)
+                            }
+                            None => item.clone(),
+                        })
+                        .collect(),
+                ),
+                None => value.clone(),
+            },
+            "avoid_blocks" | "near_blocks" => qualify_ore_proximity_list(mod_id, value),
+            _ => value.clone(),
+        };
+        result.insert(key.clone(), new_value);
+    }
+    result
+}
+
+fn qualify_ore_block_reference(mod_id: &str, value: &Value) -> Value {
+    match value.as_str() {
+        Some("air" | "core:air") => Value::String("core:air".to_string()),
+        Some("water" | "core:water") => Value::String("core:water".to_string()),
+        Some(reference) if !reference.is_empty() && !reference.starts_with('#') => {
+            Value::String(canonicalize_resource_id(mod_id, reference))
+        }
+        _ => value.clone(),
+    }
+}
+
+fn qualify_ore_proximity_list(mod_id: &str, value: &Value) -> Value {
+    let Some(array) = value.as_array() else {
+        return value.clone();
+    };
+    Value::Array(
+        array
+            .iter()
+            .map(|item| match item.as_object() {
+                Some(entry_obj) => {
+                    let mut qualified_entry = entry_obj.clone();
+                    if let Some(block) = entry_obj.get("block") {
+                        qualified_entry.insert(
+                            "block".to_string(),
+                            qualify_ore_block_reference(mod_id, block),
+                        );
+                    }
+                    Value::Object(qualified_entry)
+                }
+                None => item.clone(),
+            })
+            .collect(),
+    )
 }
 
 fn qualify_structure_block_reference(mod_id: &str, raw_name: &str) -> String {

@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::f32::consts::PI;
 
 use serde_json::{Map, Value};
+use vox_vpack::noise_graph::{CompiledNoiseGraphs, NoiseGraphDocument, compile_noise_graphs};
+use vox_vpack::ores::{CompiledOreRules, OreCatalog};
 use vox_vpack::{
     BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME, BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER,
     BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT, BLOCK_DEFINITION_FLAG_CAST_SHADOWS,
@@ -19,9 +21,9 @@ use vox_vpack::{
     StructureDefinition, StructurePaletteEntry, StructureParam, TEMPLATE_FLAG_FULL_CUBE,
     TEMPLATE_FLAG_VMESH, VpackBiomeProperties, VpackBlockRule, VpackBlockTag, VpackBlockbenchModel,
     VpackData, VpackEcsWasmModule, VpackMobRig, VpackMobSpecies, VpackMobTag, VpackModInfo,
-    VpackParticleEffect, VpackStructureProperties, VpackStructureTag, VpackVegetationRule,
-    VpackWasmModule, VpackWfcRules, VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph,
-    VpackWorldgenModule,
+    VpackOreRule, VpackParticleEffect, VpackStructureProperties, VpackStructureTag,
+    VpackVegetationRule, VpackWasmModule, VpackWfcRules, VpackWorldTicker, VpackWorldgenConfig,
+    VpackWorldgenGraph, VpackWorldgenModule,
 };
 
 use crate::builder_assets::{
@@ -29,8 +31,9 @@ use crate::builder_assets::{
     resolve_and_decode_texture_layer, resolve_texture_faces,
 };
 use crate::builder_world::{
-    MAX_STRUCTURE_EXTENT_XZ, STRUCTURE_KIND_WFC, build_biomes, build_structures,
-    count_surface_biomes, json_number, validate_built_structures_and_biomes,
+    MAX_STRUCTURE_EXTENT_XZ, STRUCTURE_KIND_WFC, build_biomes, build_cave_config_json,
+    build_structures, build_underground_biomes_json, count_surface_biomes, json_number,
+    validate_built_structures_and_biomes,
 };
 use crate::prefabs::build_entity_prefabs;
 use crate::resolver::{EMPTY_FLUID_NAME, ResolvedPack, StringPair};
@@ -541,6 +544,24 @@ pub(crate) fn build_vpack_data(
     validate_and_normalize_mob_spawns(resolved)?;
     collect_mob_and_structure_tags_and_tickers(resolved)?;
 
+    let block_tags: Vec<VpackBlockTag> = resolved
+        .block_tags
+        .iter()
+        .map(|pair| VpackBlockTag {
+            tag_name: pair.key.clone(),
+            block_name: pair.value.clone(),
+        })
+        .collect();
+    let compiled_graphs = compile_pack_noise_graphs(&worldgen_graphs)?;
+    let cave_config_json = build_cave_config_json(resolved, &compiled_graphs)?;
+    let underground_biomes_json = build_underground_biomes_json(
+        resolved,
+        &built_biomes,
+        biome_globals.num_biomas,
+        &compiled_graphs,
+    )?;
+    let ore_rules = build_ore_rules(resolved, &block_names, &block_tags, &built_biomes.names)?;
+
     let structure_properties = built_structures
         .properties
         .into_iter()
@@ -553,14 +574,7 @@ pub(crate) fn build_vpack_data(
         block_registry,
         block_physics,
         block_behaviors,
-        block_tags: resolved
-            .block_tags
-            .iter()
-            .map(|pair| VpackBlockTag {
-                tag_name: pair.key.clone(),
-                block_name: pair.value.clone(),
-            })
-            .collect(),
+        block_tags,
         mob_species: resolved
             .mob_species
             .iter()
@@ -659,7 +673,82 @@ pub(crate) fn build_vpack_data(
         structure_properties,
         fluid_names,
         fluid_definitions,
+        cave_config_json,
+        underground_biomes_json,
+        ore_rules,
     })
+}
+
+fn compile_pack_noise_graphs(
+    worldgen_graphs: &[VpackWorldgenGraph],
+) -> Result<CompiledNoiseGraphs, String> {
+    if worldgen_graphs.is_empty() {
+        return Ok(CompiledNoiseGraphs::default());
+    }
+    let mut documents = Vec::with_capacity(worldgen_graphs.len());
+    for graph in worldgen_graphs {
+        let mut document: NoiseGraphDocument =
+            serde_json::from_str(&graph.json_source).map_err(|error| {
+                format!(
+                    "worldgen.graphs '{}': JSON inválido ({error})",
+                    graph.graph_name
+                )
+            })?;
+        document.id = graph.graph_name.clone();
+        documents.push(document);
+    }
+    compile_noise_graphs(&documents).map_err(|error| format!("worldgen.graphs: {error}"))
+}
+
+fn build_ore_rules(
+    resolved: &ResolvedPack,
+    block_names: &[String],
+    block_tags: &[VpackBlockTag],
+    biome_names: &[String],
+) -> Result<Vec<VpackOreRule>, String> {
+    if resolved.ores.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ordered: Vec<(i32, &str)> = resolved
+        .ores
+        .iter()
+        .map(|entry| {
+            let priority = entry
+                .fields
+                .get("priority")
+                .and_then(Value::as_i64)
+                .unwrap_or(0) as i32;
+            (priority, entry.canonical_name.as_str())
+        })
+        .collect();
+    ordered.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(right.1)));
+
+    let mut rules = Vec::with_capacity(ordered.len());
+    for (_, canonical_name) in ordered {
+        let entry = &resolved.ores[resolved.ore_index[canonical_name]];
+        let context_label = format!("regra de minério '{canonical_name}'");
+        let mut fields = Map::new();
+        for (key, value) in &entry.fields {
+            if !value.is_null() {
+                fields.insert(key.clone(), value.clone());
+            }
+        }
+        fields.insert("name".to_string(), Value::String(canonical_name.to_string()));
+        let encoded = serde_json::to_string(&Value::Object(fields))
+            .map_err(|error| format!("{context_label}: falha ao gravar as regras ({error})"))?;
+        rules.push(VpackOreRule {
+            ore_name: canonical_name.to_string(),
+            json_source: encoded,
+        });
+    }
+
+    let catalog = OreCatalog {
+        block_names,
+        block_tags,
+        biome_names,
+    };
+    CompiledOreRules::compile(&rules, &catalog).map_err(|error| error.to_string())?;
+    Ok(rules)
 }
 
 fn resolve_graph_id(

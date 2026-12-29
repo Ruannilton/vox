@@ -30,7 +30,7 @@ use crate::world_regions::{RegionCommand, STRUCTURE_REACH_CHUNKS, squared_distan
 use crate::world_save::{VoxelCapture, collect_voxel_capture};
 
 const VEGETATION_APPLY_BUDGET_MS: f64 = 1.5;
-const COMPUTE_GPU_QUERY_COUNT: u32 = 8;
+const COMPUTE_GPU_QUERY_COUNT: u32 = 12;
 const COMPUTE_QUERY_COLUMNS_START: u32 = 0;
 const COMPUTE_QUERY_COLUMNS_END: u32 = 1;
 const COMPUTE_QUERY_GENERATE_START: u32 = 2;
@@ -39,6 +39,10 @@ const COMPUTE_QUERY_STAMP_START: u32 = 4;
 const COMPUTE_QUERY_STAMP_END: u32 = 5;
 const COMPUTE_QUERY_PACK_START: u32 = 6;
 const COMPUTE_QUERY_PACK_END: u32 = 7;
+const COMPUTE_QUERY_DECORATE_START: u32 = 8;
+const COMPUTE_QUERY_DECORATE_END: u32 = 9;
+const COMPUTE_QUERY_ORES_START: u32 = 10;
+const COMPUTE_QUERY_ORES_END: u32 = 11;
 
 struct ComputeGpuTelemetry {
     tracy_gpu: Option<vox_tracy::TracyGpuContext>,
@@ -1307,6 +1311,102 @@ fn worker_try_submit_full_batch(
                     COMPUTE_QUERY_GENERATE_END,
                     span,
                 ));
+            }
+        }
+
+        if handles.has_underground_biomes {
+            let decorate_barrier = [vk::MemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                .dst_access_mask(
+                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                )];
+            let dep_decorate = vk::DependencyInfo::default().memory_barriers(&decorate_barrier);
+            handles
+                .gpu
+                .device
+                .cmd_pipeline_barrier2(command_buffer, &dep_decorate);
+            let mut decorate_span = None;
+            if let Some(pool) = query_pool {
+                decorate_span = compute_telemetry.begin_span("DecorateUnderground");
+                handles.gpu.device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    pool,
+                    COMPUTE_QUERY_DECORATE_START,
+                );
+            }
+            handles.gpu.device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                handles.decorate_underground_pipeline,
+            );
+            handles
+                .gpu
+                .device
+                .cmd_dispatch(command_buffer, 4, 4, 4 * task_count);
+            if let Some(pool) = query_pool {
+                handles.gpu.device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    pool,
+                    COMPUTE_QUERY_DECORATE_END,
+                );
+                if let Some(mut span) = decorate_span {
+                    span.end_zone();
+                    gpu_spans.push((
+                        COMPUTE_QUERY_DECORATE_START,
+                        COMPUTE_QUERY_DECORATE_END,
+                        span,
+                    ));
+                }
+            }
+        }
+
+        if handles.has_ore_rules {
+            let ores_barrier = [vk::MemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                .dst_access_mask(
+                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                )];
+            let dep_ores = vk::DependencyInfo::default().memory_barriers(&ores_barrier);
+            handles
+                .gpu
+                .device
+                .cmd_pipeline_barrier2(command_buffer, &dep_ores);
+            let mut ores_span = None;
+            if let Some(pool) = query_pool {
+                ores_span = compute_telemetry.begin_span("GenerateOres");
+                handles.gpu.device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    pool,
+                    COMPUTE_QUERY_ORES_START,
+                );
+            }
+            handles.gpu.device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                handles.generate_ores_pipeline,
+            );
+            handles
+                .gpu
+                .device
+                .cmd_dispatch(command_buffer, task_count, 1, 1);
+            if let Some(pool) = query_pool {
+                handles.gpu.device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    pool,
+                    COMPUTE_QUERY_ORES_END,
+                );
+                if let Some(mut span) = ores_span {
+                    span.end_zone();
+                    gpu_spans.push((COMPUTE_QUERY_ORES_START, COMPUTE_QUERY_ORES_END, span));
+                }
             }
         }
 

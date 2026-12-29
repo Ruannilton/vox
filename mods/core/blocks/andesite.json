@@ -1,5 +1,8 @@
 {
   "name": "andesite",
   "mesh": "builtin:cube",
-  "texture": "andesite"
+  "texture": "andesite",
+  "tags": [
+    "natural_stone"
+  ]
 }

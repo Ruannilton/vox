@@ -4,10 +4,10 @@ use vox_vpack::NoiseNodeKind;
 
 pub(crate) fn graph_node_accent(kind: NoiseNodeKind) -> Hsla {
     match kind {
-        NoiseNodeKind::Noise2D | NoiseNodeKind::SubGraph => studio_info(),
+        NoiseNodeKind::Noise2D | NoiseNodeKind::Noise3D | NoiseNodeKind::SubGraph => studio_info(),
         NoiseNodeKind::Constant => studio_muted(),
         NoiseNodeKind::ContextInput | NoiseNodeKind::Output => studio_ok(),
-        NoiseNodeKind::DomainWarp => studio_accent(),
+        NoiseNodeKind::DomainWarp | NoiseNodeKind::DomainWarp3D => studio_accent(),
         NoiseNodeKind::MathUnary
         | NoiseNodeKind::MathBinary
         | NoiseNodeKind::Interpolate
