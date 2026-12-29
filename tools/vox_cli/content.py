@@ -17,7 +17,7 @@ PACK_TOOLS = ("vox-mod", "vox-pack")
 
 def build_content(state: BuildState) -> None:
     (BIN_DIRECTORY / "mods").mkdir(parents=True, exist_ok=True)
-    build_core_wasm()
+    build_core_wasm(state)
     build_pack_tools()
     for step in pack_steps():
         run_step(state, step)
@@ -25,7 +25,7 @@ def build_content(state: BuildState) -> None:
 
 def build_pack_tools() -> None:
     report("ferramentas de empacotamento (vox-mod, vox-pack)...")
-    run_checked([find_tool("cargo"), "build", "--bin", "vox-mod", "--bin", "vox-pack"])
+    run_checked([find_tool("cargo"), "build", "--workspace", "--bin", "vox-mod", "--bin", "vox-pack"])
     target_directory = REPOSITORY_ROOT / "target" / "debug"
     for executable in PACK_TOOLS:
         built_binary = target_directory / f"{executable}{EXECUTABLE_SUFFIX}"
@@ -76,28 +76,58 @@ def run_step(state: BuildState, step: BuildStep) -> None:
     state.save()
 
 
-def build_core_wasm() -> None:
+def build_core_wasm(state: BuildState) -> None:
     if not WASM_MANIFEST.exists():
         return
     target_directory = WASM_WORKSPACE / "target"
-    report("core.wasm...")
-    run_checked(
-        [
-            find_tool("cargo"),
-            "build",
-            "--manifest-path",
-            str(WASM_MANIFEST),
-            "--target",
-            WASM_TARGET,
-            "--target-dir",
-            str(target_directory),
-            "--release",
-        ]
-    )
-    built_module = target_directory / WASM_TARGET / "release" / "vox_ecs_core.wasm"
     published_module = CORE_MOD_DIRECTORY / "ecs" / "core.wasm"
+    command = (
+        find_tool("cargo"),
+        "build",
+        "--manifest-path",
+        str(WASM_MANIFEST),
+        "--target",
+        WASM_TARGET,
+        "--target-dir",
+        str(target_directory),
+        "--release",
+    )
+    step = BuildStep("wasm:core", command, (published_module,), wasm_sources(published_module))
+    if state.is_current(step):
+        report("core.wasm em dia")
+        return
+    report("core.wasm...")
+    state.forget(step)
+    state.save()
+    run_checked(list(step.command))
+    built_module = target_directory / WASM_TARGET / "release" / "vox_ecs_core.wasm"
     if not published_module.exists() or not filecmp.cmp(built_module, published_module, shallow=False):
         shutil.copyfile(built_module, published_module)
+    state.record(step)
+    state.save()
+
+
+def wasm_sources(published_module: Path) -> tuple[Path, ...]:
+    sources: list[Path] = [WASM_MANIFEST]
+    lock_file = WASM_MANIFEST.parent / "Cargo.lock"
+    if lock_file.is_file():
+        sources.append(lock_file)
+    ecs_directory = CORE_MOD_DIRECTORY / "ecs"
+    if ecs_directory.is_dir():
+        sources.extend(
+            path
+            for path in sorted(ecs_directory.rglob("*"))
+            if path.is_file() and path != published_module
+        )
+    for crate_name in ("vox-mod-abi", "vox-mod-macros", "vox-mod-sdk"):
+        crate_directory = REPOSITORY_ROOT / "crates" / crate_name
+        if crate_directory.is_dir():
+            sources.extend(
+                path
+                for path in sorted(crate_directory.rglob("*"))
+                if path.is_file() and (path.suffix == ".rs" or path.name == "Cargo.toml")
+            )
+    return tuple(dict.fromkeys(sources))
 
 
 def tool_path(executable: str) -> Path:
