@@ -947,7 +947,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     })
 }
 
-pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
+fn validate_vpack_header_and_crc(raw_bytes: &[u8]) -> Result<(VpackHeader, u64, u64), VpackError> {
     let header = decode_vpack_header(raw_bytes)?;
 
     if header.magic != VPCK_MAGIC {
@@ -1018,6 +1018,14 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         });
     }
 
+    Ok((header, biome_globals_bytes, biome_record_bytes))
+}
+
+fn validate_vpack_section_sizes(
+    header: &VpackHeader,
+    biome_globals_bytes: u64,
+    biome_record_bytes: u64,
+) -> Result<(), VpackError> {
     for (section_index, section_info) in header.sections.iter().enumerate() {
         if !range_within_bounds(section_info.offset, section_info.size, header.total_size) {
             return Err(VpackError::SectionOutOfBounds { section_index });
@@ -1025,111 +1033,118 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     }
 
     if !validate_section_size(
-        &header,
+        header,
         VpackSectionId::BlockRegistry,
         header.block_count as u64 * size_of::<BlockDefinition>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::BlockPhysics,
         header.block_count as u64 * size_of::<PhysicsDefinition>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::MeshTemplates,
         header.template_count as u64 * size_of::<MeshTemplate>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::HeavyTemplates,
         header.heavy_template_count as u64 * size_of::<HeavyTemplate>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::TemplateMeshlets,
         header.meshlet_count as u64 * size_of::<TemplateMeshlet>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::TemplateVertices,
         header.vertex_count as u64 * size_of::<[f32; 4]>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::TemplateColors,
         header.vertex_count as u64 * size_of::<u32>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::TemplateTriangles,
         header.triangle_count as u64 * size_of::<u32>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::TemplateUvs,
         header.uv_count as u64 * size_of::<[f32; 2]>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::SparseDescriptors,
         header.template_count as u64 * size_of::<SparseTemplateDescriptor>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::SparseBitmasks,
         header.sparse_bitmask_word_count as u64 * size_of::<u32>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::SparsePalettes,
         header.sparse_palette_count as u64 * size_of::<u32>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::SparseColors,
         header.sparse_color_count as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::LightEmitters,
         header.emitter_count as u64 * size_of::<LightEmitterDefinition>() as u64,
-    ) || !validate_section_size(&header, VpackSectionId::BiomeGlobals, biome_globals_bytes)
+    ) || !validate_section_size(header, VpackSectionId::BiomeGlobals, biome_globals_bytes)
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::BiomeDefinitions,
             header.biome_count as u64 * biome_record_bytes,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::BiomeNoiseLayers,
             header.biome_layer_count as u64 * size_of::<BiomeNoiseLayer>() as u64,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::TextureMipsRgba8,
             header.texture_total_bytes,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::StructureDefinitions,
             header.structure_count as u64 * size_of::<StructureDefinition>() as u64,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::StructureVoxels,
             header.structure_voxel_count as u64 * size_of::<u32>() as u64,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::StructurePaletteEntries,
             header.structure_palette_count as u64 * size_of::<StructurePaletteEntry>() as u64,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::StructureParams,
             header.structure_param_count as u64 * size_of::<StructureParam>() as u64,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::BiomeStructures,
             header.biome_structure_count as u64 * size_of::<BiomeStructureEntry>() as u64,
         )
         || (header.version >= VPCK_VERSION_V6
             && !validate_section_size(
-                &header,
+                header,
                 VpackSectionId::BlockBehaviors,
                 header.block_count as u64 * size_of::<BlockBehaviorDefinition>() as u64,
             ))
     {
         return Err(VpackError::SectionSizeMismatch);
     }
+
+    Ok(())
+}
+
+pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
+    let (header, biome_globals_bytes, biome_record_bytes) = validate_vpack_header_and_crc(raw_bytes)?;
+    validate_vpack_section_sizes(&header, biome_globals_bytes, biome_record_bytes)?;
 
     let mods = decode_mod_manifests(
         section_bytes(raw_bytes, &header, VpackSectionId::ModManifests),

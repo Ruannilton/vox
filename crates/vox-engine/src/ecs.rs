@@ -939,12 +939,7 @@ impl EcsWorld {
         let _ = self.world.remove_resource::<StructureNameLookup>();
     }
 
-    pub fn step_and_update(
-        &mut self,
-        frame_delta_seconds: f32,
-        voxel_engine: &VoxelEngine,
-        assets: &VoxelAssets,
-    ) {
+    fn ensure_world_handles(&mut self, voxel_engine: &VoxelEngine) {
         if !self.world.contains_resource::<MirrorHandle>() {
             self.world
                 .insert_resource(MirrorHandle(Arc::clone(voxel_engine.mirror())));
@@ -979,6 +974,15 @@ impl EcsWorld {
             self.world
                 .insert_resource(FluidHandle(voxel_engine.fluid_bridge()));
         }
+    }
+
+    pub fn step_and_update(
+        &mut self,
+        frame_delta_seconds: f32,
+        voxel_engine: &VoxelEngine,
+        assets: &VoxelAssets,
+    ) {
+        self.ensure_world_handles(voxel_engine);
         let camera_chunk = chunk_coordinate_from_world(self.render_pose().position.to_array());
         let mut focus_chunks = vec![camera_chunk];
         for transform in self
