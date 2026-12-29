@@ -1381,7 +1381,7 @@ mod tests {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct AbiFluidSample {
     pub fluid_id: u32,
     pub mass: u32,

@@ -2411,6 +2411,17 @@ mod tests {
         assert_eq!(regenerated.levels, chain.levels);
         assert_eq!(regenerated.pixels, chain.pixels);
     }
+
+    #[test]
+    fn truncated_sections_return_errors_without_panicking() {
+        assert!(decode_binary_entries(&[1, 0], 1).is_err());
+        assert!(decode_entity_prefabs_section(&[0; 8], 1).is_err());
+        assert!(decode_string_table(&[5, 0, 0, 0, b'a'], 1).is_err());
+        assert!(decode_wasm_modules_section(&[4, 0, 0, 0, b'a', b'b'], 1).is_err());
+        assert!(decode_ecs_wasm_modules_section(&[2, 0], 1).is_err());
+        let globals = decode_legacy_biome_globals_48(&[0; 12]);
+        assert_eq!(globals.semente, BiomeGlobals::default().semente);
+    }
 }
 
 pub fn encode_vpack(data: &VpackData) -> Result<Vec<u8>, VpackError> {

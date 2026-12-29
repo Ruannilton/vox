@@ -3362,13 +3362,7 @@ fn register_ecs_host_functions(
             let Some(dst) = memory.data_mut(&mut caller).get_mut(start..end) else {
                 return 0;
             };
-            let src = unsafe {
-                std::slice::from_raw_parts(
-                    &abi as *const vox_mod_abi::AbiFluidSample as *const u8,
-                    std::mem::size_of::<vox_mod_abi::AbiFluidSample>(),
-                )
-            };
-            dst.copy_from_slice(src);
+            dst.copy_from_slice(bytemuck::bytes_of(&abi));
             1
         },
     )?;
@@ -5746,5 +5740,16 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         let natural_mask = u32::from_le_bytes(mem[16388..16392].try_into().unwrap());
         assert_eq!(player_mask, vox_mod_abi::VOXEL_PROVENANCE_PLAYER_BUILT);
         assert_eq!(natural_mask, 0);
+    }
+
+    #[test]
+    fn read_le_helpers_truncated_return_none() {
+        assert_eq!(read_u32_le(&[1, 2, 3], 0), None);
+        assert_eq!(read_i32_le(&[1, 2], 0), None);
+        assert_eq!(read_f32_le(&[1, 2, 3], 0), None);
+        assert_eq!(read_u64_le(&[1, 2, 3, 4, 5, 6, 7], 0), None);
+        assert_eq!(read_i64_le(&[0; 4], 0), None);
+        assert_eq!(read_f64_le(&[0; 7], 0), None);
+        assert_eq!(read_u32_le(&[1, 0, 0, 0], usize::MAX), None);
     }
 }
