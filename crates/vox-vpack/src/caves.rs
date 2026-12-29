@@ -243,6 +243,13 @@ impl Default for CaveConfigDocument {
     }
 }
 
+impl Default for CompiledCaveConfig {
+    fn default() -> Self {
+        Self::compile(&CaveConfigDocument::default(), &CompiledNoiseGraphs::default())
+            .expect("configuracao padrao de cavernas invalida")
+    }
+}
+
 impl CompiledCaveConfig {
     pub fn from_json_or_default(
         json_source: &str,
