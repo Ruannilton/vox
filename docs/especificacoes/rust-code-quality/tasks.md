@@ -6,9 +6,15 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: `antigravity/rust-code-quality`
-- **Atualizado em**: 2026-12-29 15:56
-- **Próximo passo**: executar Fases 1–5 (`RCQ-01`, `RCQ-02`, `RCQ-04`..`RCQ-18`) na branch `antigravity/rust-code-quality` e validar no CI do GitHub Actions
-- **Bloqueios e achados**: exceção `// SAFETY:` aprovada pelo Ruan e registrada na Regra 0 do `AGENTS.md` (`RCQ-03`). Auditoria feita em leitura na `main` (230 arquivos `.rs` em `crates/`, 116.996 linhas de produção antes de `#[cfg(test)]`). Nota: o CI (`.github/workflows/ci.yml`) ainda não executa `cargo clippy` nem `cargo fmt --check`, e não há `[workspace.lints]` no `Cargo.toml`.
+- **Atualizado em**: 2026-12-29 16:05
+- **Próximo passo**: validar o pipeline do GitHub Actions (Windows e Linux) no Draft PR da branch `antigravity/rust-code-quality`; marcar `[x]` nas tasks após o CI verde e usar o relatório do `cargo clippy` para os PRs de decomposição incremental (`RCQ-11`..`RCQ-13`), `too_many_arguments` (`RCQ-14`), `get_*`/`pub` (`RCQ-16`, `RCQ-18`)
+- **Bloqueios e achados**:
+  - Fase 1 (`RCQ-01`, `RCQ-02`): `[workspace.lints]` configurado em `Cargo.toml` e herdado pelos 13 crates de `crates/`, `rustfmt.toml` (`newline_style = "Native"`), `clippy.toml` e etapas `cargo fmt --check` + `cargo clippy --workspace --all-targets` adicionadas em `.github/workflows/ci.yml`.
+  - Fase 2 (`RCQ-04`..`RCQ-08`): 0 `.try_into().unwrap()` em produção em `wasm_ecs_runtime.rs` e `vox-vpack/src/format.rs` (mais 6 extras removidos em `wasm_aot_cache.rs`, `reflect.rs`, `backend.rs`, `wasm_reflect.rs`, `vox-mod-sdk/src/lib.rs` e `texture_mips.rs`); 0 `panic!` em `voxel_gpu.rs` (`VoxelGpuError`) e `voxel_gpu_pipelines.rs`; `EngineInitError` (`thiserror`) em `engine_state.rs`; `#[must_use]`/`debug_assert!` em `vox-framegraph`; 3 bugs reais de SSA corrigidos em `render_graph_bridge.rs` (`chunk_emitter_masks`, `hiz_pyramid`, `subvoxel_hash_build`); `let _ =` triados em `wasm_ecs_runtime.rs` e `voxapp.rs`.
+  - Fase 3 (`RCQ-09`, `RCQ-10`): `SdkCell<T>` protegido com `AtomicBool` (reentrância/concorrência) e `CMD_CURSOR`/`NEXT_TEMP_ENTITY_ID` convertidos para atomics (`mut_from_ref` removido); helpers seguros `GpuBuffer::{write_bytes, write_pod, zero_bytes}` e `submit_one_time_on_queue` unificado com comentários `// SAFETY:`.
+  - Fase 4 (`RCQ-14`): 4 de 5 `#[allow(clippy::type_complexity)]` removidos com type aliases (`mob_aquatic.rs`, `mob_herd.rs`, `mob_ai/mod.rs`) e 2 de 3 `#[allow(dead_code)]` em produção removidos (`voxel_gpu_uploads.rs`, `vegetation.rs`). Achado: `vox-mod-abi/src/lib.rs::unpack_u64` tem apenas 6 linhas (o diagnóstico de 741 linhas incluiu structs e asserts de módulo).
+  - Fase 5 (`RCQ-15`, `RCQ-17`): `.clone()` redundantes removidos em `vox-ui/src/input.rs`; canais one-shot `VoxelCapture`/`FluidCapture` convertidos para `mpsc::sync_channel(1)` em `world_regions.rs`, `voxel_engine.rs` e `voxel_fluid_worker.rs`. Achado: campos PT em `vox-vpack/src/types.rs` (`BiomeGlobals`, `BiomeDefinition`, `BiomeNoiseLayer`) são acoplados a shaders Slang, ferramentas Odin e simuladores Python — manter em task cross-layer futura.
+  - Nenhum build ou teste local foi executado (Regra 17 do `AGENTS.md`).
 
 ## Regras de Execução
 

@@ -788,7 +788,7 @@ impl VoxelEngine {
         &self,
         region: RegionCoordinate,
     ) -> mpsc::Receiver<VoxelCapture> {
-        let (reply, receiver) = mpsc::channel();
+        let (reply, receiver) = mpsc::sync_channel(1);
         self.enqueue_region_command(RegionCommand::Extract { region, reply });
         receiver
     }
@@ -806,7 +806,7 @@ impl VoxelEngine {
     }
 
     pub(crate) fn request_world_capture(&self) -> mpsc::Receiver<VoxelCapture> {
-        let (reply, receiver) = mpsc::channel();
+        let (reply, receiver) = mpsc::sync_channel(1);
         self.enqueue_region_command(RegionCommand::Capture { reply });
         receiver
     }
