@@ -82,6 +82,7 @@ float3 interpolate_shared_ug_climate(uint3 local_id) {
 
 bool is_neighbor_air_decorate(
     uint job_index,
+    uint dense_base,
     ChunkGenerationJob job,
     ColumnTileSample* column_tiles,
     int3 local_in_group,
@@ -96,6 +97,9 @@ bool is_neighbor_air_decorate(
         return shared_solid[idx] == 0u;
     }
     int3 nc = local_in_chunk + offset;
+    if (nc.x >= 0 && nc.x < CHUNK_SIZE && nc.y >= 0 && nc.y < CHUNK_SIZE && nc.z >= 0 && nc.z < CHUNK_SIZE) {
+        return temporary_dense_chunks[dense_base + dense_index_from_coordinate(nc)] == 0u;
+    }
     int3 nworld = job.chunk_world_origin + nc;
     uint tx = uint(clamp(nc.x + 1, 0, int(COLUMN_TILE_SIDE) - 1));
     uint tz = uint(clamp(nc.z + 1, 0, int(COLUMN_TILE_SIDE) - 1));
@@ -183,33 +187,53 @@ void decorate_underground(
     int3 local_in_group = int3(local_id);
     uint replacement = 0u;
 
-    if (world_pos.y < int(column_height)
-        && is_neighbor_air_decorate(job_index, job, column_tiles, local_in_group, coord, int3(0, 1, 0), ug_entry, ug_biome.cave_width_scale)) {
-        replacement = ug_biome.floor_block;
-    } else if (ug_biome.subsurface_block != 0u && ug_biome.floor_depth > 0u) {
-        for (int dy = 1; dy <= int(ug_biome.floor_depth); dy++) {
-            if (world_pos.y + dy >= int(column_height)) {
-                break;
-            }
-            if (is_neighbor_air_decorate(job_index, job, column_tiles, local_in_group, coord, int3(0, dy + 1, 0), ug_entry, ug_biome.cave_width_scale)) {
-                replacement = ug_biome.subsurface_block;
-                break;
+    int3 check_offsets[10];
+    uint check_blocks[10];
+    uint check_count = 0u;
+    if (world_pos.y < int(column_height)) {
+        check_offsets[check_count] = int3(0, 1, 0);
+        check_blocks[check_count] = ug_biome.floor_block;
+        check_count += 1u;
+        if (ug_biome.subsurface_block != 0u && ug_biome.floor_depth > 0u) {
+            uint max_sub = min(ug_biome.floor_depth, 4u);
+            for (uint dy = 1u; dy <= max_sub; dy++) {
+                if (world_pos.y + int(dy) >= int(column_height)) {
+                    break;
+                }
+                check_offsets[check_count] = int3(0, int(dy) + 1, 0);
+                check_blocks[check_count] = ug_biome.subsurface_block;
+                check_count += 1u;
             }
         }
     }
-
-    if (replacement == 0u
-        && is_neighbor_air_decorate(job_index, job, column_tiles, local_in_group, coord, int3(0, -1, 0), ug_entry, ug_biome.cave_width_scale)) {
-        replacement = ug_biome.ceiling_block;
+    if (ug_biome.ceiling_block != 0u) {
+        check_offsets[check_count] = int3(0, -1, 0);
+        check_blocks[check_count] = ug_biome.ceiling_block;
+        check_count += 1u;
     }
-    if (replacement == 0u) {
-        bool wall_exposed =
-            is_neighbor_air_decorate(job_index, job, column_tiles, local_in_group, coord, int3(1, 0, 0), ug_entry, ug_biome.cave_width_scale)
-            || is_neighbor_air_decorate(job_index, job, column_tiles, local_in_group, coord, int3(-1, 0, 0), ug_entry, ug_biome.cave_width_scale)
-            || is_neighbor_air_decorate(job_index, job, column_tiles, local_in_group, coord, int3(0, 0, 1), ug_entry, ug_biome.cave_width_scale)
-            || is_neighbor_air_decorate(job_index, job, column_tiles, local_in_group, coord, int3(0, 0, -1), ug_entry, ug_biome.cave_width_scale);
-        if (wall_exposed) {
-            replacement = ug_biome.wall_block;
+    if (ug_biome.wall_block != 0u) {
+        check_offsets[check_count] = int3(1, 0, 0);
+        check_blocks[check_count] = ug_biome.wall_block;
+        check_count += 1u;
+        check_offsets[check_count] = int3(-1, 0, 0);
+        check_blocks[check_count] = ug_biome.wall_block;
+        check_count += 1u;
+        check_offsets[check_count] = int3(0, 0, 1);
+        check_blocks[check_count] = ug_biome.wall_block;
+        check_count += 1u;
+        check_offsets[check_count] = int3(0, 0, -1);
+        check_blocks[check_count] = ug_biome.wall_block;
+        check_count += 1u;
+    }
+
+    [loop]
+    for (uint ci = 0u; ci < check_count; ci++) {
+        if (check_blocks[ci] == 0u) {
+            continue;
+        }
+        if (is_neighbor_air_decorate(job_index, dense_base, job, column_tiles, local_in_group, coord, check_offsets[ci], ug_entry, ug_biome.cave_width_scale)) {
+            replacement = check_blocks[ci];
+            break;
         }
     }
 
@@ -542,7 +566,7 @@ void generate_ores(
                                 if (wp.y < rule.altitude_min || wp.y > rule.altitude_max) {
                                     continue;
                                 }
-                                int d = int(ore_column_height_at(job_index, job, column_tiles, wp.x, wp.z)) - wp.y;
+                                int d = int(column_tiles[job_index * COLUMN_TILE_SIZE + uint(lp.x + 1) + uint(lp.z + 1) * COLUMN_TILE_SIDE].packed_height_biome & 0xFFFFu) - wp.y;
                                 if (d < rule.depth_min || d > rule.depth_max) {
                                     continue;
                                 }

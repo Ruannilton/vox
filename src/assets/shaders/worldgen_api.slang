@@ -126,15 +126,33 @@ public struct GraphEvalContext {
     public float column_height;
 };
 
-public float worldgen_noise_2d(int seed, int noise_type, float frequency, int octaves, float2 position) {
-    fnl_state noise_state = fnlCreateState(seed);
-    noise_state.noise_type = noise_type;
-    noise_state.frequency = frequency;
-    noise_state.octaves = octaves;
-    noise_state.fractal_type = octaves > 1 ? FNL_FRACTAL_FBM : FNL_FRACTAL_NONE;
-    noise_state.lacunarity = 2.0;
-    noise_state.gain = 0.5;
-    return fnlGetNoise2D(noise_state, position.x, position.y);
+float worldgen_single_noise_2d(fnl_state state, int seed, float x, float y) {
+    if (state.noise_type == FNL_NOISE_PERLIN) {
+        return _fnlSinglePerlin2D(seed, x, y);
+    }
+    if (state.noise_type == FNL_NOISE_CELLULAR) {
+        return _fnlSingleCellular2D(state, seed, x, y);
+    }
+    return _fnlSingleSimplex2D(seed, x, y);
+}
+
+float worldgen_single_noise_3d(fnl_state state, int seed, float x, float y, float z) {
+    if (state.noise_type == FNL_NOISE_PERLIN) {
+        return _fnlSinglePerlin3D(seed, x, y, z);
+    }
+    if (state.noise_type == FNL_NOISE_CELLULAR) {
+        return _fnlSingleCellular3D(state, seed, x, y, z);
+    }
+    return _fnlSingleOpenSimplex23D(seed, x, y, z);
+}
+
+float worldgen_simplex_3d(int seed, float frequency, float3 position) {
+    float x = position.x * frequency;
+    float y = position.y * frequency;
+    float z = position.z * frequency;
+    const float R3 = 2.0 / 3.0;
+    float r = (x + y + z) * R3;
+    return _fnlSingleOpenSimplex23D(seed, r - x, r - y, r - z);
 }
 
 public float worldgen_noise_2d_fractal(
@@ -151,10 +169,57 @@ public float worldgen_noise_2d_fractal(
     noise_state.noise_type = noise_type;
     noise_state.fractal_type = octaves > 1 ? fractal_type : FNL_FRACTAL_NONE;
     noise_state.frequency = frequency;
-    noise_state.octaves = octaves;
+    noise_state.octaves = max(octaves, 1);
     noise_state.lacunarity = lacunarity > 0.0 ? lacunarity : 2.0;
     noise_state.gain = gain > 0.0 ? gain : 0.5;
-    return fnlGetNoise2D(noise_state, position.x, position.y);
+    float x = position.x * noise_state.frequency;
+    float y = position.y * noise_state.frequency;
+    if (noise_state.noise_type == FNL_NOISE_OPENSIMPLEX2) {
+        const float SQRT3 = 1.7320508075688772935274463415059;
+        const float F2 = 0.5 * (SQRT3 - 1.0);
+        float t = (x + y) * F2;
+        x += t;
+        y += t;
+    }
+    if (noise_state.fractal_type == FNL_FRACTAL_NONE) {
+        return worldgen_single_noise_2d(noise_state, seed, x, y);
+    }
+    int cur_seed = seed;
+    float sum = 0.0;
+    float amp = _fnlCalculateFractalBounding(noise_state);
+    [loop]
+    for (int i = 0; i < noise_state.octaves; i++) {
+        float noise = worldgen_single_noise_2d(noise_state, cur_seed++, x, y);
+        if (noise_state.fractal_type == FNL_FRACTAL_RIDGED) {
+            noise = abs(noise);
+            sum += (noise * -2.0 + 1.0) * amp;
+            amp *= lerp(1.0, 1.0 - noise, noise_state.weighted_strength);
+        } else if (noise_state.fractal_type == FNL_FRACTAL_PINGPONG) {
+            noise = _fnlPingPong((noise + 1.0) * noise_state.ping_pong_strength);
+            sum += (noise - 0.5) * 2.0 * amp;
+            amp *= lerp(1.0, noise, noise_state.weighted_strength);
+        } else {
+            sum += noise * amp;
+            amp *= lerp(1.0, (noise + 1.0) * 0.5, noise_state.weighted_strength);
+        }
+        x *= noise_state.lacunarity;
+        y *= noise_state.lacunarity;
+        amp *= noise_state.gain;
+    }
+    return sum;
+}
+
+public float worldgen_noise_2d(int seed, int noise_type, float frequency, int octaves, float2 position) {
+    return worldgen_noise_2d_fractal(
+        seed,
+        noise_type,
+        octaves > 1 ? FNL_FRACTAL_FBM : FNL_FRACTAL_NONE,
+        frequency,
+        octaves,
+        2.0,
+        0.5,
+        position
+    );
 }
 
 public float worldgen_noise_3d_fractal(
@@ -171,10 +236,46 @@ public float worldgen_noise_3d_fractal(
     noise_state.noise_type = noise_type;
     noise_state.fractal_type = octaves > 1 ? fractal_type : FNL_FRACTAL_NONE;
     noise_state.frequency = frequency;
-    noise_state.octaves = octaves;
+    noise_state.octaves = max(octaves, 1);
     noise_state.lacunarity = lacunarity > 0.0 ? lacunarity : 2.0;
     noise_state.gain = gain > 0.0 ? gain : 0.5;
-    return fnlGetNoise3D(noise_state, position.x, position.y, position.z);
+    float x = position.x * noise_state.frequency;
+    float y = position.y * noise_state.frequency;
+    float z = position.z * noise_state.frequency;
+    if (noise_state.noise_type == FNL_NOISE_OPENSIMPLEX2) {
+        const float R3 = 2.0 / 3.0;
+        float r = (x + y + z) * R3;
+        x = r - x;
+        y = r - y;
+        z = r - z;
+    }
+    if (noise_state.fractal_type == FNL_FRACTAL_NONE) {
+        return worldgen_single_noise_3d(noise_state, seed, x, y, z);
+    }
+    int cur_seed = seed;
+    float sum = 0.0;
+    float amp = _fnlCalculateFractalBounding(noise_state);
+    [loop]
+    for (int i = 0; i < noise_state.octaves; i++) {
+        float noise = worldgen_single_noise_3d(noise_state, cur_seed++, x, y, z);
+        if (noise_state.fractal_type == FNL_FRACTAL_RIDGED) {
+            noise = abs(noise);
+            sum += (noise * -2.0 + 1.0) * amp;
+            amp *= lerp(1.0, 1.0 - noise, noise_state.weighted_strength);
+        } else if (noise_state.fractal_type == FNL_FRACTAL_PINGPONG) {
+            noise = _fnlPingPong((noise + 1.0) * noise_state.ping_pong_strength);
+            sum += (noise - 0.5) * 2.0 * amp;
+            amp *= lerp(1.0, noise, noise_state.weighted_strength);
+        } else {
+            sum += noise * amp;
+            amp *= lerp(1.0, (noise + 1.0) * 0.5, noise_state.weighted_strength);
+        }
+        x *= noise_state.lacunarity;
+        y *= noise_state.lacunarity;
+        z *= noise_state.lacunarity;
+        amp *= noise_state.gain;
+    }
+    return sum;
 }
 
 int graph_fractal_type(uint fractal_type) {
@@ -186,7 +287,7 @@ int graph_fractal_type(uint fractal_type) {
     }
 }
 
-public float eval_graph_value(uint graph_id, uint seed, GraphEvalContext ctx) {
+float eval_graph_value_impl(uint graph_id, uint seed, GraphEvalContext ctx, bool allow_3d) {
     BiomeGlobals globals = biome_globals[0];
     if (graph_id == NOISE_GRAPH_INVALID_ID
         || graph_id >= globals.num_graphs
@@ -210,6 +311,7 @@ public float eval_graph_value(uint graph_id, uint seed, GraphEvalContext ctx) {
     float output_value = header.default_value;
     uint graph_seed = seed ^ header.seed_salt;
 
+    [loop]
     for (uint i = 0u; i < header.op_count; i++) {
         NoiseNodeOp op = ops[header.op_start + i];
         uint dst = min(op.dst_reg, 15u);
@@ -232,50 +334,48 @@ public float eval_graph_value(uint graph_id, uint seed, GraphEvalContext ctx) {
             case 10u: value = ctx.column_height; break;
             default: value = 0.0; break;
             }
-        } else if (op.kind == NOISE_OP_NOISE_2D) {
+        } else if (op.kind == NOISE_OP_NOISE_2D || op.kind == NOISE_OP_DOMAIN_WARP) {
             float sx = (op.src_a == NOISE_REG_NONE) ? ctx.warped_x : regs[min(op.src_a, 15u)];
             float sz = (op.src_b == NOISE_REG_NONE) ? ctx.warped_z : regs[min(op.src_b, 15u)];
-            value = worldgen_noise_2d_fractal(
+            bool is_warp = op.kind == NOISE_OP_DOMAIN_WARP;
+            float n = worldgen_noise_2d_fractal(
                 int(graph_seed ^ op.seed_offset),
                 biome_noise_type(op.noise_type),
                 graph_fractal_type(op.sub_op),
                 op.param0,
                 int(max(op.octaves, 1u)),
-                op.param1,
-                op.param2,
+                is_warp ? op.param2 : op.param1,
+                is_warp ? op.param3 : op.param2,
                 float2(sx, sz)
             );
-        } else if (op.kind == NOISE_OP_NOISE_3D) {
-            float vertical_stretch = op.param3 > 0.0 ? op.param3 : 1.0;
+            if (is_warp) {
+                float base_coord = (op.extra0 == 0u) ? sx : sz;
+                value = base_coord + n * op.param1;
+            } else {
+                value = n;
+            }
+        } else if (allow_3d && (op.kind == NOISE_OP_NOISE_3D || op.kind == NOISE_OP_DOMAIN_WARP_3D)) {
+            bool is_warp = op.kind == NOISE_OP_DOMAIN_WARP_3D;
+            float vertical_stretch = (!is_warp && op.param3 > 0.0) ? op.param3 : 1.0;
             float sx = (op.src_a == NOISE_REG_NONE) ? ctx.raw_x : regs[min(op.src_a, 15u)];
             float sy = (op.src_b == NOISE_REG_NONE) ? (ctx.world_y * vertical_stretch) : regs[min(op.src_b, 15u)];
             float sz = (op.src_c == NOISE_REG_NONE) ? ctx.raw_z : regs[min(op.src_c, 15u)];
-            value = worldgen_noise_3d_fractal(
-                int(graph_seed ^ op.seed_offset),
-                biome_noise_type(op.noise_type),
-                graph_fractal_type(op.sub_op),
-                op.param0,
-                int(max(op.octaves, 1u)),
-                op.param1,
-                op.param2,
-                float3(sx, sy, sz)
-            );
-        } else if (op.kind == NOISE_OP_DOMAIN_WARP_3D) {
-            float sx = (op.src_a == NOISE_REG_NONE) ? ctx.raw_x : regs[min(op.src_a, 15u)];
-            float sy = (op.src_b == NOISE_REG_NONE) ? ctx.world_y : regs[min(op.src_b, 15u)];
-            float sz = (op.src_c == NOISE_REG_NONE) ? ctx.raw_z : regs[min(op.src_c, 15u)];
-            float base_coord = (op.extra0 == 1u) ? sy : ((op.extra0 == 2u) ? sz : sx);
             float n = worldgen_noise_3d_fractal(
                 int(graph_seed ^ op.seed_offset),
                 biome_noise_type(op.noise_type),
                 graph_fractal_type(op.sub_op),
                 op.param0,
                 int(max(op.octaves, 1u)),
-                op.param2,
-                op.param3,
+                is_warp ? op.param2 : op.param1,
+                is_warp ? op.param3 : op.param2,
                 float3(sx, sy, sz)
             );
-            value = base_coord + n * op.param1;
+            if (is_warp) {
+                float base_coord = (op.extra0 == 1u) ? sy : ((op.extra0 == 2u) ? sz : sx);
+                value = base_coord + n * op.param1;
+            } else {
+                value = n;
+            }
         } else if (op.kind == NOISE_OP_MATH_UNARY) {
             float input = (op.src_a == NOISE_REG_NONE) ? 0.0 : regs[min(op.src_a, 15u)];
             switch (op.sub_op) {
@@ -321,21 +421,6 @@ public float eval_graph_value(uint graph_id, uint seed, GraphEvalContext ctx) {
                 t = clamp(t, 0.0, 1.0);
             }
             value = op.param2 + t * (op.param3 - op.param2);
-        } else if (op.kind == NOISE_OP_DOMAIN_WARP) {
-            float sx = (op.src_a == NOISE_REG_NONE) ? ctx.warped_x : regs[min(op.src_a, 15u)];
-            float sz = (op.src_b == NOISE_REG_NONE) ? ctx.warped_z : regs[min(op.src_b, 15u)];
-            float base_coord = (op.extra0 == 0u) ? sx : sz;
-            float n = worldgen_noise_2d_fractal(
-                int(graph_seed ^ op.seed_offset),
-                biome_noise_type(op.noise_type),
-                graph_fractal_type(op.sub_op),
-                op.param0,
-                int(max(op.octaves, 1u)),
-                op.param2,
-                op.param3,
-                float2(sx, sz)
-            );
-            value = base_coord + n * op.param1;
         } else if (op.kind == NOISE_OP_THRESHOLD_GATE) {
             float cond_val = (op.src_a == NOISE_REG_NONE) ? 0.0 : regs[min(op.src_a, 15u)];
             float pass_val = (op.src_b == NOISE_REG_NONE) ? op.param1 : regs[min(op.src_b, 15u)];
@@ -395,17 +480,20 @@ public float eval_graph_value(uint graph_id, uint seed, GraphEvalContext ctx) {
     return output_value;
 }
 
+public float eval_graph_value(uint graph_id, uint seed, GraphEvalContext ctx) {
+    return eval_graph_value_impl(graph_id, seed, ctx, false);
+}
+
+public float eval_graph_value_3d(uint graph_id, uint seed, GraphEvalContext ctx) {
+    return eval_graph_value_impl(graph_id, seed, ctx, true);
+}
+
 public float worldgen_noise_2d_default(int seed, int noise_type, float2 position) {
-    fnl_state noise_state = fnlCreateState(seed);
-    noise_state.noise_type = noise_type;
-    return fnlGetNoise2D(noise_state, position.x, position.y);
+    return worldgen_noise_2d_fractal(seed, noise_type, FNL_FRACTAL_NONE, 0.01, 1, 2.0, 0.5, position);
 }
 
 public float worldgen_noise_2d_freq(int seed, int noise_type, float frequency, float2 position) {
-    fnl_state noise_state = fnlCreateState(seed);
-    noise_state.noise_type = noise_type;
-    noise_state.frequency = frequency;
-    return fnlGetNoise2D(noise_state, position.x, position.y);
+    return worldgen_noise_2d_fractal(seed, noise_type, FNL_FRACTAL_NONE, frequency, 1, 2.0, 0.5, position);
 }
 
 [anyValueSize(16)]
@@ -499,10 +587,7 @@ public uint apply_hydrology_carve(int world_x, int world_z, uint column_height) 
 }
 
 public float worldgen_noise_3d(int seed, int noise_type, float frequency, float3 position) {
-    fnl_state noise_state = fnlCreateState(seed);
-    noise_state.noise_type = noise_type;
-    noise_state.frequency = frequency;
-    return fnlGetNoise3D(noise_state, position.x, position.y, position.z);
+    return worldgen_noise_3d_fractal(seed, noise_type, FNL_FRACTAL_NONE, frequency, 1, 2.0, 0.5, position);
 }
 
 public uint biome_seed_cave_tunnel(uint seed, uint tunnel_index) {
@@ -545,9 +630,10 @@ public float3 sample_underground_climate_3d(int3 world_pos, int column_height) {
     int octaves = int(max(climate.octaves, 1u));
     int fractal = (climate.octaves > 1u) ? FNL_FRACTAL_FBM : FNL_FRACTAL_NONE;
     float3 sample_pos = float3(float(world_pos.x), float(world_pos.y) * climate.vertical_scale, float(world_pos.z));
+    [loop]
     for (uint channel = 0u; channel < 3u; channel++) {
         if (graph_ids[channel] != NOISE_GRAPH_INVALID_ID) {
-            result[channel] = eval_graph_value(graph_ids[channel], base_seed ^ salts[channel], ctx);
+            result[channel] = eval_graph_value_3d(graph_ids[channel], base_seed ^ salts[channel], ctx);
         } else {
             result[channel] = worldgen_noise_3d_fractal(
                 int(base_seed ^ salts[channel]),
@@ -644,29 +730,37 @@ public bool column_allows_caves(int world_x, int world_z, uint column_height) {
 
 public int cave_roof_thickness(int world_x, int world_z, uint seed) {
     UndergroundGlobals ug = underground_globals[0];
+    int noise_seed = int(biome_seed_cave_tunnel(seed, 2u));
+    int noise_type = WORLDGEN_NOISE_OPENSIMPLEX2;
+    int fractal = FNL_FRACTAL_NONE;
+    float frequency = CAVE_ENTRANCE_FREQUENCY;
+    int octaves = 1;
+    float start_val = CAVE_ENTRANCE_START;
+    float full_val = CAVE_ENTRANCE_FULL;
+    float min_roof = float(CAVE_MINIMUM_ROOF);
     if (ug.cave_config_address != 0ull) {
         CaveConfigGpu cfg = *((CaveConfigGpu*)ug.cave_config_address);
-        float noise = worldgen_noise_2d_fractal(
-            int(seed ^ cfg.entrance_seed_offset),
-            biome_noise_type(cfg.entrance_noise_type),
-            (cfg.entrance_octaves > 1u) ? FNL_FRACTAL_FBM : FNL_FRACTAL_NONE,
-            cfg.entrance_frequency,
-            int(max(cfg.entrance_octaves, 1u)),
-            2.0,
-            0.5,
-            float2(float(world_x), float(world_z))
-        );
-        float opening = smoothstep(cfg.entrance_start, cfg.entrance_full, noise);
-        return int(ceil(float(cfg.minimum_roof) * (1.0 - opening)));
+        noise_seed = int(seed ^ cfg.entrance_seed_offset);
+        noise_type = biome_noise_type(cfg.entrance_noise_type);
+        fractal = (cfg.entrance_octaves > 1u) ? FNL_FRACTAL_FBM : FNL_FRACTAL_NONE;
+        frequency = cfg.entrance_frequency;
+        octaves = int(max(cfg.entrance_octaves, 1u));
+        start_val = cfg.entrance_start;
+        full_val = cfg.entrance_full;
+        min_roof = float(cfg.minimum_roof);
     }
-    float entrance_noise = worldgen_noise_2d_freq(
-        int(biome_seed_cave_tunnel(seed, 2u)),
-        WORLDGEN_NOISE_OPENSIMPLEX2,
-        CAVE_ENTRANCE_FREQUENCY,
+    float noise = worldgen_noise_2d_fractal(
+        noise_seed,
+        noise_type,
+        fractal,
+        frequency,
+        octaves,
+        2.0,
+        0.5,
         float2(float(world_x), float(world_z))
     );
-    float opening = smoothstep(CAVE_ENTRANCE_START, CAVE_ENTRANCE_FULL, entrance_noise);
-    return int(ceil(float(CAVE_MINIMUM_ROOF) * (1.0 - opening)));
+    float opening = smoothstep(start_val, full_val, noise);
+    return int(ceil(min_roof * (1.0 - opening)));
 }
 
 bool evaluate_cave_layer(uint seed, uint layer_index, CaveLayerGpu layer, int depth, int3 world_pos, float width_scale) {
@@ -685,27 +779,39 @@ bool evaluate_cave_layer(uint seed, uint layer_index, CaveLayerGpu layer, int de
     float3 sample_pos = float3(float(world_pos.x), float(world_pos.y) * layer.vertical_stretch, float(world_pos.z));
     uint base_seed = seed ^ layer.seed_offset ^ ((layer_index + 1u) * 0x9E3779B9u);
     if (layer.warp_amplitude > 0.0 && layer.warp_frequency > 0.0) {
-        sample_pos.x += worldgen_noise_3d(int(base_seed ^ 0x85EBCA6Bu), FNL_NOISE_OPENSIMPLEX2, layer.warp_frequency, sample_pos) * layer.warp_amplitude;
-        sample_pos.z += worldgen_noise_3d(int(base_seed ^ 0x5E5E535Au), FNL_NOISE_OPENSIMPLEX2, layer.warp_frequency, sample_pos) * layer.warp_amplitude;
-        sample_pos.y += worldgen_noise_3d(int(base_seed ^ 0x94D7110Bu), FNL_NOISE_OPENSIMPLEX2, layer.warp_frequency, sample_pos) * layer.warp_amplitude * 0.5;
+        uint warp_salts[3] = { 0x85EBCA6Bu, 0x5E5E535Au, 0x94D7110Bu };
+        [loop]
+        for (uint axis = 0u; axis < 3u; axis++) {
+            float offset = worldgen_simplex_3d(int(base_seed ^ warp_salts[axis]), layer.warp_frequency, sample_pos) * layer.warp_amplitude;
+            if (axis == 0u) {
+                sample_pos.x += offset;
+            } else if (axis == 1u) {
+                sample_pos.z += offset;
+            } else {
+                sample_pos.y += offset * 0.5;
+            }
+        }
     }
     int noise_type = biome_noise_type(layer.noise_type);
     int fractal = (layer.octaves > 1u) ? graph_fractal_type(layer.fractal_type) : FNL_FRACTAL_NONE;
     int octaves = int(max(layer.octaves, 1u));
     float lacunarity = layer.lacunarity > 0.0 ? layer.lacunarity : 2.0;
     float gain = layer.gain > 0.0 ? layer.gain : 0.5;
-    if (layer.kind == CAVE_LAYER_KIND_CAVERN) {
-        return worldgen_noise_3d_fractal(int(base_seed), noise_type, fractal, layer.frequency, octaves, lacunarity, gain, sample_pos) > (1.0 - width);
-    }
-    if (layer.kind == CAVE_LAYER_KIND_FISSURE) {
-        return abs(worldgen_noise_3d_fractal(int(base_seed), noise_type, fractal, layer.frequency, octaves, lacunarity, gain, sample_pos)) <= width;
-    }
     uint first_seed = (layer.seed_offset == 0u && layer_index == 0u) ? (seed ^ 0x5BD1E995u) : base_seed;
     uint second_seed = (layer.seed_offset == 0u && layer_index == 0u) ? (seed ^ (2u * 0x5BD1E995u)) : (base_seed ^ 0x5BD1E995u);
-    if (abs(worldgen_noise_3d_fractal(int(first_seed), noise_type, fractal, layer.frequency, octaves, lacunarity, gain, sample_pos)) > width) {
-        return false;
+    uint passes = (layer.kind == CAVE_LAYER_KIND_CAVERN || layer.kind == CAVE_LAYER_KIND_FISSURE) ? 1u : 2u;
+    [loop]
+    for (uint pass = 0u; pass < passes; pass++) {
+        uint pass_seed = (pass == 0u) ? first_seed : second_seed;
+        float sample = worldgen_noise_3d_fractal(int(pass_seed), noise_type, fractal, layer.frequency, octaves, lacunarity, gain, sample_pos);
+        if (layer.kind == CAVE_LAYER_KIND_CAVERN) {
+            return sample > (1.0 - width);
+        }
+        if (abs(sample) > width) {
+            return false;
+        }
     }
-    return abs(worldgen_noise_3d_fractal(int(second_seed), noise_type, fractal, layer.frequency, octaves, lacunarity, gain, sample_pos)) <= width;
+    return true;
 }
 
 public bool cave_carves(ColumnSample column, int3 voxel_world_position) {
@@ -765,7 +871,7 @@ public bool cave_carves(ColumnSample column, int3 voxel_world_position) {
         ctx.world_y = float(voxel_world_position.y);
         ctx.depth = float(depth);
         ctx.column_height = float(column.height);
-        bool graph_hit = eval_graph_value(ug.cave_graph_id, seed, ctx) >= ug.cave_graph_threshold;
+        bool graph_hit = eval_graph_value_3d(ug.cave_graph_id, seed, ctx) >= ug.cave_graph_threshold;
         if (ug.cave_graph_mode == CAVE_GRAPH_MODE_AND) return layers_hit && graph_hit;
         if (ug.cave_graph_mode == CAVE_GRAPH_MODE_REPLACE) return graph_hit;
         return layers_hit || graph_hit;
@@ -777,10 +883,10 @@ public bool cave_carves(ColumnSample column, int3 voxel_world_position) {
     float width = CAVE_TUNNEL_WIDTH
         + CAVE_DEEP_WIDENING * float(depth) / float(CAVE_MAXIMUM_DEPTH);
     float3 position = float3(voxel_world_position) * float3(1.0, CAVE_VERTICAL_STRETCH, 1.0);
+    [loop]
     for (uint tunnel_index = 0u; tunnel_index < 2u; tunnel_index++) {
-        float tunnel = worldgen_noise_3d(
+        float tunnel = worldgen_simplex_3d(
             int(biome_seed_cave_tunnel(seed, tunnel_index)),
-            WORLDGEN_NOISE_OPENSIMPLEX2,
             CAVE_TUNNEL_FREQUENCY,
             position
         );

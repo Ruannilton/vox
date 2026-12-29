@@ -20,18 +20,19 @@ Fonte única de regras do projeto, lida pelo Claude e pelo Antigravity. O que fo
 14. Toda alocação/liberação de VRAM (via `GpuBuffer` ou `vk-mem` direto) e RAM (`#[global_allocator]`) deve manter paridade com os hooks do `tracy-client` (VS-28) — `untracked_frees` deve ser 0 em todos os pools (`RAM`, `VRAM`, `VRAM_Blocks`).
 15. Eventos `winit` (`ApplicationHandler::window_event` / `device_event`) são produtores puros no bus de eventos (`events.rs`, VS-07): nunca executar física, câmera ou edição dentro de handlers de janela.
 16. Toda criação ou alteração de interface no Vox Mod Studio (`tools/vox-mod-studio/`) deve ler e seguir integralmente `tools/vox-mod-studio/AGENTS.md` (tokens de tema, componentes padronizados e composição de layout).
+17. Não executar build nem testes locais (`vox build`, `vox test`, `cargo build`, `cargo test`, etc.): o pipeline do GitHub Actions (`.github/workflows/ci.yml`) já realiza o build e executa os testes automaticamente. Só executar build ou testes localmente se o usuário pedir explicitamente.
 
 ## Trabalho compartilhado entre Claude e Antigravity
 O repositório é a única memória comum: o que ficar só no chat ou na memória interna de uma ferramenta não existe para a outra.
 
 - **Ao começar**: rodar `python tools/agent_sync/status.py` (features em aberto, responsável, branch e pastas com mudanças não commitadas) e ler `plan.md` e `tasks.md` da feature. Se o `tasks.md` estiver em outra branch: `git show <branch>:docs/especificacoes/<slug>/tasks.md`.
 - **Assumir uma feature**: preencher a seção `## Estado` do `tasks.md` (responsável, branch, próximo passo) e commitar antes de alterar código. Uma feature tem um único responsável por vez; se for da outra ferramenta, não alterar os arquivos dela sem o Ruan pedir.
-- **Branch**: uma por feature, criada a partir da `main`, como `claude/<slug>` ou `antigravity/<slug>`. Quando o ambiente impuser outro nome, registrar o nome real em `## Estado`. Ao assumir uma feature já iniciada, continuar na branch dela.
-- **Pasta**: uma ferramenta por pasta de trabalho. Para trabalharem ao mesmo tempo, a segunda usa `git worktree add ..\vox-<slug> -b <ferramenta>/<slug> main`.
+- **Branch**: uma por feature, criada a partir da `main` **somente após conferir que ela está atualizada com o remoto** (`git fetch origin` e garantir `main` sincronizada com `origin/main`, ou criar a branch direto de `origin/main`), como `claude/<slug>` ou `antigravity/<slug>`. Quando o ambiente impuser outro nome, registrar o nome real em `## Estado`. Ao assumir uma feature já iniciada, continuar na branch dela.
+- **Pasta**: uma ferramenta por pasta de trabalho. Para trabalharem ao mesmo tempo, a segunda roda `git fetch origin` e usa `git worktree add ..\vox-<slug> -b <ferramenta>/<slug> origin/main`.
 - **Trabalho alheio**: nunca executar `stash`, `reset`, `restore`, `clean`, troca de branch ou commit sobre mudanças não commitadas que você não fez.
-- **Ao parar ou passar adiante**: commitar o que compila, marcar as tasks validadas, atualizar `## Estado` (próximo passo, bloqueios e achados que a outra ferramenta precisaria redescobrir) e enviar a branch ao GitHub com `git push`. Sem o push, o Claude na nuvem não enxerga o trabalho.
+- **Ao parar ou passar adiante**: commitar as alterações da feature, marcar as tasks validadas, atualizar `## Estado` (próximo passo, bloqueios e achados que a outra ferramenta precisaria redescobrir) e enviar a branch ao GitHub com `git push` (onde o GitHub Actions valida build e testes). Sem o push, o Claude na nuvem não enxerga o trabalho.
 - **Onde registrar**: progresso em `tasks.md`; ideias e pendências em `docs/tracking/backlog.md`; decisões estruturais em ADR; regra permanente neste arquivo; procedimento reutilizável em `.agents/skills/`.
-- **Conflito de versão**: o hook incrementa a versão em `crates/vox-app/Cargo.toml` a cada commit (os demais crates ficam em `0.1.0` para não recompilar); ao integrar branches, manter a maior versão nesse arquivo e regenerar o `Cargo.lock` com `cargo check`.
+- **Conflito de versão**: o hook incrementa a versão em `crates/vox-app/Cargo.toml` a cada commit (os demais crates ficam em `0.1.0` para não recompilar); ao integrar branches, manter a maior versão nesse arquivo e atualizar a versão correspondente no `Cargo.lock`.
 
 ## Workflow
 Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo específico de cada ferramenta.
@@ -40,17 +41,18 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 - **Desenvolvimento (implementação)**: subagente coder com o **modelo rápido**, executando as tasks de `docs/especificacoes/<slug>/tasks.md`.
 - **Debug**: subagente coder com o **modelo rápido**. Em bug de estado do jogo (mundo, água, mobs, jogador, estruturas), reproduzir com replay e `--journal` antes de supor a causa (skill `vox-debug-journal`).
 - **Escalonamento**: escalar para o **modelo forte** quando o subagente estiver travado.
+- **Build e testes (CI/CD)**: não executar build nem testes localmente; enviar as alterações via `git push` e validar pelo pipeline do GitHub Actions (Windows e Linux). Só rodar build/testes locais quando o usuário pedir explicitamente.
 - **Shaders**: mudança de shader Slang → escrever/estender simulação Python em `tools/sim/` antes de integrar e validar os `.spv` compilados com `spirv-val --target-env vulkan1.4` (e reflexão `rspirv-reflect` no Frame Graph).
 - **Pendências no código**: quando houver integração pendente, marcar com `TODO(BLK-XX)` ou `TODO(<slug>)` referenciando o backlog/feature correspondente.
 - **Documentação (`docs/`)**:
   - Estado atual da engine consolidado em `docs/especificacoes/00-especificacao-raiz.md` (sem justificativas históricas ou alternativas descartadas).
   - Novas features: criar `docs/especificacoes/<slug>/plan.md` e `tasks.md` antes do código; ao concluir, atualizar `00-especificacao-raiz.md`, `docs/tracking/backlog.md`, `docs/arquitetura.md` e `docs/manual-tecnico.md`.
   - ADRs (`docs/decisoes/` usando `docs/modelos/modelo-decisao.md` e indexadas em `00-indice.md`) apenas quando houver decisão arquitetural estrutural.
-  - Só marcar task como `[x]` com validação reproduzível executada.
+  - Só marcar task como `[x]` com validação reproduzível (CI do GitHub Actions ou checagem aplicável sem build/teste local).
 - **Instrumentação e performance (Tracy)**:
   - Toda feature/etapa implementada deve ser instrumentada com zones Tracy (CPU e, quando aplicável, GPU) via crate oficial `tracy-client` (`--features tracy`, com `manual-lifetime` e `delayed-init` — nunca inicializar antes do Vulkan), além de paridade de memória (regra 14).
   - Todos os arquivos de debug, telemetria, gravações e capturas ficam em `./bin/debug/<version>/`, nas subpastas `tracy/`, `events/`, `telemetry/`, `journal/` e `log.txt` (`debug_paths.rs`).
-  - Ao finalizar cada implementação: rodar captura Tracy (via skill `vox-performance-analysis` / `vox perf`, ou `vox tracy` + `tools/tracy/tracy-capture.exe`), salvar em `bin/debug/<version>/tracy/<nome>.tracy`, validar `0 VUIDs` (incluindo `SYNCHRONIZATION_VALIDATION`) e `untracked_frees=0` (`--full-teardown` quando aplicável), e despachar um subagente coder (**modelo rápido**) para comparar a performance com a versão anterior.
+  - Quando o usuário solicitar validação local de performance/Tracy ao finalizar uma implementação: rodar captura Tracy (via skill `vox-performance-analysis` / `vox perf`, ou `vox tracy` + `tools/tracy/tracy-capture.exe`), salvar em `bin/debug/<version>/tracy/<nome>.tracy`, validar `0 VUIDs` (incluindo `SYNCHRONIZATION_VALIDATION`) e `untracked_frees=0` (`--full-teardown` quando aplicável), e despachar um subagente coder (**modelo rápido**) para comparar a performance com a versão anterior.
 - **Commit**: ao fim de uma feature ou marco, realizar o commit referenciando o identificador na mensagem (`<slug> — ...` ou `<PREFIX>-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento em `crates/vox-app/Cargo.toml`.
 
 ## Recursos, skills e documentação

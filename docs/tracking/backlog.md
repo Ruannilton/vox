@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-12-27
+ultima_atualizacao: 2026-12-28
 ---
 
 # Backlog consolidado
@@ -95,37 +95,12 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00-requisitos-mod-core.md) ser possível. O conteúdo do mod é feito em [core-living-world](../especificacoes/core-living-world/plan.md), sem esperar os itens adiados. Cada item já tem `plan.md` e `tasks.md`; o andamento está no `## Estado` do `tasks.md`. A ordem dos grupos é a sugerida.
 
-### Base
-
-| ID | Item | Plano | Depende de | Notas |
-| --- | --- | --- | --- | --- |
-| BLK-96 | **Ciclo de dia e noite** | [day-night-cycle](../especificacoes/day-night-cycle/plan.md) | — | Relógio do mundo, sol, lua, estrelas e hora disponível para regras e mods. Hoje o sol é fixo |
-| BLK-105 | **Nascimento de mobs por bioma** | [mob-biome-spawning](../especificacoes/mob-biome-spawning/plan.md) | `BLK-96`, só na `MBS-04` | Nascimento por bioma, solo e hora, com limite por espécie e área, com formulário no Mod Studio. **Código pronto (0.1.171); falta validar no jogo e medir** |
-| BLK-08 | **Blocos e texturas que giram** | [rotated-block-textures](../especificacoes/rotated-block-textures/plan.md) | — | Porta, escada e telhado corretos em 4 direções, também dentro de estruturas giradas |
-| BLK-103 | **Terreno sob estruturas e caminhos** | [terrain-adaptation](../especificacoes/terrain-adaptation/plan.md) | — | Fundação, corte do terreno, espaço interno limpo e caminhos entre povoados |
-| BLK-110 | **Proteção de construções contra a natureza** | [block-provenance](../especificacoes/block-provenance/plan.md) | — | Saber o que é construção do jogador ou de estrutura, para a natureza não destruir |
-
-### Mundo vivo
-
-| ID | Item | Plano | Depende de | Notas |
-| --- | --- | --- | --- | --- |
-| BLK-106 | **Vida dos mobs: criar, crescer, reproduzir e morrer** | [mob-lifecycle](../especificacoes/mob-lifecycle/plan.md) | `BLK-105` | Criar mob por código, filhotes, reprodução, envelhecimento e morte. **Código pronto (0.1.170); falta validar no jogo e medir** |
-| BLK-107 | **Ações e relações entre mobs** | [mob-behavior-actions](../especificacoes/mob-behavior-actions/plan.md) | `BLK-106` | Perseguir, caçar, seguir, dormir, beber, alertar o grupo e voltar ao abrigo. **Código pronto (0.1.170); falta validar no jogo e medir**. No Mod Studio, os componentes novos usam o editor genérico e o simulador não trata `SPAWN_MOB` |
-| BLK-109 | **Crescimento conforme o ambiente** | [growth-conditions](../especificacoes/growth-conditions/plan.md) | `BLK-96`, `BLK-105` | Ritmo de crescimento por luz, água e bioma, e recuperação de vários estágios perdidos |
-| BLK-108 | **Mobs na água** | [mob-aquatic-locomotion](../especificacoes/mob-aquatic-locomotion/plan.md) | `BLK-105` | Peixes, anfíbios e flutuação de mobs terrestres. **Código pronto (0.1.170); falta validar no jogo e medir** |
-| BLK-111 | **Cavernas e vida subterrânea** | [underground-life](../especificacoes/underground-life/plan.md) | `BLK-105`, `BLK-99` | Cavernas com biomas, vegetação e mobs próprios. **Código pronto (0.1.170); falta validar no jogo e medir**. O terreno distante não mostra as entradas |
-
 ### Atmosfera
 
 | ID | Item | Plano | Depende de | Notas |
 | --- | --- | --- | --- | --- |
-| BLK-99 | **Cor e atmosfera por bioma** | [biome-tint](../especificacoes/biome-tint/plan.md) | `BLK-96`, `BLK-105` | Tom de grama, folhas, água e céu por bioma, com mistura na divisa. **Código pronto (0.1.169); falta validar no jogo e medir** |
-| BLK-97 | **Nuvens** | [sky-clouds](../especificacoes/sky-clouds/plan.md) | `BLK-96` | Camada de nuvens em blocos, com vento e sombra no chão. **Código pronto (0.1.169); falta validar no jogo e medir** |
-| BLK-98 | **Neblina atmosférica** | [ground-fog](../especificacoes/ground-fog/plan.md) | `BLK-96`, `BLK-99` | Neblina baixa por altura, bioma e hora. Soma-se à neblina de distância, que já existe. **Código pronto (0.1.169); falta validar no jogo e medir** |
-| BLK-101 | **Partículas ambientes** | [ambient-particles](../especificacoes/ambient-particles/plan.md) | `BLK-99`, `BLK-96` | Pétalas, folhas, pólen, esporos, brilhos e fumaça criados em JSON. **Código pronto (0.1.169); falta validar no jogo e medir** |
 | BLK-102 | **Som do jogo** | [game-audio](../especificacoes/game-audio/plan.md) | `BLK-105`, `BLK-96` | Som ambiente, passos, blocos e mobs. A engine não tem áudio. **Adiado pelo Ruan em 2026-12-27** |
 | BLK-100 | **Estações do ano** | [seasons](../especificacoes/seasons/plan.md) | `BLK-96`, `BLK-99`, `BLK-109` | 4 estações mudando cores, floradas e crescimento. **Adiado pelo Ruan em 2026-12-27** |
-| BLK-119 | **Vento** | [wind-simulation](../especificacoes/wind-simulation/plan.md) | — | Direção e força por hora e região, abrigo atrás de paredes, balanço de plantas e água, e empurrão em jogador e mobs quando é muito forte. **Código pronto (0.1.183); falta validar no jogo e medir** |
 
 ### Jogador
 
@@ -138,13 +113,28 @@ O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00
 
 Cuidados comuns:
 
-- Vários itens mudam o `.vpack` (hoje na versão 13), a ABI dos mods, `LightGlobals` e o save. Quem implementar usa a próxima versão ou seção livre na `main`, e só um item por vez mexe em cada formato.
-- Do `mob-biome-spawning`, outros itens só precisam da task `MBS-01`, que pode ser integrada antes.
+- Vários itens mudam o `.vpack` (hoje na versão 15), a ABI dos mods, `LightGlobals` e o save. Quem implementar usa a próxima versão ou seção livre na `main`, e só um item por vez mexe em cada formato.
 
 ## Especificações com tasks em aberto
 
 O que falta em features já iniciadas, quase sempre validação e documentação.
 
+- `rotated-block-textures` (`BLK-08` — implementada; falta validar no jogo, medir e atualizar `tasks.md` / documentação).
+- `terrain-adaptation` (`BLK-103` — implementada; falta validar no jogo, medir e atualizar `tasks.md` / documentação).
+- `growth-conditions` (`BLK-109` — implementada; falta validar no jogo, medir e atualizar `tasks.md` / documentação).
+- `block-provenance` (`BLK-110` — implementada; falta validar no jogo, medir e atualizar `tasks.md` / documentação).
+- `day-night-cycle` (`BLK-96` — código na `main`; falta `DNC-08`: captura visual/Tracy, `--validation --full-teardown` e documentação).
+- `mob-biome-spawning` (`BLK-105` — código na `main`; falta validar no jogo, abrir o formulário no Mod Studio `MBS-06` e medir `MBS-07`).
+- `mob-lifecycle` (`BLK-106` — código na `main`; falta validar no jogo e medir `MLC-07`).
+- `mob-behavior-actions` (`BLK-107` — código na `main`; falta validar no jogo e medir `MBA-08`; no Mod Studio, os componentes novos usam o editor genérico e o simulador não trata `SPAWN_MOB`).
+- `mob-aquatic-locomotion` (`BLK-108` — código na `main`; falta validar no jogo e medir `MAQ-06`).
+- `underground-life` (`BLK-111` — código na `main`; falta validar no jogo e medir `UGL-07`; o terreno distante não mostra as entradas).
+- `biome-tint` (`BLK-99` — código na `main`; falta validar no jogo e medir `BTN-08`).
+- `sky-clouds` (`BLK-97` — código na `main`; falta validar no jogo e medir `SKC-07`).
+- `ground-fog` (`BLK-98` — código na `main`; falta validar no jogo e medir `GFG-07`).
+- `ambient-particles` (`BLK-101` — código na `main`; falta validar no jogo e medir `APT-07`).
+- `wind-simulation` (`BLK-119` — código na `main`; falta validar no jogo e medir `WND-13`, e decidir o ventilador `WND-12`).
+- `core-living-world` (build feito; falta o teste no jogo pelo Ruan e marcar as tasks de conferência).
 - `conservative-fluids` (o passo das partículas, `FLU-12`, e a água no LOD coarse, `FLU-13` e `FLU-14`, têm pipelines criados que o frame graph não grava; o Modo Reservatório de `FLU-08` não é chamado pelo jogo; corpos `rapier3d` não têm empuxo, `FLU-15`; conferir `FLU-09`; replay `--full-teardown` e captura Tracy, `FLU-18`).
 - `game-launcher` (`GLN-05`, `GLN-07`..`GLN-10`, `GLN-12`, `GLN-15`..`GLN-17` — validações no PC e medições).
 - `world-saves` (`WSV-07` — conferir o clique em `Salvar mundo` no jogo).
