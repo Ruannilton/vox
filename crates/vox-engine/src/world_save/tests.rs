@@ -24,6 +24,7 @@ use super::*;
 use crate::block_behaviors::FuelBurner;
 use crate::chunk_ticker::ChunkTickerRegistry;
 use crate::config::Config;
+use crate::job_system::JobSystem;
 use crate::mob::{
     DormantEntityStore, DormantMobRecord, MobChunkIndex, MobSpeciesId, MobVitals, spawn_mob_entity,
 };
@@ -1342,6 +1343,7 @@ fn save_fluids_keep_total_mass_and_drained_chunks() {
 fn save_fluids_round_trip_through_the_fluid_thread() {
     let expected = filled_fluid().capture_chunks(|_, _| false);
     let bridge = Arc::new(FluidBridge::new());
+    let job_system = Arc::new(JobSystem::new(2));
     let worker = spawn_fluid_worker(
         Arc::clone(&bridge),
         Arc::new(parking_lot::RwLock::new(MirrorManager::new(4, 2))),
@@ -1351,6 +1353,7 @@ fn save_fluids_round_trip_through_the_fluid_thread() {
         1024,
         20,
         RegionGate::for_saved_world(true),
+        Arc::clone(&job_system),
     );
     for region in [[0, 0, 0], [0, 0, 1]] {
         let chunks = expected
@@ -1365,6 +1368,7 @@ fn save_fluids_round_trip_through_the_fluid_thread() {
         .recv_timeout(Duration::from_secs(10));
     bridge.request_stop();
     worker.join().unwrap();
+    job_system.shutdown();
     assert_eq!(captured.unwrap(), expected);
 }
 
