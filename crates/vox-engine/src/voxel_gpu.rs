@@ -41,6 +41,33 @@ pub enum VoxelGpuError {
     WorldgenLink(#[from] crate::slang_linker::SlangLinkError),
 }
 
+struct VoxelCommandPools {
+    compute_command_pool: vk::CommandPool,
+    compute_command_buffers: Vec<vk::CommandBuffer>,
+    coarse_command_pool: vk::CommandPool,
+    coarse_command_buffers: Vec<vk::CommandBuffer>,
+    worldgen_probe_command_pool: vk::CommandPool,
+    worldgen_probe_command_buffer: vk::CommandBuffer,
+    worldgen_probe_fence: vk::Fence,
+}
+
+struct MobGpuBuffers {
+    mob_proxy_instances: GpuBuffer,
+    mob_atlas_table: GpuBuffer,
+    mob_vertices: GpuBuffer,
+    mob_triangles: GpuBuffer,
+    mob_meshlets: GpuBuffer,
+    mob_part_frames: GpuBuffer,
+    mob_archetypes: GpuBuffer,
+    mob_texture_descs: GpuBuffer,
+    mob_texture_pixels: GpuBuffer,
+    mob_poses: GpuBuffer,
+    mob_render_instances: GpuBuffer,
+    mob_shadow_discs: GpuBuffer,
+    mob_visible_meshlets: GpuBuffer,
+    mob_indirect_draw: GpuBuffer,
+}
+
 pub struct VoxelGpu {
     pub scratch: GpuBuffer,
     pub generation_jobs: GpuBuffer,
@@ -227,40 +254,7 @@ impl VoxelGpu {
     ) -> Result<Self, VoxelGpuError> {
         info!("Inicializando recursos GPU do voxel engine");
 
-        let pool_info = vk::CommandPoolCreateInfo::default()
-            .queue_family_index(gpu.queues.compute.family_index)
-            .flags(
-                vk::CommandPoolCreateFlags::TRANSIENT
-                    | vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER,
-            );
-        let compute_command_pool = unsafe { gpu.device.create_command_pool(&pool_info, None)? };
-        let allocate_info = vk::CommandBufferAllocateInfo::default()
-            .command_pool(compute_command_pool)
-            .level(vk::CommandBufferLevel::PRIMARY)
-            .command_buffer_count(config.batches_in_flight);
-        let compute_command_buffers =
-            unsafe { gpu.device.allocate_command_buffers(&allocate_info)? };
-
-        let coarse_command_pool = unsafe { gpu.device.create_command_pool(&pool_info, None)? };
-        let coarse_allocate_info = vk::CommandBufferAllocateInfo::default()
-            .command_pool(coarse_command_pool)
-            .level(vk::CommandBufferLevel::PRIMARY)
-            .command_buffer_count(COARSE_BATCHES_IN_FLIGHT as u32);
-        let coarse_command_buffers =
-            unsafe { gpu.device.allocate_command_buffers(&coarse_allocate_info)? };
-
-        let worldgen_probe_command_pool =
-            unsafe { gpu.device.create_command_pool(&pool_info, None)? };
-        let probe_allocate_info = vk::CommandBufferAllocateInfo::default()
-            .command_pool(worldgen_probe_command_pool)
-            .level(vk::CommandBufferLevel::PRIMARY)
-            .command_buffer_count(1);
-        let worldgen_probe_command_buffer =
-            unsafe { gpu.device.allocate_command_buffers(&probe_allocate_info)?[0] };
-        let worldgen_probe_fence = unsafe {
-            gpu.device
-                .create_fence(&vk::FenceCreateInfo::default(), None)?
-        };
+        let command_pools = create_command_pools(gpu, config)?;
 
         let alignment = (256 as vk::DeviceSize).max(gpu.min_uniform_buffer_offset_alignment);
 
@@ -792,125 +786,8 @@ impl VoxelGpu {
                 | vk::BufferUsageFlags::TRANSFER_SRC,
         )?;
 
-        let mob_proxy_buffer_size =
-            ((config.frames_in_flight as usize) * MAX_MOB_PROXY_INSTANCES * size_of::<MobProxyInstance>())
-                as vk::DeviceSize;
-        let mob_proxy_instances = GpuBuffer::create_host_sequential(
-            gpu,
-            mob_proxy_buffer_size,
-            vk::BufferUsageFlags::STORAGE_BUFFER
-                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
-        )?;
-
         let baked_mobs = crate::mob_baker::BakedMobAtlas::build_from_assets(assets);
-        let bda_storage =
-            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
-        let mob_atlas_table = GpuBuffer::create_host_sequential(
-            gpu,
-            size_of::<MobGpuTable>() as vk::DeviceSize,
-            bda_storage,
-        )?;
-        let mob_vertices = GpuBuffer::create(
-            gpu,
-            (baked_mobs.vertices.len().max(1) * size_of::<MobVertex>()) as vk::DeviceSize,
-            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
-        )?;
-        let mob_triangles = GpuBuffer::create(
-            gpu,
-            (baked_mobs.triangles.len().max(1) * size_of::<u32>()) as vk::DeviceSize,
-            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
-        )?;
-        let mob_meshlets = GpuBuffer::create(
-            gpu,
-            (baked_mobs.meshlets.len().max(1) * size_of::<MobMeshletHeader>()) as vk::DeviceSize,
-            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
-        )?;
-        let mob_part_frames = GpuBuffer::create(
-            gpu,
-            (baked_mobs.part_frames.len().max(1) * size_of::<MobPartFrameDesc>()) as vk::DeviceSize,
-            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
-        )?;
-        let mob_archetypes = GpuBuffer::create(
-            gpu,
-            (baked_mobs.archetypes.len().max(1) * size_of::<MobArchetypeGpu>()) as vk::DeviceSize,
-            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
-        )?;
-        let mob_texture_descs = GpuBuffer::create(
-            gpu,
-            (baked_mobs.texture_descs.len().max(1) * size_of::<MobTextureDesc>()) as vk::DeviceSize,
-            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
-        )?;
-        let mob_texture_pixels = GpuBuffer::create(
-            gpu,
-            (baked_mobs.texture_pixels.len().max(1) * size_of::<u32>()) as vk::DeviceSize,
-            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
-        )?;
-        let mob_poses = GpuBuffer::create_host_sequential(
-            gpu,
-            ((config.frames_in_flight as usize) * MAX_MOB_POSE_BONES * size_of::<BoneTransform>())
-                as vk::DeviceSize,
-            bda_storage,
-        )?;
-        let mob_render_instances = GpuBuffer::create_host_sequential(
-            gpu,
-            ((config.frames_in_flight as usize)
-                * MAX_MOB_PROXY_INSTANCES
-                * size_of::<MobRenderInstance>()) as vk::DeviceSize,
-            bda_storage,
-        )?;
-        let mob_shadow_discs = GpuBuffer::create_host_sequential(
-            gpu,
-            ((config.frames_in_flight as usize)
-                * MAX_MOB_PROXY_INSTANCES
-                * size_of::<MobShadowDisc>()) as vk::DeviceSize,
-            bda_storage,
-        )?;
-        let mob_visible_meshlets = GpuBuffer::create(
-            gpu,
-            ((config.frames_in_flight as usize)
-                * MAX_MOB_VISIBLE_MESHLETS
-                * size_of::<MobVisibleMeshletItem>()) as vk::DeviceSize,
-            bda_storage,
-        )?;
-        let mob_indirect_draw = GpuBuffer::create(
-            gpu,
-            (config.frames_in_flight as u64) * 16,
-            bda_storage
-                | vk::BufferUsageFlags::INDIRECT_BUFFER
-                | vk::BufferUsageFlags::TRANSFER_DST,
-        )?;
-
-        unsafe {
-            let table = MobGpuTable {
-                vertices_address: gpu.device.get_buffer_device_address(
-                    &vk::BufferDeviceAddressInfo::default().buffer(mob_vertices.handle),
-                ),
-                triangles_address: gpu.device.get_buffer_device_address(
-                    &vk::BufferDeviceAddressInfo::default().buffer(mob_triangles.handle),
-                ),
-                meshlets_address: gpu.device.get_buffer_device_address(
-                    &vk::BufferDeviceAddressInfo::default().buffer(mob_meshlets.handle),
-                ),
-                part_frames_address: gpu.device.get_buffer_device_address(
-                    &vk::BufferDeviceAddressInfo::default().buffer(mob_part_frames.handle),
-                ),
-                archetypes_address: gpu.device.get_buffer_device_address(
-                    &vk::BufferDeviceAddressInfo::default().buffer(mob_archetypes.handle),
-                ),
-                texture_descs_address: gpu.device.get_buffer_device_address(
-                    &vk::BufferDeviceAddressInfo::default().buffer(mob_texture_descs.handle),
-                ),
-                texture_pixels_address: gpu.device.get_buffer_device_address(
-                    &vk::BufferDeviceAddressInfo::default().buffer(mob_texture_pixels.handle),
-                ),
-                reserved: 0,
-            };
-            std::ptr::copy_nonoverlapping(
-                &table as *const MobGpuTable as *const u8,
-                mob_atlas_table.mapped_ptr,
-                size_of::<MobGpuTable>(),
-            );
-        }
+        let mob_buffers = create_mob_gpu_buffers(gpu, config, &baked_mobs)?;
 
         let mut voxel_gpu = Self {
             scratch,
@@ -982,21 +859,21 @@ impl VoxelGpu {
             hiz_globals_ubo,
             hiz_globals_alignment: alignment,
             hiz_rejected_dummy,
-            mob_proxy_instances,
+            mob_proxy_instances: mob_buffers.mob_proxy_instances,
             mob_proxy_instance_capacity: MAX_MOB_PROXY_INSTANCES,
-            mob_atlas_table,
-            mob_vertices,
-            mob_triangles,
-            mob_meshlets,
-            mob_part_frames,
-            mob_archetypes,
-            mob_texture_descs,
-            mob_texture_pixels,
-            mob_poses,
-            mob_render_instances,
-            mob_shadow_discs,
-            mob_visible_meshlets,
-            mob_indirect_draw,
+            mob_atlas_table: mob_buffers.mob_atlas_table,
+            mob_vertices: mob_buffers.mob_vertices,
+            mob_triangles: mob_buffers.mob_triangles,
+            mob_meshlets: mob_buffers.mob_meshlets,
+            mob_part_frames: mob_buffers.mob_part_frames,
+            mob_archetypes: mob_buffers.mob_archetypes,
+            mob_texture_descs: mob_buffers.mob_texture_descs,
+            mob_texture_pixels: mob_buffers.mob_texture_pixels,
+            mob_poses: mob_buffers.mob_poses,
+            mob_render_instances: mob_buffers.mob_render_instances,
+            mob_shadow_discs: mob_buffers.mob_shadow_discs,
+            mob_visible_meshlets: mob_buffers.mob_visible_meshlets,
+            mob_indirect_draw: mob_buffers.mob_indirect_draw,
             mob_pose_capacity: MAX_MOB_POSE_BONES,
             mob_render_instance_capacity: MAX_MOB_PROXY_INSTANCES,
             subvoxel_gpu: crate::subvoxel_pool::SubvoxelGpu::create(gpu, config)?,
@@ -1085,13 +962,13 @@ impl VoxelGpu {
             mob_proxy_pipeline: vk::Pipeline::null(),
             mob_cull_pipeline: vk::Pipeline::null(),
             mob_mesh_pipeline: vk::Pipeline::null(),
-            compute_command_pool,
-            compute_command_buffers,
-            coarse_command_pool,
-            coarse_command_buffers,
-            worldgen_probe_command_pool,
-            worldgen_probe_command_buffer,
-            worldgen_probe_fence,
+            compute_command_pool: command_pools.compute_command_pool,
+            compute_command_buffers: command_pools.compute_command_buffers,
+            coarse_command_pool: command_pools.coarse_command_pool,
+            coarse_command_buffers: command_pools.coarse_command_buffers,
+            worldgen_probe_command_pool: command_pools.worldgen_probe_command_pool,
+            worldgen_probe_command_buffer: command_pools.worldgen_probe_command_buffer,
+            worldgen_probe_fence: command_pools.worldgen_probe_fence,
             vegetation: create_vegetation_gpu(gpu, &assets.vegetation_rules)?,
             underground: UndergroundGpu::create(gpu, assets)?,
         };
@@ -1792,4 +1669,193 @@ pub(crate) fn probe_worldgen_columns_raw(
         }
     }
     output
+}
+
+fn create_command_pools(
+    gpu: &GpuContext,
+    config: &Config,
+) -> ash::prelude::VkResult<VoxelCommandPools> {
+    let pool_info = vk::CommandPoolCreateInfo::default()
+        .queue_family_index(gpu.queues.compute.family_index)
+        .flags(
+            vk::CommandPoolCreateFlags::TRANSIENT
+                | vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER,
+        );
+    // SAFETY: `gpu.device` e valido e `pool_info` referencia uma queue family ativa.
+    let compute_command_pool = unsafe { gpu.device.create_command_pool(&pool_info, None)? };
+    let allocate_info = vk::CommandBufferAllocateInfo::default()
+        .command_pool(compute_command_pool)
+        .level(vk::CommandBufferLevel::PRIMARY)
+        .command_buffer_count(config.batches_in_flight);
+    // SAFETY: `compute_command_pool` acabou de ser criado com sucesso neste mesmo device.
+    let compute_command_buffers =
+        unsafe { gpu.device.allocate_command_buffers(&allocate_info)? };
+
+    // SAFETY: `gpu.device` e valido e `pool_info` referencia uma queue family ativa.
+    let coarse_command_pool = unsafe { gpu.device.create_command_pool(&pool_info, None)? };
+    let coarse_allocate_info = vk::CommandBufferAllocateInfo::default()
+        .command_pool(coarse_command_pool)
+        .level(vk::CommandBufferLevel::PRIMARY)
+        .command_buffer_count(COARSE_BATCHES_IN_FLIGHT as u32);
+    // SAFETY: `coarse_command_pool` acabou de ser criado com sucesso neste mesmo device.
+    let coarse_command_buffers =
+        unsafe { gpu.device.allocate_command_buffers(&coarse_allocate_info)? };
+
+    // SAFETY: `gpu.device` e valido e `pool_info` referencia uma queue family ativa.
+    let worldgen_probe_command_pool =
+        unsafe { gpu.device.create_command_pool(&pool_info, None)? };
+    let probe_allocate_info = vk::CommandBufferAllocateInfo::default()
+        .command_pool(worldgen_probe_command_pool)
+        .level(vk::CommandBufferLevel::PRIMARY)
+        .command_buffer_count(1);
+    // SAFETY: `worldgen_probe_command_pool` acabou de ser criado com sucesso neste mesmo device.
+    let worldgen_probe_command_buffer =
+        unsafe { gpu.device.allocate_command_buffers(&probe_allocate_info)?[0] };
+    // SAFETY: `gpu.device` e valido e `FenceCreateInfo::default()` nao possui ponteiros pNext.
+    let worldgen_probe_fence = unsafe {
+        gpu.device
+            .create_fence(&vk::FenceCreateInfo::default(), None)?
+    };
+
+    Ok(VoxelCommandPools {
+        compute_command_pool,
+        compute_command_buffers,
+        coarse_command_pool,
+        coarse_command_buffers,
+        worldgen_probe_command_pool,
+        worldgen_probe_command_buffer,
+        worldgen_probe_fence,
+    })
+}
+
+fn create_mob_gpu_buffers(
+    gpu: &GpuContext,
+    config: &Config,
+    baked_mobs: &crate::mob_baker::BakedMobAtlas,
+) -> ash::prelude::VkResult<MobGpuBuffers> {
+    let bda_storage =
+        vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+    let mob_proxy_buffer_size =
+        ((config.frames_in_flight as usize) * MAX_MOB_PROXY_INSTANCES * size_of::<MobProxyInstance>())
+            as vk::DeviceSize;
+    let mob_proxy_instances =
+        GpuBuffer::create_host_sequential(gpu, mob_proxy_buffer_size, bda_storage)?;
+    let mob_atlas_table = GpuBuffer::create_host_sequential(
+        gpu,
+        size_of::<MobGpuTable>() as vk::DeviceSize,
+        bda_storage,
+    )?;
+    let mob_vertices = GpuBuffer::create(
+        gpu,
+        (baked_mobs.vertices.len().max(1) * size_of::<MobVertex>()) as vk::DeviceSize,
+        bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+    )?;
+    let mob_triangles = GpuBuffer::create(
+        gpu,
+        (baked_mobs.triangles.len().max(1) * size_of::<u32>()) as vk::DeviceSize,
+        bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+    )?;
+    let mob_meshlets = GpuBuffer::create(
+        gpu,
+        (baked_mobs.meshlets.len().max(1) * size_of::<MobMeshletHeader>()) as vk::DeviceSize,
+        bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+    )?;
+    let mob_part_frames = GpuBuffer::create(
+        gpu,
+        (baked_mobs.part_frames.len().max(1) * size_of::<MobPartFrameDesc>()) as vk::DeviceSize,
+        bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+    )?;
+    let mob_archetypes = GpuBuffer::create(
+        gpu,
+        (baked_mobs.archetypes.len().max(1) * size_of::<MobArchetypeGpu>()) as vk::DeviceSize,
+        bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+    )?;
+    let mob_texture_descs = GpuBuffer::create(
+        gpu,
+        (baked_mobs.texture_descs.len().max(1) * size_of::<MobTextureDesc>()) as vk::DeviceSize,
+        bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+    )?;
+    let mob_texture_pixels = GpuBuffer::create(
+        gpu,
+        (baked_mobs.texture_pixels.len().max(1) * size_of::<u32>()) as vk::DeviceSize,
+        bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+    )?;
+    let mob_poses = GpuBuffer::create_host_sequential(
+        gpu,
+        ((config.frames_in_flight as usize) * MAX_MOB_POSE_BONES * size_of::<BoneTransform>())
+            as vk::DeviceSize,
+        bda_storage,
+    )?;
+    let mob_render_instances = GpuBuffer::create_host_sequential(
+        gpu,
+        ((config.frames_in_flight as usize)
+            * MAX_MOB_PROXY_INSTANCES
+            * size_of::<MobRenderInstance>()) as vk::DeviceSize,
+        bda_storage,
+    )?;
+    let mob_shadow_discs = GpuBuffer::create_host_sequential(
+        gpu,
+        ((config.frames_in_flight as usize)
+            * MAX_MOB_PROXY_INSTANCES
+            * size_of::<MobShadowDisc>()) as vk::DeviceSize,
+        bda_storage,
+    )?;
+    let mob_visible_meshlets = GpuBuffer::create(
+        gpu,
+        ((config.frames_in_flight as usize)
+            * MAX_MOB_VISIBLE_MESHLETS
+            * size_of::<MobVisibleMeshletItem>()) as vk::DeviceSize,
+        bda_storage,
+    )?;
+    let mob_indirect_draw = GpuBuffer::create(
+        gpu,
+        (config.frames_in_flight as u64) * 16,
+        bda_storage | vk::BufferUsageFlags::INDIRECT_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+    )?;
+
+    // SAFETY: Todos os buffers abaixo foram criados com `SHADER_DEVICE_ADDRESS` e permanecem vivos.
+    let table = unsafe {
+        MobGpuTable {
+            vertices_address: gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(mob_vertices.handle),
+            ),
+            triangles_address: gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(mob_triangles.handle),
+            ),
+            meshlets_address: gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(mob_meshlets.handle),
+            ),
+            part_frames_address: gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(mob_part_frames.handle),
+            ),
+            archetypes_address: gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(mob_archetypes.handle),
+            ),
+            texture_descs_address: gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(mob_texture_descs.handle),
+            ),
+            texture_pixels_address: gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(mob_texture_pixels.handle),
+            ),
+            reserved: 0,
+        }
+    };
+    mob_atlas_table.write_pod(0, &table);
+
+    Ok(MobGpuBuffers {
+        mob_proxy_instances,
+        mob_atlas_table,
+        mob_vertices,
+        mob_triangles,
+        mob_meshlets,
+        mob_part_frames,
+        mob_archetypes,
+        mob_texture_descs,
+        mob_texture_pixels,
+        mob_poses,
+        mob_render_instances,
+        mob_shadow_discs,
+        mob_visible_meshlets,
+        mob_indirect_draw,
+    })
 }

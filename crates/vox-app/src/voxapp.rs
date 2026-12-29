@@ -2,7 +2,7 @@ mod engine_state;
 mod events;
 mod tracy_capture;
 mod utils;
-pub mod vox_app_config;
+pub(crate) mod vox_app_config;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -64,7 +64,7 @@ use crate::voxapp::engine_state::{EngineState, recreate_render_resources, resolv
 use crate::voxapp::tracy_capture::TracyCaptureSession;
 use crate::voxapp::vox_app_config::VoxAppConfig;
 
-pub struct VoxApp {
+pub(crate) struct VoxApp {
     cli: CliOptions,
     config: Config,
     config_path: PathBuf,
@@ -110,7 +110,7 @@ pub struct VoxApp {
 }
 
 impl VoxApp {
-    pub fn new(config: VoxAppConfig, loaded_world: Option<LoadedWorld>) -> Self {
+    pub(crate) fn new(config: VoxAppConfig, loaded_world: Option<LoadedWorld>) -> Self {
         let cursor_capture_desired = config.cli.replay_path.is_none();
         let active_feature_signature = config.config.render_features.topology_signature();
         let active_streaming_signature = config.config.streaming_pool_signature();
@@ -171,7 +171,7 @@ impl VoxApp {
         i32::from(self.failed)
     }
 
-    pub fn shutdown(&mut self) {
+    pub(crate) fn shutdown(&mut self) {
         if self.shutting_down {
             return;
         }
@@ -412,7 +412,7 @@ impl VoxApp {
         );
     }
 
-    pub fn render_frame(&mut self, delta_seconds: f32) {
+    pub(crate) fn render_frame(&mut self, delta_seconds: f32) {
         let frame_zone = vox_tracy::zone_span("frame");
 
         if self.pending_streaming_reconfig {

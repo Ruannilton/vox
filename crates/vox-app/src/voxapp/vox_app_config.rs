@@ -12,7 +12,7 @@ use vox_engine::logging::{LogGuard, init_logging};
 use crate::ENGINE_VERSION;
 use crate::voxapp::utils::{effective_pack_path, resolve_shader_path};
 
-pub struct VoxAppConfig {
+pub(crate) struct VoxAppConfig {
     pub cli: CliOptions,
     pub config: Config,
     pub config_path: PathBuf,
@@ -25,7 +25,7 @@ pub struct VoxAppConfig {
 }
 
 impl VoxAppConfig {
-    pub fn new(cli: CliOptions) -> Self {
+    pub(crate) fn new(cli: CliOptions) -> Self {
         let paths = match DebugPaths::init(ENGINE_VERSION) {
             Ok(paths) => paths,
             Err(err) => {

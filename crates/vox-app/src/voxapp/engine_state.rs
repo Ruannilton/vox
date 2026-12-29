@@ -80,7 +80,7 @@ pub(crate) struct EngineState {
 }
 
 impl EngineState {
-    pub fn new(
+    pub(super) fn new(
         vox_app: &mut VoxApp,
         event_loop: &ActiveEventLoop,
     ) -> Result<Self, EngineInitError> {

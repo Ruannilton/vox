@@ -107,8 +107,11 @@ static FRAME_HEADER: SdkCell<FrameHeader> = SdkCell::new(FrameHeader {
 
 static CMD_CURSOR: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 static NEXT_TEMP_ENTITY_ID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
-static SYSTEMS: SdkCell<Vec<Box<dyn FnMut(&BatchHeader, *mut u8)>>> = SdkCell::new(Vec::new());
-static GUARDS: SdkCell<Vec<Box<dyn FnMut(&[u8]) -> EditGuardVerdict>>> = SdkCell::new(Vec::new());
+type SystemRunner = Box<dyn FnMut(&BatchHeader, *mut u8)>;
+type EditGuardRunner = Box<dyn FnMut(&[u8]) -> EditGuardVerdict>;
+
+static SYSTEMS: SdkCell<Vec<SystemRunner>> = SdkCell::new(Vec::new());
+static GUARDS: SdkCell<Vec<EditGuardRunner>> = SdkCell::new(Vec::new());
 static REFLECT_BLOB: SdkCell<Vec<u8>> = SdkCell::new(Vec::new());
 
 #[cfg(target_arch = "wasm32")]

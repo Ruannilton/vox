@@ -1830,8 +1830,8 @@ impl WasmEcsManager {
         ) = {
             let host = store.data_mut();
             (
-                std::mem::take(&mut host.pending_components),
-                std::mem::take(&mut host.pending_messages),
+                host.pending_components.clone(),
+                host.pending_messages.clone(),
                 std::mem::take(&mut host.pending_systems),
                 std::mem::take(&mut host.pending_event_routes),
                 std::mem::take(&mut host.pending_edit_guards),
@@ -2233,8 +2233,8 @@ fn schedule_dynamic_system(
                         .unwrap_or_default();
 
                     if let Err(err) = instance.store.set_fuel(fuel_per_tick) {
-                    tracing::warn!("Falha ao configurar fuel WASM de sistema: {}", err);
-                }
+                        tracing::warn!("Falha ao configurar fuel WASM de sistema: {}", err);
+                    }
                     let run_result = {
                         let _run_zone = vox_tracy::zone_span("wasm_ecs_run_system");
                         let scratch_ptr = instance.scratch_ptr;
