@@ -1528,7 +1528,7 @@ mod tests {
             reloaded.worldgen_scripts.len(),
             project.worldgen_scripts.len()
         );
-        assert_eq!(project.worldgen_graphs.len(), 7);
+        assert_eq!(project.worldgen_graphs.len(), 8);
         assert_eq!(reloaded.worldgen_graphs, project.worldgen_graphs);
         assert!(project.ecs_scripts.iter().any(|s| s.name == "core"));
         assert_eq!(reloaded.ecs_scripts.len(), project.ecs_scripts.len());

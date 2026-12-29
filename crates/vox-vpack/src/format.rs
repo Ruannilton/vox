@@ -2102,8 +2102,8 @@ mod tests {
             decoded.texture_mip_chain.pixels.len() as u64,
             decoded.texture_mip_chain.total_bytes
         );
-        assert_eq!(decoded.worldgen_graphs.len(), 7);
-        assert_eq!(decoded.biome_globals.num_graphs, 7);
+        assert_eq!(decoded.worldgen_graphs.len(), 8);
+        assert_eq!(decoded.biome_globals.num_graphs, 8);
         assert_ne!(
             decoded.biome_globals.terrain_graph_id,
             crate::types::NOISE_GRAPH_INVALID_ID
@@ -2111,7 +2111,7 @@ mod tests {
         let compiled_graphs = decoded
             .compile_noise_graphs()
             .expect("grafos do core devem compilar sem erro");
-        assert_eq!(compiled_graphs.headers.len(), 7);
+        assert_eq!(compiled_graphs.headers.len(), 8);
         assert!(!compiled_graphs.ops.is_empty());
 
         let last_index = raw_bytes.len() - 1;

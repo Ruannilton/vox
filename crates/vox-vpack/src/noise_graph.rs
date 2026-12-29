@@ -1798,7 +1798,7 @@ mod tests {
                 documents.push(doc);
             }
         }
-        assert_eq!(documents.len(), 7);
+        assert_eq!(documents.len(), 8);
 
         let compiled = compile_noise_graphs(&documents).expect("grafos do core devem compilar");
         let base_id = compiled.find_graph_id("core:base_terrain");

@@ -575,8 +575,13 @@ mod tests {
             cross_section_height: 32,
             ..NoisePreviewParams::default()
         };
-        let out_a = generate_noise_preview(&project, 0, &params);
-        let out_b = generate_noise_preview(&project, 0, &params);
+        let surface_biome_index = project
+            .biomes
+            .iter()
+            .position(|biome| !biome.is_underground)
+            .expect("bioma de superfície");
+        let out_a = generate_noise_preview(&project, surface_biome_index, &params);
+        let out_b = generate_noise_preview(&project, surface_biome_index, &params);
         assert_eq!(out_a.bgra_2d, out_b.bgra_2d);
         assert_eq!(out_a.bgra_2d.len(), 64 * 64 * 4);
         assert_eq!(out_a.bgra_cross_section.len(), 64 * 32 * 4);

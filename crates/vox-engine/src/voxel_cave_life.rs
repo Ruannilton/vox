@@ -588,14 +588,33 @@ mod tests {
         }
         let assets = VoxelAssets::load(&path).expect("game.vpack");
         let mut lookup = BiomeLookup::from_assets(&assets, None);
-        let base = (0..64)
-            .map(|step| [step * 8, 0, step * 5])
-            .find_map(|column| {
+        let base = (0..128)
+            .find_map(|step| {
+                let column_x = step * 8;
+                let column_z = step * 5;
                 let surface =
-                    lookup.column_info(column[0] * CHUNK_SIZE, column[2] * CHUNK_SIZE)?;
-                (surface.height as i32 > 150).then_some([column[0], 1, column[2]])
+                    lookup.column_info(column_x * CHUNK_SIZE + 16, column_z * CHUNK_SIZE + 16)?;
+                [3, 2, 1].into_iter().find_map(|chunk_y| {
+                    if surface.height as i32 <= (chunk_y + 1) * CHUNK_SIZE + CAVE_LIFE_MINIMUM_COVER
+                    {
+                        return None;
+                    }
+                    let biome = lookup.cave_biome_at_column(
+                        surface,
+                        [
+                            column_x * CHUNK_SIZE + 16,
+                            chunk_y * CHUNK_SIZE + SOLID_BLOCK_TOP as i32,
+                            column_z * CHUNK_SIZE + 16,
+                        ],
+                    )?;
+                    matches!(
+                        lookup.biome_name(biome),
+                        Some("core:gruta_de_musgo" | "core:gruta_de_cristal")
+                    )
+                    .then_some([column_x, chunk_y, column_z])
+                })
             })
-            .expect("terreno alto");
+            .expect("terreno alto com bioma de caverna vegetado");
         let results: Vec<_> = LOAD_ORDERS
             .into_iter()
             .map(|direction| {

@@ -1538,9 +1538,7 @@ impl BiomeAsset {
             {
                 obj.insert("ceiling_block".to_string(), json!(ceiling));
             }
-            if self.floor_depth != 1 {
-                obj.insert("floor_depth".to_string(), json!(self.floor_depth));
-            }
+            obj.insert("floor_depth".to_string(), json!(self.floor_depth));
             if (self.cave_width_scale - 1.0).abs() > 1e-6 || !self.cave_carving {
                 obj.insert(
                     "cave_modifier".to_string(),
