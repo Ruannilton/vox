@@ -30,6 +30,11 @@ VmodEntryKind :: enum u32 {
 	FLUID_JSON         = 20,
 	VEGETATION_JSON    = 21,
 	PARTICLE_JSON      = 22,
+	UI_SCREEN_JSON     = 23,
+	UI_STYLE_JSON      = 24,
+	UI_PATCH_JSON      = 25,
+	UI_TEXTURE_PNG     = 26,
+	UI_FONT            = 27,
 }
 
 VmodHeader :: struct #packed {

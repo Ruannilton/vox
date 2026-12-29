@@ -164,7 +164,7 @@ impl EngineState {
             on_vram_free: Some(vox_tracy::vram_free),
         });
 
-        let ui_system = Self::init_ui_system(
+        let mut ui_system = Self::init_ui_system(
             &gpu,
             swapchain.format,
             &window,
@@ -173,6 +173,18 @@ impl EngineState {
             &vox_app.ui_spirv,
             voxel_gpu.albedo_palette.view,
         )?;
+        match ui_system.load_ui_bundle(&voxel_assets.ui_bundle) {
+            Ok(warnings) => {
+                for warning in warnings {
+                    tracing::warn!("UI patch aviso: {}", warning);
+                }
+            }
+            Err(err) => {
+                error!("Falha ao carregar bundle de UI: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        }
 
         let has_saved_world = Self::init_world_session(vox_app, &voxel_assets, event_loop)?;
 

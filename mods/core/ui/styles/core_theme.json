@@ -1,0 +1,104 @@
+{
+  "tokens": {
+    "bg_card": "#1b211bcc",
+    "bg_card_inner": "#283228e6",
+    "border_soft": "#c8b99699",
+    "text_primary": "#f5efe0ff",
+    "text_muted": "#c2b9a5ff",
+    "text_alert": "#ff8a80ff",
+    "crosshair_shadow": "#000000b4",
+    "crosshair_fill": "#fffffff0",
+    "radius_card": 6.0,
+    "bg_hotbar": "#161b16d8",
+    "bg_hotbar_slot": "#242c24e0",
+    "hotbar_slot_border": "#8c826e88",
+    "hotbar_active_border": "#f5c248ff",
+    "hotbar_drop_bg": "#7ed95738",
+    "hotbar_drop_border": "#9cff78ee"
+  },
+  "classes": {
+    "core:hud_card": {
+      "background": "$bg_card",
+      "border_color": "$border_soft",
+      "border_width": 1.0,
+      "corner_radius": 6.0,
+      "padding": [6.0, 10.0],
+      "gap": 2.0
+    },
+    "core:hud_label": {
+      "color": "$text_primary",
+      "font_size": 14.0
+    },
+    "core:hud_muted": {
+      "color": "$text_muted",
+      "font_size": 12.0
+    },
+    "core:hud_alert": {
+      "color": "$text_alert",
+      "font_size": 12.0
+    },
+    "core:crosshair_bar_h": {
+      "position": "absolute",
+      "left": -8.0,
+      "top": -2.0,
+      "width": 16.0,
+      "height": 4.0,
+      "background": "$crosshair_shadow"
+    },
+    "core:crosshair_bar_v": {
+      "position": "absolute",
+      "left": -2.0,
+      "top": -8.0,
+      "width": 4.0,
+      "height": 16.0,
+      "background": "$crosshair_shadow"
+    },
+    "core:hotbar_bar": {
+      "background": "$bg_hotbar",
+      "border_color": "$border_soft",
+      "border_width": 1.0,
+      "corner_radius": 8.0,
+      "padding": 6.0,
+      "gap": 6.0,
+      "align_items": "center"
+    },
+    "core:hotbar_slot": {
+      "width": 52.0,
+      "height": 52.0,
+      "background": "$bg_hotbar_slot",
+      "border_color": "$hotbar_slot_border",
+      "border_width": 1.0,
+      "corner_radius": 5.0,
+      "align_items": "center",
+      "justify_content": "center"
+    },
+    "core:hotbar_slot_active": {
+      "position": "absolute",
+      "left": 0.0,
+      "top": 0.0,
+      "width": 52.0,
+      "height": 52.0,
+      "border_color": "$hotbar_active_border",
+      "border_width": 2.0,
+      "corner_radius": 5.0
+    },
+    "core:hotbar_slot_drop": {
+      "position": "absolute",
+      "left": 0.0,
+      "top": 0.0,
+      "width": 52.0,
+      "height": 52.0,
+      "background": "$hotbar_drop_bg",
+      "border_color": "$hotbar_drop_border",
+      "border_width": 2.0,
+      "corner_radius": 5.0
+    },
+    "core:hotbar_slot_key": {
+      "position": "absolute",
+      "left": 4.0,
+      "top": 2.0,
+      "color": "$text_muted",
+      "font_size": 11.0
+    }
+  }
+}

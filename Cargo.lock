@@ -8840,6 +8840,7 @@ dependencies = [
  "vox-mod-abi",
  "vox-save",
  "vox-tracy",
+ "vox-ui",
  "vox-vpack",
  "wasmtime",
  "wat",
@@ -8996,11 +8997,17 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "bytemuck",
+ "cosmic-text",
  "egui",
  "egui-winit",
+ "png",
+ "serde",
+ "serde_json",
+ "taffy",
  "thiserror 2.0.21",
  "tracing",
  "vk-mem",
+ "vox-tracy",
  "winit",
 ]
 
@@ -9037,7 +9044,7 @@ dependencies = [
 
 [[package]]
 name = "vulkan-engine"
-version = "0.1.190"
+version = "0.1.192"
 dependencies = [
  "ash",
  "egui",

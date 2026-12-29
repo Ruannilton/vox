@@ -19,7 +19,8 @@ use vox_vpack::{
     StructureDefinition, StructurePaletteEntry, StructureParam, TEMPLATE_FLAG_FULL_CUBE,
     TEMPLATE_FLAG_VMESH, VpackBiomeProperties, VpackBlockRule, VpackBlockTag, VpackBlockbenchModel,
     VpackData, VpackEcsWasmModule, VpackMobRig, VpackMobSpecies, VpackMobTag, VpackModInfo,
-    VpackParticleEffect, VpackStructureProperties, VpackStructureTag, VpackVegetationRule,
+    VpackParticleEffect, VpackStructureProperties, VpackStructureTag, VpackUiFont, VpackUiPatch,
+    VpackUiScreen, VpackUiStyle, VpackUiTexture, VpackVegetationRule,
     VpackWasmModule, VpackWfcRules, VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph,
     VpackWorldgenModule,
 };
@@ -657,6 +658,46 @@ pub(crate) fn build_vpack_data(
         biome_properties,
         particle_effects,
         structure_properties,
+        ui_screens: resolved
+            .ui_screens
+            .iter()
+            .map(|pair| VpackUiScreen {
+                name: pair.key.clone(),
+                json_source: pair.value.clone(),
+            })
+            .collect(),
+        ui_styles: resolved
+            .ui_styles
+            .iter()
+            .map(|pair| VpackUiStyle {
+                name: pair.key.clone(),
+                json_source: pair.value.clone(),
+            })
+            .collect(),
+        ui_patches: resolved
+            .ui_patches
+            .iter()
+            .map(|pair| VpackUiPatch {
+                name: pair.key.clone(),
+                json_source: pair.value.clone(),
+            })
+            .collect(),
+        ui_textures: resolved
+            .ui_textures
+            .iter()
+            .map(|entry| VpackUiTexture {
+                name: entry.name.clone(),
+                png_bytes: entry.data.clone(),
+            })
+            .collect(),
+        ui_fonts: resolved
+            .ui_fonts
+            .iter()
+            .map(|entry| VpackUiFont {
+                name: entry.name.clone(),
+                font_bytes: entry.data.clone(),
+            })
+            .collect(),
         fluid_names,
         fluid_definitions,
     })

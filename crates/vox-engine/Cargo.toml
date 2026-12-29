@@ -6,7 +6,7 @@ rust-version.workspace = true
 
 [features]
 default = []
-tracy = ["vox-tracy/tracy", "vox-framegraph/tracy"]
+tracy = ["vox-tracy/tracy", "vox-framegraph/tracy", "vox-ui/tracy"]
 glsl-runtime = ["dep:shaderc"]
 
 [dependencies]
@@ -17,6 +17,7 @@ crc32fast.workspace = true
 vox-vpack.workspace = true
 vox-tracy.workspace = true
 vox-framegraph.workspace = true
+vox-ui.workspace = true
 vox-journal.workspace = true
 winit.workspace = true
 raw-window-handle.workspace = true

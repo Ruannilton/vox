@@ -231,6 +231,7 @@ pub const MESSAGE_MOB_ATTACKED: &str = "vox:mob_attacked";
 pub const MESSAGE_MOB_ALERTED: &str = "vox:mob_alerted";
 pub const MESSAGE_WIND_CHANGED: &str = "vox:wind_changed";
 pub const MESSAGE_DAY_PHASE_CHANGED: &str = "vox:day_phase_changed";
+pub const MESSAGE_UI_ACTION: &str = "vox:ui_action";
 
 pub const DAY_PHASE_NIGHT: u8 = 0;
 pub const DAY_PHASE_DAWN: u8 = 1;
@@ -395,6 +396,32 @@ pub struct DayPhaseChangedMessage {
 
 const _: () = assert!(size_of::<DayPhaseChangedMessage>() == 16);
 const _: () = assert!(align_of::<DayPhaseChangedMessage>() == 8);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct UiActionMessage {
+    pub action_hash: u64,
+    pub screen_hash: u64,
+    pub target_entity: u64,
+    pub int_param: i64,
+    pub float_param: f32,
+    pub flags: u32,
+}
+
+const _: () = assert!(size_of::<UiActionMessage>() == 40);
+const _: () = assert!(align_of::<UiActionMessage>() == 8);
+
+pub const fn ui_hash_name(name: &str) -> u64 {
+    let bytes = name.as_bytes();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        hash ^= bytes[index] as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        index += 1;
+    }
+    hash
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]

@@ -24,6 +24,12 @@ UNCLIPPED = (0.0, 0.0, 16777216.0, 16777216.0)
 FLAG_TEXTURED = 1
 FLAG_TRIANGLE = 2
 FLAG_ICON_ARRAY = 4
+FLAG_UI_ATLAS = 8
+FLAG_TEXT_ATLAS = 16
+FLAG_BORDER = 32
+FLAG_GRADIENT_V = 64
+FLAG_GRADIENT_H = 128
+FLAG_SOFT_SHADOW = 256
 
 FIELD_OFFSETS = {
     "pos_size": 0,
@@ -287,6 +293,86 @@ def case_icon_array():
     )
 
 
+def saturate(value):
+    return max(0.0, min(1.0, value))
+
+
+def unpack_rgba8(packed):
+    return (
+        ((packed >> 0) & 0xFF) / 255.0,
+        ((packed >> 8) & 0xFF) / 255.0,
+        ((packed >> 16) & 0xFF) / 255.0,
+        ((packed >> 24) & 0xFF) / 255.0,
+    )
+
+
+def lerp_rgba(a, b, t):
+    return tuple(a[i] + (b[i] - a[i]) * t for i in range(4))
+
+
+def case_ui_atlas_and_text():
+    ui_elem = unpack_element(pack_element((0.0, 0.0, 64.0, 64.0), (0.0, 0.0, 0.25, 0.25), UNCLIPPED, 0xFFFFFFFF, 8.0, FLAG_UI_ATLAS, 0))
+    text_elem = unpack_element(pack_element((10.0, 10.0, 12.0, 18.0), (0.1, 0.1, 0.12, 0.13), UNCLIPPED, 0xFF112233, 0.0, FLAG_TEXT_ATLAS, 0))
+    check("ui_atlas: flags e corner_radius preservados", ui_elem["flags"] == FLAG_UI_ATLAS and ui_elem["corner_radius"] == 8.0)
+    check("text_atlas: flags e cor preservados", text_elem["flags"] == FLAG_TEXT_ATLAS and text_elem["color"] == 0xFF112233)
+
+
+def case_border_and_shadow():
+    half = (50.0, 25.0)
+    radius = 6.0
+    border_width = 2.0
+    reserved_border = int(round(border_width * 16.0))
+    check("border: largura 2.0px -> reserved 32", (reserved_border & 0xFFFF) / 16.0 == 2.0)
+
+    d_center = sd_rounded_box((0.0, 0.0), half, radius)
+    cov_center = saturate(saturate(0.5 - d_center) - saturate(0.5 - (d_center + border_width)))
+    d_edge = sd_rounded_box((50.0 - 0.5, 0.0), half, radius)
+    cov_edge = saturate(saturate(0.5 - d_edge) - saturate(0.5 - (d_edge + border_width)))
+    check("border: centro oco e borda visivel", cov_center == 0.0 and cov_edge > 0.9)
+
+    blur = 8.0
+    shadow_half = (max(half[0] - blur, 0.0), max(half[1] - blur, 0.0))
+    d_inner = sd_rounded_box((0.0, 0.0), shadow_half, radius)
+    d_outer = sd_rounded_box((half[0] + blur, 0.0), shadow_half, radius)
+    s_inner = saturate(0.5 - d_inner / max(blur, 1.0))
+    s_outer = saturate(0.5 - d_outer / max(blur, 1.0))
+    check("soft_shadow: centro opaco e exterior zero", s_inner > 0.9 and s_outer == 0.0)
+
+
+def case_gradients():
+    top = unpack_rgba8(0xFF0000FF)
+    bottom = unpack_rgba8(0xFFFF0000)
+    mid = lerp_rgba(top, bottom, 0.5)
+    check("gradient_v: meio interpola linearmente", abs(mid[0] - 0.5) < 1e-6 and abs(mid[2] - 0.5) < 1e-6)
+    left = unpack_rgba8(0xFF00FF00)
+    right = unpack_rgba8(0xFF0000FF)
+    q = lerp_rgba(left, right, 0.25)
+    check("gradient_h: 25% interpola linearmente", abs(q[1] - 0.75) < 1e-6 and abs(q[0] - 0.25) < 1e-6)
+
+
+def compute_nine_slice_rects(x, y, w, h, left, top, right, bottom):
+    cl = min(left, w * 0.5)
+    cr = min(right, w * 0.5)
+    ct = min(top, h * 0.5)
+    cb = min(bottom, h * 0.5)
+    xs = [x, x + cl, x + w - cr, x + w]
+    ys = [y, y + ct, y + h - cb, y + h]
+    rects = []
+    for row in range(3):
+        for col in range(3):
+            rw = xs[col + 1] - xs[col]
+            rh = ys[row + 1] - ys[row]
+            if rw > 0.0 and rh > 0.0:
+                rects.append((xs[col], ys[row], rw, rh))
+    return rects
+
+
+def case_nine_slice():
+    rects = compute_nine_slice_rects(0.0, 0.0, 100.0, 60.0, 8.0, 8.0, 8.0, 8.0)
+    total_area = sum(rw * rh for _, _, rw, rh in rects)
+    check("nine_slice: 9 quads cobrem area total exata", len(rects) == 9 and abs(total_area - 6000.0) < 1e-6)
+
+
 def main():
     case_layout()
     case_expansion()
@@ -298,6 +384,10 @@ def main():
     case_atlas()
     case_triangle()
     case_icon_array()
+    case_ui_atlas_and_text()
+    case_border_and_shadow()
+    case_gradients()
+    case_nine_slice()
     failed = [name for name, ok, _ in results if not ok]
     print()
     if failed:

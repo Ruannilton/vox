@@ -20,10 +20,11 @@ pub use format::{
     VpackBiomeProperties, VpackBlockRule, VpackBlockTag, VpackBlockbenchModel, VpackData,
     VpackEcsWasmModule, VpackEntityPrefab, VpackError, VpackHeader, VpackMobRig, VpackMobSpecies,
     VpackMobTag, VpackModInfo, VpackParticleEffect, VpackSection, VpackSectionId,
-    VpackStructureProperties, VpackStructureTag, VpackVegetationRule, VpackWasmModule,
-    VpackWfcRules, VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph,
-    VpackWorldgenModule, decode_vpack, decode_vpack_header, encode_vpack, fnv1a_64,
-    structure_key_equals, structure_palette_lookup, structure_param_lookup,
+    VpackStructureProperties, VpackStructureTag, VpackUiFont, VpackUiPatch, VpackUiScreen,
+    VpackUiStyle, VpackUiTexture, VpackVegetationRule, VpackWasmModule, VpackWfcRules,
+    VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph, VpackWorldgenModule, decode_vpack,
+    decode_vpack_header, encode_vpack, fnv1a_64, structure_key_equals, structure_palette_lookup,
+    structure_param_lookup,
 };
 pub use noise_graph::*;
 pub use types::*;

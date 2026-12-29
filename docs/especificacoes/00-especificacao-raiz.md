@@ -131,8 +131,11 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 
 ## 8. UI GPU-Driven
 
-- `crates/vox-ui` não depende de `vox-engine`; integra via `UiSetup` e `UiRenderInfo`.
-- Host `egui` + `egui-winit` traduz comandos para `UIElement` (64 B) em SSBO ring, renderizado por mesh shader (`bin/ui.spv`) em um único draw por frame sem task shader e sem depth.
+- `crates/vox-ui` não depende de `vox-engine` (Regra 13); integra via `UiSetup`, `UiRenderInfo`, `UiBundle` e `UiDataStore`.
+- **Motor retido declarativo (`moddable-ui`)**: `UiRuntime` baseado em `taffy` (Flexbox/Grid), `cosmic-text` (shaping e rasterização UTF-8 sob demanda), `UiTextureAtlas` (`1024×1024` RGBA8 para sprites/9-slice), `text_atlas` (`1024×1024` R8 para glifos) e uploads via staging ring por `frames_in_flight` sem `device_wait_idle`. Coexiste em transição com `egui` (menu e seletor Tab).
+- **Formato em `.vmod`/`.vpack` v17 (`57` seções, header `1340 B`, retrocompatível v2–v16)**: `VmodEntryKind 23..27` e seções `52..56` (`UI_SCREENS`, `UI_STYLES`, `UI_PATCHES`, `UI_TEXTURES`, `UI_FONTS`). Mods adicionam, modificam ou removem elementos via âncoras (`slot:<nome>`) e patches (`append`, `prepend`, `insert_before`, `insert_after`, `modify`, `replace`, `remove`).
+- **Leitura de dados e ações (`ui_bridge.rs`, `vox:ui_action`)**: `UiDataStore` reativo + `ComponentReflectionCatalog` lendo componentes ECS nativos e dinâmicos (`vox_reflect`) via `ecs.player.*`, `ecs.target.*` e `ecs.context.*`; botões/ações emitem `UiActionMessage` (40 B, `MESSAGE_UI_ACTION`) no `DynamicMessageBus`.
+- **Renderização GPU-driven**: `UiElement` (64 B) em SSBO ring, renderizado por mesh shader (`bin/ui.spv`) em um único draw por frame sem task shader e sem depth, com bindings `0 = SSBO`, `1 = egui atlas`, `2 = icon_array`, `3 = ui_atlas`, `4 = text_atlas` e flags para sprites UI, glifos, borda SDF, gradientes linear V/H e sombra suave SDF.
 
 ---
 

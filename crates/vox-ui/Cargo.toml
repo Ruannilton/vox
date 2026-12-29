@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+tracy = ["vox-tracy/tracy"]
+
 [dependencies]
 ash.workspace = true
 vk-mem.workspace = true
@@ -11,5 +15,11 @@ bytemuck.workspace = true
 egui.workspace = true
 egui-winit.workspace = true
 winit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+taffy.workspace = true
+cosmic-text.workspace = true
+png.workspace = true
+vox-tracy.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

@@ -186,6 +186,12 @@ fn compile_mod_directory(source_directory: &Path, output_path: &Path) -> Result<
         ("mobs/rigs", ".rig.json", VmodEntryKind::MobRigJson),
         ("mobs/models", ".bbmodel", VmodEntryKind::BlockbenchModel),
         ("models", ".bbmodel", VmodEntryKind::BlockbenchModel),
+        ("ui/screens", ".json", VmodEntryKind::UiScreenJson),
+        ("ui/styles", ".json", VmodEntryKind::UiStyleJson),
+        ("ui/patches", ".json", VmodEntryKind::UiPatchJson),
+        ("ui/textures", ".png", VmodEntryKind::UiTexturePng),
+        ("ui/fonts", ".ttf", VmodEntryKind::UiFont),
+        ("ui/fonts", ".otf", VmodEntryKind::UiFont),
     ];
 
     for &(subdirectory, extension, kind) in categories {
@@ -299,7 +305,10 @@ fn validate_entry(logical_path: &str, kind: VmodEntryKind, data: &[u8]) -> Resul
         | VmodEntryKind::FluidJson
         | VmodEntryKind::MeshJson
         | VmodEntryKind::WorldgenGraph
-        | VmodEntryKind::ParticleJson => {
+        | VmodEntryKind::ParticleJson
+        | VmodEntryKind::UiScreenJson
+        | VmodEntryKind::UiStyleJson
+        | VmodEntryKind::UiPatchJson => {
             let parsed_value: Value = serde_json::from_slice(data)
                 .map_err(|error| format!("{logical_path}: JSON inválido ({error})"))?;
             if kind == VmodEntryKind::OverrideJson {
