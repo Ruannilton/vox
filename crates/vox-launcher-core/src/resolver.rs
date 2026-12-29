@@ -115,11 +115,13 @@ pub fn enable_mod(profile: &mut Profile, library: &ModLibrary, id: &str) -> Enab
     let mut visited = HashSet::new();
     let mut next = 0;
     while next < pending.len() {
-        let current = pending[next].clone();
+        let current = &pending[next];
         next += 1;
-        if !visited.insert(current.clone()) {
+        if visited.contains(current) {
             continue;
         }
+        let current = current.clone();
+        visited.insert(current.clone());
         let Some(latest) = library.latest(&current) else {
             outcome.missing_dependencies.push(current);
             continue;

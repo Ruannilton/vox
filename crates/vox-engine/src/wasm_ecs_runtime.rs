@@ -1811,7 +1811,7 @@ impl WasmEcsManager {
                 message: error.to_string(),
             })?;
 
-        if let Some(err) = store.data().init_error.clone() {
+        if let Some(err) = store.data_mut().init_error.take() {
             return Err(WasmEcsError::InitFailed {
                 module: label,
                 message: err,
@@ -1820,12 +1820,24 @@ impl WasmEcsManager {
 
         store.data_mut().init_phase = false;
 
-        let pending_components = store.data().pending_components.clone();
-        let pending_messages = store.data().pending_messages.clone();
-        let pending_systems = store.data().pending_systems.clone();
-        let pending_event_routes = store.data().pending_event_routes.clone();
-        let pending_edit_guards = store.data().pending_edit_guards.clone();
-        let pending_chunk_tickers = store.data().pending_chunk_tickers.clone();
+        let (
+            pending_components,
+            pending_messages,
+            pending_systems,
+            pending_event_routes,
+            pending_edit_guards,
+            pending_chunk_tickers,
+        ) = {
+            let host = store.data_mut();
+            (
+                std::mem::take(&mut host.pending_components),
+                std::mem::take(&mut host.pending_messages),
+                std::mem::take(&mut host.pending_systems),
+                std::mem::take(&mut host.pending_event_routes),
+                std::mem::take(&mut host.pending_edit_guards),
+                std::mem::take(&mut host.pending_chunk_tickers),
+            )
+        };
         let block_tags_snapshot = Arc::clone(&store.data().block_tags);
         let mob_tags_snapshot = Arc::clone(&store.data().mob_tags);
         let structure_tags_snapshot = Arc::clone(&store.data().structure_tags);
