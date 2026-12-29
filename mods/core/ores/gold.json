@@ -1,0 +1,40 @@
+{
+  "name": "gold",
+  "block": "gold_ore",
+  "host_blocks": [
+    "#natural_stone"
+  ],
+  "replace_map": [
+    {
+      "host": "deepslate",
+      "block": "deepslate_gold_ore"
+    }
+  ],
+  "biome_chances": [
+    {
+      "biome": "deserto_florido",
+      "chance": 1.8
+    },
+    {
+      "biome": "savana_dourada",
+      "chance": 1.5
+    }
+  ],
+  "altitude": {
+    "min": 4,
+    "max": 64
+  },
+  "distribution": {
+    "kind": "triangular",
+    "peak": 24
+  },
+  "veins_per_chunk": 6.0,
+  "chance": 1.0,
+  "vein_size": {
+    "min": 3,
+    "max": 8
+  },
+  "vein_shape": "ellipsoid",
+  "air_exposure_discard_chance": 0.4,
+  "priority": 30
+}

@@ -47,7 +47,6 @@ struct ColumnFaces {
     floors: u32,
     ceilings: u32,
     walls: u32,
-    exposed_ground: u32,
 }
 
 pub(crate) struct CaveLife {
@@ -104,14 +103,11 @@ impl ChunkSurroundings<'_> {
             )
             | side(local_z < last, [local_x, local_z + 1], south, [local_x, 0]);
         let open = !solid & covered;
-        let covered_above = (covered >> 1) | (covered & 0x8000_0000);
-        let open_above = ((!solid >> 1) | ((above_solid ^ 1) << 31)) & covered_above;
         ColumnFaces {
             open,
             floors: open & ((solid << 1) | below_solid),
             ceilings: open & ((solid >> 1) | (above_solid << 31)),
             walls: open & walls,
-            exposed_ground: solid & open_above,
         }
     }
 
@@ -197,16 +193,35 @@ impl CaveLife {
                 }
             }
         }
+        let mut floor_blocks: Vec<u32> = assets
+            .biomes
+            .biomes
+            .iter()
+            .map(|biome| biome.bloco_superficie)
+            .collect();
+        for underground in &assets.underground_biomes.biomes {
+            for block_id in [
+                underground.deep_block,
+                underground.floor_block,
+                underground.subsurface_block,
+                underground.wall_block,
+                underground.ceiling_block,
+            ] {
+                if let Some(is_natural) = is_natural_block.get_mut(block_id as usize) {
+                    *is_natural = block_id != 0;
+                }
+            }
+            if underground.floor_block != 0
+                && let Some(slot) = floor_blocks.get_mut(underground.biome_index as usize)
+            {
+                *slot = underground.floor_block;
+            }
+        }
         Some(Self {
             rules: Arc::clone(&assets.vegetation_rules),
             seed: assets.biomes.globals.semente,
             biomes,
-            floor_blocks: assets
-                .biomes
-                .biomes
-                .iter()
-                .map(|biome| biome.bloco_superficie)
-                .collect(),
+            floor_blocks,
             is_natural_block,
             finished: HashMap::new(),
             scanned_state: None,
@@ -297,7 +312,7 @@ impl CaveLife {
                 continue;
             }
             let faces = surroundings.column_faces(local_x, local_z, covered);
-            if faces.exposed_ground | faces.floors | faces.ceilings | faces.walls == 0 {
+            if faces.floors | faces.ceilings | faces.walls == 0 {
                 continue;
             }
             if !has_prepared_areas {
@@ -340,10 +355,7 @@ impl CaveLife {
         };
         let cave_biome = |local_y: i32| {
             self.biomes
-                .cave_biome_for_depth(
-                    surface.biome_index,
-                    surface.height as i32 - origin[1] - local_y,
-                )
+                .cave_biome_at_column(surface, world_at(local_y))
                 .map(|biome_index| biome_index as u16)
         };
         let is_natural_support = |support: [i32; 3]| {
@@ -356,25 +368,6 @@ impl CaveLife {
         };
         let is_free_of_structures =
             |local_y: i32| !registry.lock().is_covered_by_large_area(world_at(local_y));
-
-        for local_y in set_bits(faces.exposed_ground) {
-            let Some(floor_block) = cave_biome(local_y + 1)
-                .map(|biome_index| self.floor_blocks[usize::from(biome_index)])
-            else {
-                continue;
-            };
-            let current = u32::from(surroundings.block_near([local_x, local_y, local_z]));
-            if current != floor_block
-                && floor_block != 0
-                && is_natural_support([local_x, local_y, local_z])
-                && is_free_of_structures(local_y)
-            {
-                edits.push(pack_voxel_edit(
-                    gpu_voxel_index(local_x, local_y, local_z),
-                    floor_block,
-                ));
-            }
-        }
 
         let mut occupied = 0u32;
         for local_y in set_bits(faces.floors | faces.ceilings | faces.walls) {
@@ -395,12 +388,13 @@ impl CaveLife {
                 .into_iter()
                 .filter(|&(_, cells, _)| cells & bit != 0)
                 .find_map(|(place, _, supports)| {
+                    let floor_block = u32::from(surroundings.block_near([local_x, local_y - 1, local_z]));
                     let plant = self.rules.cave_plant(
                         self.seed,
                         biome_index,
                         place,
                         world_at(local_y),
-                        self.floor_blocks[usize::from(biome_index)],
+                        floor_block,
                     )?;
                     supports
                         .iter()
@@ -534,6 +528,27 @@ mod tests {
             for offset_y in ordered(direction[1]) {
                 for offset_z in ordered(direction[2]) {
                     let coordinate = [base[0] + offset_x, base[1] + offset_y, base[2] + offset_z];
+                    let mut hollow = vec![rock; crate::voxel_types::CHUNK_VOXEL_COUNT];
+                    for (index, block_id) in hollow.iter_mut().enumerate() {
+                        let y = index & 31;
+                        if (SOLID_BLOCK_TOP..24).contains(&y) {
+                            *block_id = 0;
+                        } else if y == SOLID_BLOCK_TOP - 1 {
+                            let z = (index >> 5) & 31;
+                            let x = index >> 10;
+                            let world_x = coordinate[0] * CHUNK_SIZE + x as i32;
+                            let world_y = coordinate[1] * CHUNK_SIZE + y as i32;
+                            let world_z = coordinate[2] * CHUNK_SIZE + z as i32;
+                            if let Some(biome) =
+                                life.biomes.cave_biome_at(world_x, world_y + 1, world_z)
+                            {
+                                let floor = life.floor_blocks[biome as usize];
+                                if floor != 0 {
+                                    *block_id = floor as u16;
+                                }
+                            }
+                        }
+                    }
                     let page_index = mirror.acquire_page(coordinate).expect("page");
                     let slot = mirror.try_reserve_ring(coordinate, 1);
                     mirror.pool[page_index].ring_slot = slot;
@@ -573,14 +588,33 @@ mod tests {
         }
         let assets = VoxelAssets::load(&path).expect("game.vpack");
         let mut lookup = BiomeLookup::from_assets(&assets, None);
-        let base = (0..64)
-            .map(|step| [step * 8, 0, step * 5])
-            .find_map(|column| {
+        let base = (0..128)
+            .find_map(|step| {
+                let column_x = step * 8;
+                let column_z = step * 5;
                 let surface =
-                    lookup.column_info(column[0] * CHUNK_SIZE, column[2] * CHUNK_SIZE)?;
-                (surface.height as i32 > 150).then_some([column[0], 1, column[2]])
+                    lookup.column_info(column_x * CHUNK_SIZE + 16, column_z * CHUNK_SIZE + 16)?;
+                [3, 2, 1].into_iter().find_map(|chunk_y| {
+                    if surface.height as i32 <= (chunk_y + 1) * CHUNK_SIZE + CAVE_LIFE_MINIMUM_COVER
+                    {
+                        return None;
+                    }
+                    let biome = lookup.cave_biome_at_column(
+                        surface,
+                        [
+                            column_x * CHUNK_SIZE + 16,
+                            chunk_y * CHUNK_SIZE + SOLID_BLOCK_TOP as i32,
+                            column_z * CHUNK_SIZE + 16,
+                        ],
+                    )?;
+                    matches!(
+                        lookup.biome_name(biome),
+                        Some("core:gruta_de_musgo" | "core:gruta_de_cristal")
+                    )
+                    .then_some([column_x, chunk_y, column_z])
+                })
             })
-            .expect("terreno alto");
+            .expect("terreno alto com bioma de caverna vegetado");
         let results: Vec<_> = LOAD_ORDERS
             .into_iter()
             .map(|direction| {

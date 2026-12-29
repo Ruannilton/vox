@@ -43,6 +43,7 @@ struct PackSummary {
     structures: usize,
     biome_structures: usize,
     vegetation_rules: usize,
+    ore_rules: usize,
 }
 
 fn main() {
@@ -63,7 +64,7 @@ fn main() {
     };
 
     println!(
-        "vox-pack: gerado '{}' ({} bytes) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips), {} emissores, {} biomas, {} estruturas ({} vínculos), {} espécies de vegetação",
+        "vox-pack: gerado '{}' ({} bytes) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips), {} emissores, {} biomas, {} estruturas ({} vínculos), {} espécies de vegetação, {} regras de minério",
         options.output_path.display(),
         summary.encoded_bytes,
         summary.mods,
@@ -79,6 +80,7 @@ fn main() {
         summary.structures,
         summary.biome_structures,
         summary.vegetation_rules,
+        summary.ore_rules,
     );
 }
 
@@ -124,6 +126,7 @@ fn pack_vmods(options: &PackOptions) -> Result<PackSummary, String> {
         structures: pack_data.structure_definitions.len(),
         biome_structures: pack_data.biome_structures.len(),
         vegetation_rules: pack_data.vegetation_rules.len(),
+        ore_rules: pack_data.ore_rules.len(),
     })
 }
 
@@ -397,5 +400,179 @@ mod tests {
         rust_data
             .compile_noise_graphs()
             .expect("compile_noise_graphs");
+    }
+
+    #[test]
+    fn packs_and_roundtrips_caves_underground_biomes_and_ore_overrides() {
+        use vox_vpack::caves::CompiledCaveConfig;
+        use vox_vpack::ores::{CompiledOreRules, OreCatalog};
+        use vox_vpack::underground::CompiledUndergroundBiomes;
+        use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_encode};
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("vox_pack_ugw_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).expect("criar temp_dir");
+
+        let manifest_a = r#"{
+            "id": "base",
+            "version": "1.0.0",
+            "dependencies": [],
+            "worldgen": {
+                "caves": {
+                    "enabled": true,
+                    "world_floor": 4,
+                    "maximum_depth": 140,
+                    "minimum_roof": 6,
+                    "layers": [
+                        {
+                            "name": "main_tunnels",
+                            "kind": "tunnel",
+                            "enabled": true,
+                            "noise_type": "simplex",
+                            "octaves": 2,
+                            "frequency": 0.015,
+                            "threshold": 0.14
+                        }
+                    ]
+                },
+                "underground_biomes": {
+                    "climate": {
+                        "temperature_frequency": 0.005,
+                        "humidity_frequency": 0.006,
+                        "weirdness_frequency": 0.007,
+                        "vertical_scale": 1.4,
+                        "noise_type": "perlin",
+                        "octaves": 2
+                    }
+                }
+            }
+        }"#;
+        let cube_mesh = r#"{"name":"stone","mesh":"builtin:cube","texture":"tex"}"#;
+        let stone_block = r#"{"name":"stone","mesh":"builtin:cube","texture":"tex","tags":["stone"]}"#;
+        let ore_block = r#"{"name":"iron_ore","mesh":"builtin:cube","texture":"tex"}"#;
+        let slate_block = r#"{"name":"slate","mesh":"builtin:cube","texture":"tex"}"#;
+        let surface_biome = r#"{
+            "name": "plains",
+            "climate": {"temperature": 0.0, "humidity": 0.0},
+            "base_height": 64,
+            "surface_block": "stone",
+            "subsurface_block": "stone",
+            "deep_block": "stone"
+        }"#;
+        let cave_biome = r#"{
+            "name": "deep_slate",
+            "underground": true,
+            "climate": {"temperature": -0.2, "humidity": 0.3, "weirdness": 0.5},
+            "climate_weight": 1.2,
+            "depth": {"min": 20, "max": 120},
+            "altitude": {"min": 4, "max": 90},
+            "surface_biomes": ["plains"],
+            "surface_block": "slate",
+            "floor_block": "slate",
+            "subsurface_block": "slate",
+            "deep_block": "slate",
+            "wall_block": "stone",
+            "ceiling_block": "slate",
+            "floor_depth": 2,
+            "cave_modifier": {"width_scale": 1.3, "carving": true}
+        }"#;
+        let iron_ore = r##"{
+            "name": "iron",
+            "block": "iron_ore",
+            "host_blocks": ["#stone"],
+            "replace_map": [{"host": "slate", "block": "iron_ore"}],
+            "biomes": ["plains", "deep_slate"],
+            "biome_chances": [{"biome": "deep_slate", "chance": 1.5}],
+            "altitude": {"min": 4, "max": 64},
+            "depth": {"min": 4, "max": 120},
+            "distribution": {"kind": "triangular", "peak": 24},
+            "veins_per_chunk": 8.0,
+            "chance": 0.9,
+            "vein_size": {"min": 3, "max": 7},
+            "vein_shape": "ellipsoid",
+            "air_exposure": "avoid",
+            "avoid_blocks": [{"block": "water", "radius": 2}],
+            "near_blocks": [{"tag": "#stone", "radius": 1}],
+            "priority": 10
+        }"##;
+        let mut png_bytes = Vec::new();
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([128, 128, 128, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .expect("gerar png");
+
+        let _ = cube_mesh;
+        let base_entries = [
+            VmodInputEntry { kind: VmodEntryKind::Manifest, path: "mod.json", data: manifest_a.as_bytes() },
+            VmodInputEntry { kind: VmodEntryKind::TexturePng, path: "textures/tex.png", data: &png_bytes },
+            VmodInputEntry { kind: VmodEntryKind::BlockJson, path: "blocks/stone.json", data: stone_block.as_bytes() },
+            VmodInputEntry { kind: VmodEntryKind::BlockJson, path: "blocks/iron_ore.json", data: ore_block.as_bytes() },
+            VmodInputEntry { kind: VmodEntryKind::BlockJson, path: "blocks/slate.json", data: slate_block.as_bytes() },
+            VmodInputEntry { kind: VmodEntryKind::BiomeJson, path: "biomes/plains.json", data: surface_biome.as_bytes() },
+            VmodInputEntry { kind: VmodEntryKind::BiomeJson, path: "biomes/deep_slate.json", data: cave_biome.as_bytes() },
+            VmodInputEntry { kind: VmodEntryKind::OreJson, path: "ores/iron.json", data: iron_ore.as_bytes() },
+        ];
+        let base_vmod_path = temp_dir.join("base.vmod");
+        fs::write(&base_vmod_path, vmod_encode("base", "1.0.0", &base_entries).expect("encode base"))
+            .expect("gravar base.vmod");
+
+        let manifest_b = r#"{"id":"patch","version":"1.0.0","dependencies":["base"]}"#;
+        let ore_override = r#"{"override":"base:iron","mode":"patch","priority":25,"veins_per_chunk":12.0}"#;
+        let patch_entries = [
+            VmodInputEntry { kind: VmodEntryKind::Manifest, path: "mod.json", data: manifest_b.as_bytes() },
+            VmodInputEntry { kind: VmodEntryKind::OverrideJson, path: "overrides/ores/iron.json", data: ore_override.as_bytes() },
+        ];
+        let patch_vmod_path = temp_dir.join("patch.vmod");
+        fs::write(&patch_vmod_path, vmod_encode("patch", "1.0.0", &patch_entries).expect("encode patch"))
+            .expect("gravar patch.vmod");
+
+        let out_vpack = temp_dir.join("out.vpack");
+        let options = PackOptions {
+            vmod_paths: vec![
+                base_vmod_path.to_string_lossy().into_owned(),
+                patch_vmod_path.to_string_lossy().into_owned(),
+            ],
+            output_path: out_vpack.clone(),
+            previous_idmap: None,
+            idmap_output_path: None,
+            max_mip_levels: 0,
+        };
+        let summary = pack_vmods(&options).expect("pack_vmods com cavernas/minérios");
+        assert_eq!(summary.ore_rules, 1);
+
+        let decoded =
+            decode_vpack(&fs::read(&out_vpack).expect("ler out.vpack")).expect("decode v17");
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        let graphs = decoded.compile_noise_graphs().expect("graphs");
+        let caves = CompiledCaveConfig::from_json_or_default(&decoded.cave_config_json, &graphs)
+            .expect("caves");
+        assert_eq!(caves.layers.len(), 1);
+        assert_eq!(caves.config.maximum_depth, 140);
+
+        let underground = CompiledUndergroundBiomes::from_json_or_fallback(
+            &decoded.underground_biomes_json,
+            &decoded.biome_definitions,
+            decoded.biome_globals.num_biomas as usize,
+            &graphs,
+        )
+        .expect("underground");
+        assert_eq!(underground.biomes.len(), 1);
+        assert_eq!(underground.biomes[0].floor_depth, 2);
+        assert!((underground.biomes[0].cave_width_scale - 1.3).abs() < 1e-5);
+        assert_eq!(underground.surface_filters, vec![0]);
+
+        let ores = CompiledOreRules::compile(
+            &decoded.ore_rules,
+            &OreCatalog {
+                block_names: &decoded.block_names,
+                block_tags: &decoded.block_tags,
+                biome_names: &decoded.biome_names,
+            },
+        )
+        .expect("ores");
+        assert_eq!(ores.rules.len(), 1);
+        assert_eq!(ores.rules[0].priority, 25);
+        assert!((ores.rules[0].veins_per_chunk - 12.0).abs() < 1e-5);
     }
 }

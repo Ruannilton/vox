@@ -10,6 +10,7 @@ static const uint COLUMN_CARVING_BIT = 0x80000000u;
 groupshared int shared_wg_rx0;
 groupshared int shared_wg_rz0;
 groupshared uint shared_wg_tiles[4];
+groupshared float3 shared_ug_climate[27];
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -104,12 +105,13 @@ void worldgen_columns_2d(uint3 thread_id : SV_DispatchThreadID, uint3 local_id :
 
 [shader("compute")]
 [numthreads(8, 8, 8)]
-void generate_voxels(uint3 thread_id : SV_DispatchThreadID) {
+void generate_voxels(
+    uint3 thread_id : SV_DispatchThreadID,
+    uint3 group_id : SV_GroupID,
+    uint3 local_id : SV_GroupThreadID
+) {
     uint local_x = thread_id.x;
     uint local_y = thread_id.y;
-    if (local_x >= uint(CHUNK_SIZE) || local_y >= uint(CHUNK_SIZE)) {
-        return;
-    }
     uint chunk_in_batch = thread_id.z >> 5u;
     uint local_z = thread_id.z & 31u;
     uint job_index = push_constants.batch_job_offset + chunk_in_batch;
@@ -117,15 +119,43 @@ void generate_voxels(uint3 thread_id : SV_DispatchThreadID) {
     uint dense_base = job_index * CHUNK_VOXEL_COUNT;
     int3 coord = int3(int(local_x), int(local_y), int(local_z));
     if ((job.generation_flags & CHUNK_GEN_FLAG_CLEAR_EMPTY) != 0u) {
-        temporary_dense_chunks[dense_base + dense_index_from_coordinate(coord)] = 0u;
-        if (job.mirror_ring_slot >= 0) {
-            mirror_export_ring[uint(job.mirror_ring_slot) * CHUNK_VOXEL_COUNT + mirror_index_from_coordinate(coord)] = uint16_t(0);
+        if (local_x < uint(CHUNK_SIZE) && local_y < uint(CHUNK_SIZE)) {
+            temporary_dense_chunks[dense_base + dense_index_from_coordinate(coord)] = 0u;
+            if (job.mirror_ring_slot >= 0) {
+                mirror_export_ring[uint(job.mirror_ring_slot) * CHUNK_VOXEL_COUNT + mirror_index_from_coordinate(coord)] = uint16_t(0);
+            }
         }
         return;
     }
 
     ColumnTileSample* column_tiles = (ColumnTileSample*)biome_globals[0].column_tiles_address;
     uint tile_base = job_index * COLUMN_TILE_SIZE;
+
+    UndergroundGlobals ug = underground_globals[0];
+    bool use_ug_biomes = (ug.flags & UNDERGROUND_FLAG_BIOMES) != 0u
+        && ug.underground_biome_count > 0u
+        && ug.underground_biomes_address != 0ull;
+    if (use_ug_biomes) {
+        uint flat_local = local_id.x + local_id.y * 8u + local_id.z * 64u;
+        if (flat_local < 27u) {
+            uint cx = flat_local % 3u;
+            uint cy = (flat_local / 3u) % 3u;
+            uint cz = flat_local / 9u;
+            int3 wg_local_base = int3(int(group_id.x * 8u), int(group_id.y * 8u), int((group_id.z & 3u) * 8u));
+            int3 corner_local = wg_local_base + int3(int(cx * 4u), int(cy * 4u), int(cz * 4u));
+            int3 corner_world = job.chunk_world_origin + corner_local;
+            uint clamped_tx = uint(clamp(corner_local.x + 1, 0, int(COLUMN_TILE_SIDE) - 1));
+            uint clamped_tz = uint(clamp(corner_local.z + 1, 0, int(COLUMN_TILE_SIDE) - 1));
+            int corner_col_height = int(column_tiles[tile_base + clamped_tx + clamped_tz * COLUMN_TILE_SIDE].packed_height_biome & 0xFFFFu);
+            shared_ug_climate[flat_local] = sample_underground_climate_3d(corner_world, corner_col_height);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (local_x >= uint(CHUNK_SIZE) || local_y >= uint(CHUNK_SIZE)) {
+        return;
+    }
+
     uint tile_x = local_x + 1u;
     uint tile_z = local_z + 1u;
 
@@ -143,8 +173,43 @@ void generate_voxels(uint3 thread_id : SV_DispatchThreadID) {
     column.raw_height = center.raw_height;
     column.slope = slope;
     column.allows_carving = (center.packed_height_biome & COLUMN_CARVING_BIT) != 0u ? 1u : 0u;
+    column.underground_biome_entry = UNDERGROUND_BIOME_NONE;
+    column.cave_width_scale = 1.0;
 
     int3 voxel_world_position = job.chunk_world_origin + coord;
+    if (use_ug_biomes && voxel_world_position.y <= int(column.height)) {
+        uint bx = local_id.x >> 2u;
+        uint by = local_id.y >> 2u;
+        uint bz = local_id.z >> 2u;
+        float fx = float(local_id.x & 3u) * 0.25;
+        float fy = float(local_id.y & 3u) * 0.25;
+        float fz = float(local_id.z & 3u) * 0.25;
+        uint base_idx = bx + by * 3u + bz * 9u;
+        float3 c000 = shared_ug_climate[base_idx];
+        float3 c100 = shared_ug_climate[base_idx + 1u];
+        float3 c010 = shared_ug_climate[base_idx + 3u];
+        float3 c110 = shared_ug_climate[base_idx + 4u];
+        float3 c001 = shared_ug_climate[base_idx + 9u];
+        float3 c101 = shared_ug_climate[base_idx + 10u];
+        float3 c011 = shared_ug_climate[base_idx + 12u];
+        float3 c111 = shared_ug_climate[base_idx + 13u];
+        float3 x00 = lerp(c000, c100, fx);
+        float3 x10 = lerp(c010, c110, fx);
+        float3 x01 = lerp(c001, c101, fx);
+        float3 x11 = lerp(c011, c111, fx);
+        float3 ug_climate = lerp(lerp(x00, x10, fy), lerp(x01, x11, fy), fz);
+        int depth = int(column.height) - voxel_world_position.y;
+        uint ug_entry = select_underground_biome(column.biome_index, voxel_world_position.y, depth, ug_climate);
+        if (ug_entry != UNDERGROUND_BIOME_NONE) {
+            UndergroundBiomeGpu ug_biome = ((UndergroundBiomeGpu*)ug.underground_biomes_address)[ug_entry];
+            column.underground_biome_entry = ug_entry;
+            column.cave_width_scale = ug_biome.cave_width_scale;
+            if ((ug_biome.flags & UNDERGROUND_BIOME_FLAG_ALLOW_CARVING) == 0u) {
+                column.allows_carving = 0u;
+            }
+        }
+    }
+
     uint block_id = worldgen_block_at(biome_definitions[column.biome_index], column, voxel_world_position);
 
     temporary_dense_chunks[dense_base + dense_index_from_coordinate(coord)] = block_id;

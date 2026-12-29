@@ -1,5 +1,8 @@
 {
   "name": "tuff",
   "mesh": "builtin:cube",
-  "texture": "tuff"
+  "texture": "tuff",
+  "tags": [
+    "natural_stone"
+  ]
 }

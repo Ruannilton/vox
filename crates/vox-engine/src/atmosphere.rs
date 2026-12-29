@@ -21,6 +21,7 @@ use crate::wind::WindState;
 use crate::world_clock::{SkyState, sky_state};
 
 const BLEND_TIME_SECONDS: f32 = 1.0;
+const CAVE_ATMOSPHERE_MINIMUM_COVER: i32 = 5;
 const TELEPORT_DISTANCE: f32 = 64.0;
 const FOG_SUN_GLOW: f32 = 0.35;
 const FOG_AMBIENT_SHARE: f32 = 0.6;
@@ -42,6 +43,8 @@ const FOG_BY_HOUR: [(f32, f32); 9] = [
 
 pub struct WorldAtmosphere {
     biome_map: VoxelBiomeMap,
+    underground_lookup: Option<BiomeLookup>,
+    underground_active: bool,
     clouds: VoxelClouds,
     wind: VoxelWind,
     particles: VoxelParticles,
@@ -107,6 +110,10 @@ impl WorldAtmosphere {
                     .then(|| BiomeLookup::from_assets(assets, None)),
                 &assets.biome_atmospheres,
             )?,
+            underground_lookup: (assets.can_use_cpu_worldgen_parity
+                && !assets.underground_biomes.biomes.is_empty())
+            .then(|| BiomeLookup::from_assets(assets, None)),
+            underground_active: false,
             clouds: VoxelClouds::create(
                 gpu,
                 shader_dir,
@@ -143,6 +150,7 @@ impl WorldAtmosphere {
     }
 
     pub fn reset(&mut self) {
+        self.underground_active = false;
         self.blend = None;
         self.last_camera_position = None;
         self.wind.reset();
@@ -167,18 +175,23 @@ impl WorldAtmosphere {
             input.frame_slot,
             input.camera_position,
         );
-        let blend = self.advance_blend(input.delta_seconds);
-        let particles = self.prepare_particles(ParticleInput {
-            gpu: input.gpu,
-            config: input.config,
-            assets: input.assets,
-            voxel_engine: input.voxel_engine,
-            world: &mut input.ecs.world,
-            frame_slot: input.frame_slot,
-            camera_position: input.camera_position,
-            delta_seconds: input.delta_seconds,
-            day_fraction: sky.day_fraction,
-        });
+        let (active_weights, is_underground) = self.active_biome_weights(input.camera_position);
+        self.underground_active = is_underground;
+        let blend = self.advance_blend(input.delta_seconds, &active_weights);
+        let particles = self.prepare_particles(
+            ParticleInput {
+                gpu: input.gpu,
+                config: input.config,
+                assets: input.assets,
+                voxel_engine: input.voxel_engine,
+                world: &mut input.ecs.world,
+                frame_slot: input.frame_slot,
+                camera_position: input.camera_position,
+                delta_seconds: input.delta_seconds,
+                day_fraction: sky.day_fraction,
+            },
+            &active_weights,
+        );
         let cloud_state = cloud_layer_state(
             input.config,
             &input.ecs.world_clock(),
@@ -195,8 +208,12 @@ impl WorldAtmosphere {
             });
             (sampler.velocity, address)
         };
-        let mut globals =
-            atmosphere_globals(&sky, &blend, input.config.render_features.ground_fog);
+        let mut globals = atmosphere_globals(
+            &sky,
+            &blend,
+            input.config.render_features.ground_fog,
+            is_underground,
+        );
         globals.cloud_layer = cloud_state.layer;
         globals.cloud_motion = cloud_state.motion;
         globals.wind_and_time = [
@@ -232,8 +249,23 @@ impl WorldAtmosphere {
         self.last_camera_position = Some(camera_position);
     }
 
-    fn advance_blend(&mut self, delta_seconds: f32) -> BiomeBlend {
-        let weights = self.biome_map.weights();
+    fn active_biome_weights(&mut self, camera_position: [f32; 3]) -> (Vec<(u16, f32)>, bool) {
+        if let Some(lookup) = self.underground_lookup.as_mut() {
+            let world_x = camera_position[0].floor() as i32;
+            let world_y = camera_position[1].floor() as i32;
+            let world_z = camera_position[2].floor() as i32;
+            if let Some(column) = lookup.column_info(world_x, world_z)
+                && world_y <= column.height as i32 - CAVE_ATMOSPHERE_MINIMUM_COVER
+                && let Some(underground_biome) =
+                    lookup.cave_biome_at_column(column, [world_x, world_y, world_z])
+            {
+                return (vec![(underground_biome as u16, 1.0)], true);
+            }
+        }
+        (self.biome_map.weights().to_vec(), false)
+    }
+
+    fn advance_blend(&mut self, delta_seconds: f32, weights: &[(u16, f32)]) -> BiomeBlend {
         let target = BiomeBlend::from_weights(&self.biomes, weights);
         let blend = match self.blend {
             Some(current) => {
@@ -245,16 +277,16 @@ impl WorldAtmosphere {
         blend
     }
 
-    fn prepare_particles(&mut self, input: ParticleInput<'_>) -> Option<ParticleFrame> {
+    fn prepare_particles(
+        &mut self,
+        input: ParticleInput<'_>,
+        weights: &[(u16, f32)],
+    ) -> Option<ParticleFrame> {
         if !self.particles.is_active() {
             return None;
         }
         let rate_scale = emission_rate_scale(input.config.render_features.particles);
-        let densities = ambient_densities(
-            &self.biomes,
-            self.biome_map.weights(),
-            input.day_fraction,
-        );
+        let densities = ambient_densities(&self.biomes, weights, input.day_fraction);
         let spawns = self.emitters.collect(
             input.world,
             input.voxel_engine.mirror(),
@@ -348,13 +380,23 @@ fn with_fourth([first, second, third]: [f32; 3], fourth: f32) -> [f32; 4] {
     [first, second, third, fourth]
 }
 
-fn atmosphere_globals(sky: &SkyState, blend: &BiomeBlend, ground_fog: bool) -> AtmosphereGlobals {
+fn atmosphere_globals(
+    sky: &SkyState,
+    blend: &BiomeBlend,
+    ground_fog: bool,
+    is_underground: bool,
+) -> AtmosphereGlobals {
     let light_level = scene_light(sky);
     let reference_level = scene_light(&sky_state(REFERENCE_DAY_FRACTION, 0));
     let daylight =
         (luminance(light_level) / luminance(reference_level)).clamp(MINIMUM_DAYLIGHT, 1.0);
     let density = if ground_fog {
-        blend.fog.density * fog_strength_at_hour(sky.day_fraction)
+        let hour_factor = if is_underground {
+            1.0
+        } else {
+            fog_strength_at_hour(sky.day_fraction)
+        };
+        blend.fog.density * hour_factor
     } else {
         0.0
     };
@@ -470,17 +512,34 @@ mod tests {
     fn atmospheric_fog_option_and_neutral_biome_leave_density_at_zero() {
         let sky = sky_state(0.25, 0);
         let foggy = BiomeBlend::from_weights(&[foggy_biome(0.05, 100.0)], &[(0, 1.0)]);
-        assert!(atmosphere_globals(&sky, &foggy, true).fog_color_density[3] > 0.0);
-        assert_eq!(atmosphere_globals(&sky, &foggy, false).fog_color_density[3], 0.0);
+        assert!(atmosphere_globals(&sky, &foggy, true, false).fog_color_density[3] > 0.0);
+        assert_eq!(
+            atmosphere_globals(&sky, &foggy, false, false).fog_color_density[3],
+            0.0
+        );
         let neutral = BiomeBlend::from_weights(&[], &[]);
-        assert_eq!(atmosphere_globals(&sky, &neutral, true).fog_color_density[3], 0.0);
+        assert_eq!(
+            atmosphere_globals(&sky, &neutral, true, false).fog_color_density[3],
+            0.0
+        );
+    }
+
+    #[test]
+    fn underground_fog_remains_active_at_noon() {
+        let noon = sky_state(0.5, 0);
+        let foggy = BiomeBlend::from_weights(&[foggy_biome(0.04, 60.0)], &[(0, 1.0)]);
+        assert_eq!(
+            atmosphere_globals(&noon, &foggy, true, false).fog_color_density[3],
+            0.0
+        );
+        assert!(atmosphere_globals(&noon, &foggy, true, true).fog_color_density[3] > 0.0);
     }
 
     #[test]
     fn atmosphere_daylight_is_full_at_the_reference_hour() {
         let reference = sky_state(REFERENCE_DAY_FRACTION, 0);
-        let day = atmosphere_globals(&reference, &BiomeBlend::neutral(), true);
-        let night = atmosphere_globals(&sky_state(0.0, 0), &BiomeBlend::neutral(), true);
+        let day = atmosphere_globals(&reference, &BiomeBlend::neutral(), true, false);
+        let night = atmosphere_globals(&sky_state(0.0, 0), &BiomeBlend::neutral(), true, false);
         assert!((day.water_tint[3] - 1.0).abs() < 0.02);
         assert!(night.water_tint[3] < 0.3);
     }

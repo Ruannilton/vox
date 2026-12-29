@@ -16,6 +16,7 @@ use crate::model::{
     StaticStructureAsset, SystemSchemaAsset, TextureAsset, WorldgenGraphAsset, WorldgenScriptAsset,
     compute_average_rgba,
 };
+use crate::ore_model::OreAsset;
 use crate::vegetation_model::VegetationAsset;
 use crate::wfc_structure::WfcStructureAsset;
 
@@ -63,6 +64,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         raw_particles: Vec::new(),
         raw_fluids: Vec::new(),
         vegetation: Vec::new(),
+        ores: Vec::new(),
         raw_json_meshes: Vec::new(),
         passthrough_files: Vec::new(),
         dependency_assets: Default::default(),
@@ -126,6 +128,17 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
             species.name(),
         );
         project.vegetation.push(species);
+    }
+
+    for (rel, bytes) in collect_files(root, "ores", ".json")? {
+        let ore = OreAsset::parse(
+            rel,
+            String::from_utf8(bytes).map_err(|error| StudioIoError::Message(error.to_string()))?,
+        );
+        project
+            .disk_index
+            .record(DiskCategory::Ore, ore.relative_path(), ore.name());
+        project.ores.push(ore);
     }
 
     for (rel, bytes) in collect_files(root, "fluids", ".json")? {
@@ -651,6 +664,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         raw_particles: Vec::new(),
         raw_fluids: Vec::new(),
         vegetation: Vec::new(),
+        ores: Vec::new(),
         raw_json_meshes: Vec::new(),
         passthrough_files: Vec::new(),
         dependency_assets: Default::default(),
@@ -743,6 +757,13 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
             }
             VmodEntryKind::VegetationJson => {
                 project.vegetation.push(VegetationAsset::parse(
+                    entry.path,
+                    String::from_utf8(entry.data)
+                        .map_err(|error| StudioIoError::Message(error.to_string()))?,
+                ));
+            }
+            VmodEntryKind::OreJson => {
+                project.ores.push(OreAsset::parse(
                     entry.path,
                     String::from_utf8(entry.data)
                         .map_err(|error| StudioIoError::Message(error.to_string()))?,
@@ -983,6 +1004,13 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
             VmodEntryKind::VegetationJson,
             species.relative_path().to_string(),
             species.content().as_bytes().to_vec(),
+        ));
+    }
+    for ore in &project.ores {
+        owned_entries.push((
+            VmodEntryKind::OreJson,
+            ore.relative_path().to_string(),
+            ore.content().as_bytes().to_vec(),
         ));
     }
     for structure in &project.static_structures {
@@ -1500,7 +1528,7 @@ mod tests {
             reloaded.worldgen_scripts.len(),
             project.worldgen_scripts.len()
         );
-        assert_eq!(project.worldgen_graphs.len(), 7);
+        assert_eq!(project.worldgen_graphs.len(), 8);
         assert_eq!(reloaded.worldgen_graphs, project.worldgen_graphs);
         assert!(project.ecs_scripts.iter().any(|s| s.name == "core"));
         assert_eq!(reloaded.ecs_scripts.len(), project.ecs_scripts.len());

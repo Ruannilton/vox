@@ -48,6 +48,18 @@ EXISTING_TAGS = {
     "edible_fruit": ["sweet_berry_bush"],
     "flammable": ["hay_block", "oak_planks", "birch_planks", "cherry_planks", "dark_oak_planks", "spruce_planks", "bookshelf"],
     "ruin_stone": ["mossy_cobblestone", "mossy_stone_bricks", "cracked_stone_bricks", "stone_bricks", "cobblestone", "chiseled_stone_bricks"],
+    "natural_stone": ["pedra", "stone", "deepslate", "tuff", "andesite", "diorite", "granite", "basalt", "blackstone", "calcite", "dripstone_block"],
+    "ore": [
+        "coal_ore", "deepslate_coal_ore",
+        "copper_ore", "deepslate_copper_ore",
+        "iron_ore", "deepslate_iron_ore",
+        "gold_ore", "deepslate_gold_ore",
+        "lapis_ore", "deepslate_lapis_ore",
+        "redstone_ore", "deepslate_redstone_ore",
+        "diamond_ore", "deepslate_diamond_ore",
+        "emerald_ore", "deepslate_emerald_ore",
+        "amethyst_block", "sulfur",
+    ],
 }
 EXISTING_WINDS = {
     "blade": ["dead_bush", "red_shrub", "crimson_roots", "warped_roots", "nether_sprouts", "golden_dandelion", "closed_eyeblossom", "wither_rose", "torchflower_crop", "bamboo_sapling", "sweet_berry_bush", "bush", "taboa", "flor_murcha"],

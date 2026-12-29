@@ -768,14 +768,42 @@ fn render_biome_inspector(
                 )
                 .when(biome.is_underground, |column| {
                     let [first_depth, last_depth] = &app.biome_cave_depth_inputs;
-                    column.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(SPACE_2))
-                            .child(labeled_input("Profundidade Mín.", first_depth, mono.clone()))
-                            .child(labeled_input("Profundidade Máx.", last_depth, mono.clone())),
-                    )
+                    column
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .gap(px(SPACE_2))
+                                .child(labeled_input("Profundidade Mín.", first_depth, mono.clone()))
+                                .child(labeled_input("Profundidade Máx.", last_depth, mono.clone())),
+                        )
+                        .child(
+                            Checkbox::new("biome-cave-carving")
+                                .label("Escavar cavernas")
+                                .checked(biome.cave_carving)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                    let index = this.selected_biome_index;
+                                    if let Some(biome) = this.project.biomes.get_mut(index) {
+                                        biome.cave_carving = *checked;
+                                        this.mark_project_dirty();
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(mono.clone())
+                                .text_color(studio_muted())
+                                .child(format!(
+                                    "Altitude: {}..{} · Estranheza: {:.2} · Escala caverna: {:.2} · Piso prof.: {}",
+                                    biome.cave_altitude[0],
+                                    biome.cave_altitude[1],
+                                    biome.weirdness,
+                                    biome.cave_width_scale,
+                                    biome.floor_depth
+                                )),
+                        )
                 }),
             cx,
         ))

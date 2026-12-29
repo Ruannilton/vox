@@ -1,0 +1,47 @@
+{
+  "name": "gruta_vulcanica",
+  "underground": true,
+  "depth": {
+    "min": 75,
+    "max": 160
+  },
+  "altitude": {
+    "min": 4,
+    "max": 56
+  },
+  "climate": {
+    "temperature": 0.8,
+    "humidity": -0.5,
+    "weirdness": 0.35
+  },
+  "surface_block": "basalt",
+  "floor_block": "basalt",
+  "subsurface_block": "blackstone",
+  "deep_block": "blackstone",
+  "wall_block": "basalt",
+  "ceiling_block": "magma_block",
+  "floor_depth": 2,
+  "cave_modifier": {
+    "width_scale": 1.35,
+    "carving": true
+  },
+  "atmosphere": {
+    "grass": [1.05, 0.78, 0.65],
+    "foliage": [1.05, 0.78, 0.65],
+    "water": [0.9, 0.72, 0.65],
+    "sky": [0.9, 0.58, 0.45],
+    "fog": {
+      "color": [0.38, 0.19, 0.14],
+      "density": 0.03,
+      "base": 32,
+      "height": 26
+    }
+  },
+  "particles": [
+    {
+      "effect": "fumaca",
+      "density": 0.45
+    }
+  ],
+  "layers": []
+}

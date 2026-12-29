@@ -3,14 +3,49 @@
   "underground": true,
   "depth": {
     "min": 0,
-    "max": 110
+    "max": 95
+  },
+  "altitude": {
+    "min": 20,
+    "max": 220
   },
   "climate": {
     "temperature": 0.4,
-    "humidity": 0.5
+    "humidity": 0.6,
+    "weirdness": 0.0
   },
   "surface_block": "moss_block",
+  "floor_block": "moss_block",
   "subsurface_block": "rooted_dirt",
-  "deep_block": "stone",
+  "deep_block": "pedra",
+  "wall_block": "pedra_musgosa",
+  "ceiling_block": "moss_block",
+  "floor_depth": 2,
+  "cave_modifier": {
+    "width_scale": 1.15,
+    "carving": true
+  },
+  "atmosphere": {
+    "grass": [0.85, 1.05, 0.85],
+    "foliage": [0.85, 1.05, 0.85],
+    "water": [0.85, 1.0, 0.95],
+    "sky": [0.7, 0.8, 0.72],
+    "fog": {
+      "color": [0.22, 0.34, 0.24],
+      "density": 0.022,
+      "base": 80,
+      "height": 28
+    }
+  },
+  "particles": [
+    {
+      "effect": "esporos",
+      "density": 0.35
+    },
+    {
+      "effect": "vagalume",
+      "density": 0.12
+    }
+  ],
   "layers": []
 }

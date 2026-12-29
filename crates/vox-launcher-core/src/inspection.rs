@@ -94,5 +94,6 @@ fn content_label(kind: VmodEntryKind) -> &'static str {
         VmodEntryKind::UiPatchJson => "Patches de interface",
         VmodEntryKind::UiTexturePng => "Texturas de interface",
         VmodEntryKind::UiFont => "Fontes de interface",
+        VmodEntryKind::OreJson => "Minérios",
     }
 }

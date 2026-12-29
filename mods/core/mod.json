@@ -849,6 +849,89 @@
     "world_offset": [
       0.0,
       0.0
-    ]
+    ],
+    "caves": {
+      "enabled": true,
+      "world_floor": 4,
+      "maximum_depth": 160,
+      "minimum_roof": 8,
+      "sea_margin": 3,
+      "water_guard_radius": 8,
+      "entrances": {
+        "noise_type": "simplex",
+        "octaves": 1,
+        "frequency": 0.008,
+        "start": 0.45,
+        "full": 0.65
+      },
+      "layers": [
+        {
+          "name": "tunnels_principal",
+          "kind": "tunnel",
+          "enabled": true,
+          "noise_type": "simplex",
+          "fractal_type": "none",
+          "octaves": 1,
+          "seed_offset": 0,
+          "depth_min": 0,
+          "depth_max": 160,
+          "altitude_min": 4,
+          "altitude_max": 240,
+          "frequency": 0.0125,
+          "vertical_stretch": 1.8,
+          "threshold": 0.13,
+          "deep_widening": 0.05
+        },
+        {
+          "name": "cavernas_profundas",
+          "kind": "cavern",
+          "enabled": true,
+          "noise_type": "perlin",
+          "fractal_type": "fbm",
+          "octaves": 2,
+          "seed_offset": 101,
+          "depth_min": 35,
+          "depth_max": 160,
+          "altitude_min": 6,
+          "altitude_max": 110,
+          "frequency": 0.011,
+          "vertical_stretch": 1.4,
+          "threshold": 0.32,
+          "deep_widening": 0.08,
+          "warp_amplitude": 6.0,
+          "warp_frequency": 0.018
+        },
+        {
+          "name": "fissuras_verticais",
+          "kind": "fissure",
+          "enabled": true,
+          "noise_type": "simplex",
+          "fractal_type": "ridged",
+          "octaves": 2,
+          "seed_offset": 202,
+          "depth_min": 12,
+          "depth_max": 145,
+          "altitude_min": 8,
+          "altitude_max": 180,
+          "frequency": 0.016,
+          "vertical_stretch": 0.35,
+          "threshold": 0.06,
+          "deep_widening": 0.02
+        }
+      ],
+      "cave_graph": "cave_detail",
+      "cave_graph_mode": "or",
+      "cave_graph_threshold": 0.82
+    },
+    "underground_biomes": {
+      "climate": {
+        "temperature_frequency": 0.004,
+        "humidity_frequency": 0.0045,
+        "weirdness_frequency": 0.005,
+        "vertical_scale": 1.5,
+        "noise_type": "simplex",
+        "octaves": 2
+      }
+    }
   }
 }

@@ -2,15 +2,46 @@
   "name": "gruta_de_cristal",
   "underground": true,
   "depth": {
-    "min": 30,
-    "max": 160
+    "min": 25,
+    "max": 145
+  },
+  "altitude": {
+    "min": 10,
+    "max": 140
   },
   "climate": {
-    "temperature": -0.3,
-    "humidity": -0.3
+    "temperature": -0.35,
+    "humidity": -0.25,
+    "weirdness": 0.55
   },
   "surface_block": "calcite",
-  "subsurface_block": "calcite",
-  "deep_block": "stone",
+  "floor_block": "calcite",
+  "subsurface_block": "smooth_basalt",
+  "deep_block": "diorite",
+  "wall_block": "calcite",
+  "ceiling_block": "amethyst_block",
+  "floor_depth": 1,
+  "cave_modifier": {
+    "width_scale": 1.3,
+    "carving": true
+  },
+  "atmosphere": {
+    "grass": [0.9, 0.88, 1.08],
+    "foliage": [0.9, 0.88, 1.08],
+    "water": [0.88, 0.9, 1.08],
+    "sky": [0.78, 0.72, 0.95],
+    "fog": {
+      "color": [0.3, 0.24, 0.45],
+      "density": 0.02,
+      "base": 64,
+      "height": 32
+    }
+  },
+  "particles": [
+    {
+      "effect": "brilho_de_fada",
+      "density": 0.3
+    }
+  ],
   "layers": []
 }

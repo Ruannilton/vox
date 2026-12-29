@@ -1,0 +1,34 @@
+{
+  "name": "redstone",
+  "block": "redstone_ore",
+  "host_blocks": [
+    "#natural_stone"
+  ],
+  "replace_map": [
+    {
+      "host": "deepslate",
+      "block": "deepslate_redstone_ore"
+    }
+  ],
+  "altitude": {
+    "min": 4,
+    "max": 40
+  },
+  "distribution": {
+    "kind": "uniform"
+  },
+  "veins_per_chunk": 8.0,
+  "chance": 1.0,
+  "vein_size": {
+    "min": 4,
+    "max": 8
+  },
+  "vein_shape": "sheet",
+  "avoid_blocks": [
+    {
+      "block": "water",
+      "radius": 2
+    }
+  ],
+  "priority": 38
+}

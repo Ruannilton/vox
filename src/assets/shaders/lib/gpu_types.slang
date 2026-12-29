@@ -636,3 +636,161 @@ struct LightGlobals {
     uint64_t particle_globals_address;
     uint64_t wind_globals_address;
 };
+
+struct UndergroundGlobals {
+    uint64_t cave_config_address;
+    uint64_t cave_layers_address;
+    uint64_t underground_climate_address;
+    uint64_t underground_biomes_address;
+    uint64_t underground_surface_filters_address;
+    uint64_t ore_rules_address;
+    uint64_t ore_host_blocks_address;
+    uint64_t ore_replace_pairs_address;
+    uint64_t ore_biome_chances_address;
+    uint64_t ore_proximity_rules_address;
+    uint64_t ore_proximity_blocks_address;
+    uint     cave_layer_count;
+    uint     underground_biome_count;
+    uint     ore_rule_count;
+    uint     surface_biome_count;
+    uint     cave_graph_id;
+    uint     cave_graph_mode;
+    float    cave_graph_threshold;
+    // bit 0 = caves | bit 1 = underground biomes | bit 2 = ores
+    uint     flags;
+    uint     reserved_0;
+    uint     reserved_1;
+};
+
+struct CaveConfigGpu {
+    // bit 0 = enabled
+    uint  flags;
+    int   world_floor;
+    int   maximum_depth;
+    int   minimum_roof;
+    int   sea_margin;
+    int   water_guard_radius;
+    uint  entrance_noise_type;
+    uint  entrance_octaves;
+    float entrance_frequency;
+    float entrance_start;
+    float entrance_full;
+    uint  entrance_seed_offset;
+};
+
+struct CaveLayerGpu {
+    uint  kind;
+    // bit 0 = layer enabled
+    uint  flags;
+    uint  noise_type;
+    uint  fractal_type;
+    uint  octaves;
+    uint  seed_offset;
+    int   depth_min;
+    int   depth_max;
+    int   altitude_min;
+    int   altitude_max;
+    float frequency;
+    float vertical_stretch;
+    float threshold;
+    float deep_widening;
+    float lacunarity;
+    float gain;
+    float warp_amplitude;
+    float warp_frequency;
+    uint  reserved_0;
+    uint  reserved_1;
+};
+
+struct UndergroundClimateGpu {
+    float temperature_frequency;
+    float humidity_frequency;
+    float weirdness_frequency;
+    float vertical_scale;
+    uint  noise_type;
+    uint  octaves;
+    uint  temperature_graph_id;
+    uint  humidity_graph_id;
+    uint  weirdness_graph_id;
+    uint  seed_offset;
+    uint  flags;
+    uint  reserved;
+};
+
+struct UndergroundBiomeGpu {
+    uint  biome_index;
+    // bit 0 = enabled | bit 1 = carving allowed
+    uint  flags;
+    int   depth_min;
+    int   depth_max;
+    int   altitude_min;
+    int   altitude_max;
+    float climate_target_x;
+    float climate_target_y;
+    float climate_target_z;
+    float climate_weight;
+    uint  deep_block;
+    uint  floor_block;
+    uint  subsurface_block;
+    uint  wall_block;
+    uint  ceiling_block;
+    uint  floor_depth;
+    float cave_width_scale;
+    uint  surface_filter_first;
+    uint  surface_filter_count;
+    uint  reserved;
+};
+
+struct OreRuleGpu {
+    uint  identity_hash;
+    uint  default_block_id;
+    // bit 0 = triangular distribution | bit 1 = uses climate bounds
+    uint  flags;
+    uint  vein_shape;
+    uint  air_exposure_mode;
+    int   altitude_min;
+    int   altitude_max;
+    int   depth_min;
+    int   depth_max;
+    int   distribution_peak;
+    uint  vein_size_min;
+    uint  vein_size_max;
+    float veins_per_chunk;
+    float chance;
+    float air_exposure_discard_chance;
+    float temperature_min;
+    float temperature_max;
+    float humidity_min;
+    float humidity_max;
+    uint  host_first;
+    uint  host_count;
+    uint  replace_first;
+    uint  replace_count;
+    uint  biome_chance_first;
+    uint  biome_chance_count;
+    uint  avoid_first;
+    uint  avoid_count;
+    uint  near_first;
+    uint  near_count;
+    int   priority;
+    uint  reserved_0;
+    uint  reserved_1;
+};
+
+struct OreReplacePair {
+    uint host_block_id;
+    uint ore_block_id;
+};
+
+struct OreBiomeChance {
+    uint  biome_index;
+    float multiplier;
+};
+
+struct OreProximityRule {
+    uint block_first;
+    uint block_count;
+    uint radius;
+    // bit 0 = matches hydrological water
+    uint flags;
+};

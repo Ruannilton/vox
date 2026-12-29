@@ -76,8 +76,136 @@ def write_biome(biome: Biome, structures: list[dict]) -> None:
     write_json(f"biomes/{biome.name}.json", content)
 
 
+def write_underground_biomes() -> None:
+    underground = [
+        {
+            "name": "gruta_de_musgo",
+            "underground": True,
+            "depth": {"min": 0, "max": 95},
+            "altitude": {"min": 20, "max": 220},
+            "climate": {"temperature": 0.4, "humidity": 0.6, "weirdness": 0.0},
+            "surface_block": "moss_block",
+            "floor_block": "moss_block",
+            "subsurface_block": "rooted_dirt",
+            "deep_block": "pedra",
+            "wall_block": "pedra_musgosa",
+            "ceiling_block": "moss_block",
+            "floor_depth": 2,
+            "cave_modifier": {"width_scale": 1.15, "carving": True},
+            "atmosphere": {
+                "grass": [0.85, 1.05, 0.85],
+                "foliage": [0.85, 1.05, 0.85],
+                "water": [0.85, 1.0, 0.95],
+                "sky": [0.7, 0.8, 0.72],
+                "fog": {"color": [0.22, 0.34, 0.24], "density": 0.022, "base": 80, "height": 28},
+            },
+            "particles": [{"effect": "esporos", "density": 0.35}, {"effect": "vagalume", "density": 0.12}],
+            "layers": [],
+        },
+        {
+            "name": "gruta_de_cristal",
+            "underground": True,
+            "depth": {"min": 25, "max": 145},
+            "altitude": {"min": 10, "max": 140},
+            "climate": {"temperature": -0.35, "humidity": -0.25, "weirdness": 0.55},
+            "surface_block": "calcite",
+            "floor_block": "calcite",
+            "subsurface_block": "smooth_basalt",
+            "deep_block": "diorite",
+            "wall_block": "calcite",
+            "ceiling_block": "amethyst_block",
+            "floor_depth": 1,
+            "cave_modifier": {"width_scale": 1.3, "carving": True},
+            "atmosphere": {
+                "grass": [0.9, 0.88, 1.08],
+                "foliage": [0.9, 0.88, 1.08],
+                "water": [0.88, 0.9, 1.08],
+                "sky": [0.78, 0.72, 0.95],
+                "fog": {"color": [0.3, 0.24, 0.45], "density": 0.02, "base": 64, "height": 32},
+            },
+            "particles": [{"effect": "brilho_de_fada", "density": 0.3}],
+            "layers": [],
+        },
+        {
+            "name": "abismo_de_ardosia",
+            "underground": True,
+            "depth": {"min": 65, "max": 160},
+            "altitude": {"min": 4, "max": 72},
+            "climate": {"temperature": -0.5, "humidity": 0.1, "weirdness": -0.4},
+            "surface_block": "deepslate",
+            "floor_block": "deepslate",
+            "subsurface_block": "tuff",
+            "deep_block": "deepslate",
+            "wall_block": "deepslate",
+            "ceiling_block": "deepslate",
+            "floor_depth": 2,
+            "cave_modifier": {"width_scale": 1.25, "carving": True},
+            "atmosphere": {
+                "grass": [0.72, 0.78, 0.86],
+                "foliage": [0.72, 0.78, 0.86],
+                "water": [0.7, 0.78, 0.88],
+                "sky": [0.55, 0.6, 0.7],
+                "fog": {"color": [0.14, 0.16, 0.22], "density": 0.028, "base": 40, "height": 28},
+            },
+            "particles": [{"effect": "esporos", "density": 0.1}],
+            "layers": [],
+        },
+        {
+            "name": "caverna_de_estalactites",
+            "underground": True,
+            "depth": {"min": 10, "max": 125},
+            "altitude": {"min": 16, "max": 200},
+            "climate": {"temperature": 0.05, "humidity": -0.45, "weirdness": -0.1},
+            "surface_block": "dripstone_block",
+            "floor_block": "dripstone_block",
+            "subsurface_block": "tuff",
+            "deep_block": "pedra",
+            "wall_block": "dripstone_block",
+            "ceiling_block": "dripstone_block",
+            "floor_depth": 1,
+            "cave_modifier": {"width_scale": 1.1, "carving": True},
+            "atmosphere": {
+                "grass": [0.98, 0.92, 0.82],
+                "foliage": [0.98, 0.92, 0.82],
+                "water": [0.92, 0.9, 0.84],
+                "sky": [0.85, 0.78, 0.7],
+                "fog": {"color": [0.34, 0.29, 0.24], "density": 0.018, "base": 72, "height": 26},
+            },
+            "particles": [],
+            "layers": [],
+        },
+        {
+            "name": "gruta_vulcanica",
+            "underground": True,
+            "depth": {"min": 75, "max": 160},
+            "altitude": {"min": 4, "max": 56},
+            "climate": {"temperature": 0.8, "humidity": -0.5, "weirdness": 0.35},
+            "surface_block": "basalt",
+            "floor_block": "basalt",
+            "subsurface_block": "blackstone",
+            "deep_block": "blackstone",
+            "wall_block": "basalt",
+            "ceiling_block": "magma_block",
+            "floor_depth": 2,
+            "cave_modifier": {"width_scale": 1.35, "carving": True},
+            "atmosphere": {
+                "grass": [1.05, 0.78, 0.65],
+                "foliage": [1.05, 0.78, 0.65],
+                "water": [0.9, 0.72, 0.65],
+                "sky": [0.9, 0.58, 0.45],
+                "fog": {"color": [0.38, 0.19, 0.14], "density": 0.03, "base": 32, "height": 26},
+            },
+            "particles": [{"effect": "fumaca", "density": 0.45}],
+            "layers": [],
+        },
+    ]
+    for biome in underground:
+        write_json(f"biomes/{biome['name']}.json", biome)
+
+
 def write_biomes(structures_by_biome: dict[str, list[dict]]) -> None:
     for name in OBSOLETE_BIOMES:
         remove_file(f"biomes/{name}.json")
     for biome in BIOMES:
         write_biome(biome, structures_by_biome.get(biome.name, []))
+    write_underground_biomes()

@@ -7,6 +7,7 @@ use crate::model::{
     BlockAsset, BlockExplosiveSpec, BlockFuelSpec, BlockLightSpec, BlockMeshSpec,
     BlockRandomTickerSpec, LightKind, ModProject, ProceduralStructureAsset, StaticStructureAsset,
 };
+use crate::ore_model::OreAsset;
 use crate::vegetation_model::VegetationAsset;
 use crate::wfc_structure::WfcStructureAsset;
 
@@ -173,6 +174,43 @@ pub(crate) const VEGETATION_PRESETS: &[PresetDescriptor<VegetationPresetKind>] =
         description: "Só o bloco e a densidade; nasce em qualquer lugar seco.",
     },
 ];
+
+pub(crate) const ORE_PRESETS: &[PresetDescriptor<OrePresetKind>] = &[
+    PresetDescriptor {
+        kind: OrePresetKind::CommonVein,
+        title: "Veio comum",
+        description: "Minério frequente em pedra natural, ideal para ferro ou carvão.",
+    },
+    PresetDescriptor {
+        kind: OrePresetKind::DeepRare,
+        title: "Raro profundo",
+        description: "Distribuição triangular em baixas altitudes, evitando ar e água.",
+    },
+    PresetDescriptor {
+        kind: OrePresetKind::BiomeSpecific,
+        title: "Específico de bioma",
+        description: "Veio raro restrito a um bioma ou conjunto de biomas.",
+    },
+    PresetDescriptor {
+        kind: OrePresetKind::CaveWall,
+        title: "Parede de caverna",
+        description: "Exige exposição ao ar para aflorar nas paredes das cavernas.",
+    },
+    PresetDescriptor {
+        kind: OrePresetKind::Blank,
+        title: "Minério em branco",
+        description: "Regra mínima com bloco e parâmetros padrão.",
+    },
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OrePresetKind {
+    CommonVein,
+    DeepRare,
+    BiomeSpecific,
+    CaveWall,
+    Blank,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PresetDescriptor<K> {
@@ -815,6 +853,90 @@ pub(crate) fn build_vegetation_preset(
     });
     let fields = fields.as_object().cloned().unwrap_or_default();
     VegetationAsset::from_fields(&name, fields)
+}
+
+pub(crate) fn build_ore_preset(project: &ModProject, kind: OrePresetKind) -> OreAsset {
+    let default_block = project
+        .blocks
+        .first()
+        .map(|block| block.name.as_str())
+        .unwrap_or("stone");
+    let (base, fields) = match kind {
+        OrePresetKind::CommonVein => (
+            "minerio_comum",
+            serde_json::json!({
+                "block": default_block,
+                "host_blocks": ["#natural_stone"],
+                "altitude": { "min": 8, "max": 112 },
+                "distribution": { "kind": "triangular", "peak": 48 },
+                "veins_per_chunk": 12.0,
+                "chance": 1.0,
+                "vein_size": { "min": 4, "max": 10 },
+                "vein_shape": "cluster",
+                "priority": 10
+            }),
+        ),
+        OrePresetKind::DeepRare => (
+            "minerio_raro",
+            serde_json::json!({
+                "block": default_block,
+                "host_blocks": ["#natural_stone"],
+                "altitude": { "min": 4, "max": 32 },
+                "distribution": { "kind": "triangular", "peak": 12 },
+                "veins_per_chunk": 4.0,
+                "chance": 0.85,
+                "vein_size": { "min": 2, "max": 6 },
+                "vein_shape": "cluster",
+                "air_exposure": "avoid",
+                "avoid_blocks": [{ "block": "water", "radius": 3 }],
+                "priority": 40
+            }),
+        ),
+        OrePresetKind::BiomeSpecific => (
+            "minerio_bioma",
+            serde_json::json!({
+                "block": default_block,
+                "host_blocks": ["#natural_stone"],
+                "altitude": { "min": 16, "max": 120 },
+                "distribution": { "kind": "uniform" },
+                "veins_per_chunk": 6.0,
+                "chance": 0.9,
+                "vein_size": { "min": 3, "max": 7 },
+                "vein_shape": "scattered",
+                "priority": 35
+            }),
+        ),
+        OrePresetKind::CaveWall => (
+            "minerio_parede",
+            serde_json::json!({
+                "block": default_block,
+                "host_blocks": ["#natural_stone"],
+                "altitude": { "min": 8, "max": 140 },
+                "distribution": { "kind": "uniform" },
+                "veins_per_chunk": 8.0,
+                "chance": 1.0,
+                "vein_size": { "min": 4, "max": 9 },
+                "vein_shape": "ellipsoid",
+                "air_exposure": "require",
+                "priority": 30
+            }),
+        ),
+        OrePresetKind::Blank => (
+            "novo_minerio",
+            serde_json::json!({
+                "block": default_block,
+                "veins_per_chunk": 8.0,
+                "vein_size": { "min": 4, "max": 8 }
+            }),
+        ),
+    };
+    let name = next_unique_name(base, |candidate| {
+        project.ores.iter().any(|ore| ore.name() == candidate)
+    });
+    OreAsset::from_fields(
+        &name,
+        fields.as_object().cloned().unwrap_or_default(),
+    )
 }
 
 pub(crate) fn next_unique_name(prefix: &str, exists: impl Fn(&str) -> bool) -> String {

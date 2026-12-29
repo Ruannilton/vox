@@ -5,5 +5,8 @@
     "top": "deepslate_top",
     "sides": "deepslate",
     "bottom": "deepslate_top"
-  }
+  },
+  "tags": [
+    "natural_stone"
+  ]
 }

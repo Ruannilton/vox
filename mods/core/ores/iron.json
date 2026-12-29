@@ -1,0 +1,29 @@
+{
+  "name": "iron",
+  "block": "iron_ore",
+  "host_blocks": [
+    "#natural_stone"
+  ],
+  "replace_map": [
+    {
+      "host": "deepslate",
+      "block": "deepslate_iron_ore"
+    }
+  ],
+  "altitude": {
+    "min": 8,
+    "max": 112
+  },
+  "distribution": {
+    "kind": "triangular",
+    "peak": 48
+  },
+  "veins_per_chunk": 14.0,
+  "chance": 1.0,
+  "vein_size": {
+    "min": 4,
+    "max": 10
+  },
+  "vein_shape": "cluster",
+  "priority": 20
+}

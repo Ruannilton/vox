@@ -10,7 +10,7 @@ use crate::types::{
 use crate::worldgen::{
     FNL_FRACTAL_FBM, FNL_FRACTAL_NONE, FNL_FRACTAL_PINGPONG, FNL_FRACTAL_RIDGED,
     FNL_NOISE_CELLULAR, FNL_NOISE_OPENSIMPLEX2, FNL_NOISE_PERLIN, biome_height, fnl_create_state,
-    fnl_get_noise_2d,
+    fnl_get_noise_2d, fnl_get_noise_3d,
 };
 
 pub const NOISE_REG_NONE: u32 = u32::MAX;
@@ -28,6 +28,8 @@ pub const NOISE_OP_OUTPUT: u32 = 9;
 pub const NOISE_OP_SMOOTH_SELECT: u32 = 10;
 pub const NOISE_OP_CLAMP: u32 = 11;
 pub const NOISE_OP_TERRACE: u32 = 12;
+pub const NOISE_OP_NOISE_3D: u32 = 13;
+pub const NOISE_OP_DOMAIN_WARP_3D: u32 = 14;
 
 pub const CONTEXT_INPUT_RAW_X: u32 = 0;
 pub const CONTEXT_INPUT_RAW_Z: u32 = 1;
@@ -37,6 +39,9 @@ pub const CONTEXT_INPUT_BASE_HEIGHT: u32 = 4;
 pub const CONTEXT_INPUT_ERODED_HEIGHT: u32 = 5;
 pub const CONTEXT_INPUT_TEMPERATURE: u32 = 6;
 pub const CONTEXT_INPUT_HUMIDITY: u32 = 7;
+pub const CONTEXT_INPUT_WORLD_Y: u32 = 8;
+pub const CONTEXT_INPUT_DEPTH: u32 = 9;
+pub const CONTEXT_INPUT_COLUMN_HEIGHT: u32 = 10;
 
 pub const MATH_UNARY_ABS: u32 = 0;
 pub const MATH_UNARY_NEG: u32 = 1;
@@ -121,6 +126,8 @@ pub enum NoiseNodeKind {
     SmoothSelect,
     Clamp,
     Terrace,
+    Noise3D,
+    DomainWarp3D,
     SubGraph,
     Output,
 }
@@ -197,6 +204,9 @@ pub struct GraphEvalContext {
     pub eroded_height: f32,
     pub temperature: f32,
     pub humidity: f32,
+    pub world_y: f32,
+    pub depth: f32,
+    pub column_height: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -265,7 +275,13 @@ pub fn compile_noise_graphs(
                 .map(|index| registers[index])
                 .unwrap_or(NOISE_REG_NONE);
 
-            if matches!(node.kind, NoiseNodeKind::Noise2D | NoiseNodeKind::DomainWarp) {
+            if matches!(
+                node.kind,
+                NoiseNodeKind::Noise2D
+                    | NoiseNodeKind::DomainWarp
+                    | NoiseNodeKind::Noise3D
+                    | NoiseNodeKind::DomainWarp3D
+            ) {
                 noise_samples += node.octaves.max(1);
             }
 
@@ -343,12 +359,27 @@ pub fn eval_graph_value_cpu(
                 CONTEXT_INPUT_ERODED_HEIGHT => context.eroded_height,
                 CONTEXT_INPUT_TEMPERATURE => context.temperature,
                 CONTEXT_INPUT_HUMIDITY => context.humidity,
+                CONTEXT_INPUT_WORLD_Y => context.world_y,
+                CONTEXT_INPUT_DEPTH => context.depth,
+                CONTEXT_INPUT_COLUMN_HEIGHT => context.column_height,
                 _ => 0.0,
             },
             NOISE_OP_NOISE_2D => {
                 let sample_x = read_register_or(&registers, operation.src_a, context.warped_x);
                 let sample_z = read_register_or(&registers, operation.src_b, context.warped_z);
                 eval_noise_2d_op(graph_seed, operation, sample_x, sample_z)
+            }
+            NOISE_OP_NOISE_3D => {
+                let vertical_stretch = if operation.param3 > 0.0 {
+                    operation.param3
+                } else {
+                    1.0
+                };
+                let sample_x = read_register_or(&registers, operation.src_a, context.raw_x);
+                let sample_y =
+                    read_register_or(&registers, operation.src_b, context.world_y * vertical_stretch);
+                let sample_z = read_register_or(&registers, operation.src_c, context.raw_z);
+                eval_noise_3d_op(graph_seed, operation, sample_x, sample_y, sample_z)
             }
             NOISE_OP_MATH_UNARY => {
                 let input = read_register_or(&registers, operation.src_a, 0.0);
@@ -440,6 +471,38 @@ pub fn eval_graph_value_cpu(
                     0.5
                 };
                 base_coord + fnl_get_noise_2d(noise_state, sample_x, sample_z) * operation.param1
+            }
+            NOISE_OP_DOMAIN_WARP_3D => {
+                let sample_x = read_register_or(&registers, operation.src_a, context.raw_x);
+                let sample_y = read_register_or(&registers, operation.src_b, context.world_y);
+                let sample_z = read_register_or(&registers, operation.src_c, context.raw_z);
+                let base_coord = match operation.extra0 {
+                    1 => sample_y,
+                    2 => sample_z,
+                    _ => sample_x,
+                };
+                let mut noise_state =
+                    fnl_create_state((graph_seed ^ operation.seed_offset) as i32);
+                noise_state.noise_type = map_noise_type(operation.noise_type);
+                noise_state.frequency = operation.param0;
+                noise_state.octaves = operation.octaves.max(1) as i32;
+                noise_state.fractal_type = if operation.octaves > 1 {
+                    map_fractal_type(operation.sub_op)
+                } else {
+                    FNL_FRACTAL_NONE
+                };
+                noise_state.lacunarity = if operation.param2 > 0.0 {
+                    operation.param2
+                } else {
+                    2.0
+                };
+                noise_state.gain = if operation.param3 > 0.0 {
+                    operation.param3
+                } else {
+                    0.5
+                };
+                base_coord
+                    + fnl_get_noise_3d(noise_state, sample_x, sample_y, sample_z) * operation.param1
             }
             NOISE_OP_THRESHOLD_GATE => {
                 let condition_val = read_register_or(&registers, operation.src_a, 0.0);
@@ -656,6 +719,8 @@ fn node_kind_to_opcode(kind: NoiseNodeKind) -> u32 {
         NoiseNodeKind::SmoothSelect => NOISE_OP_SMOOTH_SELECT,
         NoiseNodeKind::Clamp => NOISE_OP_CLAMP,
         NoiseNodeKind::Terrace => NOISE_OP_TERRACE,
+        NoiseNodeKind::Noise3D => NOISE_OP_NOISE_3D,
+        NoiseNodeKind::DomainWarp3D => NOISE_OP_DOMAIN_WARP_3D,
         NoiseNodeKind::SubGraph => NOISE_OP_CONSTANT,
         NoiseNodeKind::Output => NOISE_OP_OUTPUT,
     }
@@ -707,6 +772,44 @@ fn eval_noise_2d_op(graph_seed: u32, operation: &NoiseNodeOp, sample_x: f32, sam
         0.5
     };
     fnl_get_noise_2d(noise_state, sample_x, sample_z)
+}
+
+fn eval_noise_3d_op(
+    graph_seed: u32,
+    operation: &NoiseNodeOp,
+    sample_x: f32,
+    sample_y: f32,
+    sample_z: f32,
+) -> f32 {
+    let mut noise_state = fnl_create_state((graph_seed ^ operation.seed_offset) as i32);
+    noise_state.noise_type = map_noise_type(operation.noise_type);
+    noise_state.frequency = operation.param0;
+    noise_state.octaves = operation.octaves.max(1) as i32;
+    noise_state.fractal_type = if operation.octaves > 1 {
+        map_fractal_type(operation.sub_op)
+    } else {
+        FNL_FRACTAL_NONE
+    };
+    noise_state.lacunarity = if operation.param1 > 0.0 {
+        operation.param1
+    } else {
+        2.0
+    };
+    noise_state.gain = if operation.param2 > 0.0 {
+        operation.param2
+    } else {
+        0.5
+    };
+    fnl_get_noise_3d(noise_state, sample_x, sample_y, sample_z)
+}
+
+pub fn eval_graph_value_3d_cpu(
+    compiled: &CompiledNoiseGraphs,
+    graph_id: u32,
+    seed: u32,
+    context: GraphEvalContext,
+) -> f32 {
+    eval_graph_value_cpu(compiled, graph_id, seed, context)
 }
 
 fn flatten_document(
@@ -980,10 +1083,7 @@ fn topographic_context(
         raw_z,
         warped_x,
         warped_z,
-        base_height: 0.0,
-        eroded_height: 0.0,
-        temperature: 0.0,
-        humidity: 0.0,
+        ..GraphEvalContext::default()
     };
 
     let base_height = if globals.terrain_graph_id != NOISE_GRAPH_INVALID_ID {
@@ -1698,7 +1798,7 @@ mod tests {
                 documents.push(doc);
             }
         }
-        assert_eq!(documents.len(), 7);
+        assert_eq!(documents.len(), 8);
 
         let compiled = compile_noise_graphs(&documents).expect("grafos do core devem compilar");
         let base_id = compiled.find_graph_id("core:base_terrain");
@@ -1871,5 +1971,137 @@ mod tests {
             "esperados multiplos biomas terrestres, encontrados {}",
             emerged_biomes.len()
         );
+    }
+
+    #[test]
+    fn noise_graph_3d_evaluates_noise3d_domain_warp3d_and_vertical_context() {
+        let document = NoiseGraphDocument {
+            id: "test:cave_3d".to_owned(),
+            seed_salt: 42,
+            default_value: 0.0,
+            nodes: vec![
+                NoiseGraphNode {
+                    id: 1,
+                    kind: NoiseNodeKind::DomainWarp3D,
+                    position: [0.0, 0.0],
+                    sub_op: 0,
+                    seed_offset: 3,
+                    noise_type: 0,
+                    octaves: 1,
+                    param0: 0.02,
+                    param1: 4.0,
+                    param2: 2.0,
+                    param3: 0.5,
+                    extra0: 0,
+                    extra1: 0,
+                    subgraph_id: None,
+                },
+                NoiseGraphNode {
+                    id: 2,
+                    kind: NoiseNodeKind::Noise3D,
+                    position: [200.0, 0.0],
+                    sub_op: 1,
+                    seed_offset: 7,
+                    noise_type: 0,
+                    octaves: 2,
+                    param0: 0.025,
+                    param1: 2.0,
+                    param2: 0.5,
+                    param3: 1.5,
+                    extra0: 0,
+                    extra1: 0,
+                    subgraph_id: None,
+                },
+                NoiseGraphNode {
+                    id: 3,
+                    kind: NoiseNodeKind::ContextInput,
+                    position: [200.0, 120.0],
+                    sub_op: CONTEXT_INPUT_DEPTH,
+                    seed_offset: 0,
+                    noise_type: 0,
+                    octaves: 1,
+                    param0: 0.0,
+                    param1: 0.0,
+                    param2: 0.0,
+                    param3: 0.0,
+                    extra0: 0,
+                    extra1: 0,
+                    subgraph_id: None,
+                },
+                NoiseGraphNode {
+                    id: 4,
+                    kind: NoiseNodeKind::MathBinary,
+                    position: [400.0, 0.0],
+                    sub_op: MATH_BINARY_ADD,
+                    seed_offset: 0,
+                    noise_type: 0,
+                    octaves: 1,
+                    param0: 0.0,
+                    param1: 0.0,
+                    param2: 0.0,
+                    param3: 0.0,
+                    extra0: 0,
+                    extra1: 0,
+                    subgraph_id: None,
+                },
+                NoiseGraphNode {
+                    id: 5,
+                    kind: NoiseNodeKind::Output,
+                    position: [600.0, 0.0],
+                    sub_op: 0,
+                    seed_offset: 0,
+                    noise_type: 0,
+                    octaves: 1,
+                    param0: 0.0,
+                    param1: 0.0,
+                    param2: 0.0,
+                    param3: 0.0,
+                    extra0: 0,
+                    extra1: 0,
+                    subgraph_id: None,
+                },
+            ],
+            connections: vec![
+                NoiseConnection {
+                    from_node: 1,
+                    to_node: 2,
+                    to_slot: 0,
+                },
+                NoiseConnection {
+                    from_node: 2,
+                    to_node: 4,
+                    to_slot: 0,
+                },
+                NoiseConnection {
+                    from_node: 3,
+                    to_node: 4,
+                    to_slot: 1,
+                },
+                NoiseConnection {
+                    from_node: 4,
+                    to_node: 5,
+                    to_slot: 0,
+                },
+            ],
+        };
+        let compiled = compile_noise_graphs(&[document]).expect("grafo 3D deve compilar");
+        assert_eq!(compiled.stats[0].noise_samples, 3);
+        let shallow = GraphEvalContext {
+            raw_x: 10.0,
+            raw_z: 20.0,
+            world_y: 80.0,
+            depth: 10.0,
+            column_height: 90.0,
+            ..GraphEvalContext::default()
+        };
+        let deep = GraphEvalContext {
+            world_y: 20.0,
+            depth: 70.0,
+            ..shallow
+        };
+        let v_shallow = eval_graph_value_3d_cpu(&compiled, 0, 13388, shallow);
+        let v_deep = eval_graph_value_3d_cpu(&compiled, 0, 13388, deep);
+        assert!(v_shallow.is_finite() && v_deep.is_finite());
+        assert!((v_deep - v_shallow) > 50.0);
     }
 }

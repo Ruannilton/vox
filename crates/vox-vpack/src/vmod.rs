@@ -41,6 +41,7 @@ pub enum VmodEntryKind {
     UiPatchJson = 25,
     UiTexturePng = 26,
     UiFont = 27,
+    OreJson = 28,
 }
 
 impl VmodEntryKind {
@@ -74,6 +75,7 @@ impl VmodEntryKind {
             25 => Some(Self::UiPatchJson),
             26 => Some(Self::UiTexturePng),
             27 => Some(Self::UiFont),
+            28 => Some(Self::OreJson),
             _ => None,
         }
     }

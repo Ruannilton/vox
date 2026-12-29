@@ -33,6 +33,8 @@ const NODE_PALETTE: &[(&str, NoiseNodeKind, u32)] = &[
     ("Noise 2D", NoiseNodeKind::Noise2D, 0x2563eb),
     ("Constante", NoiseNodeKind::Constant, 0x4b5563),
     ("Contexto", NoiseNodeKind::ContextInput, 0x0f766e),
+    ("Noise 3D", NoiseNodeKind::Noise3D, 0x0369a1),
+    ("Domain Warp 3D", NoiseNodeKind::DomainWarp3D, 0x0e7490),
     ("Math Unary", NoiseNodeKind::MathUnary, 0x7c3aed),
     ("Math Binary", NoiseNodeKind::MathBinary, 0x7c3aed),
     ("Interpolate", NoiseNodeKind::Interpolate, 0x9333ea),
@@ -71,7 +73,7 @@ pub fn preview_mode_options() -> Vec<SearchableOption> {
 
 pub fn sub_op_options_for_kind(kind: NoiseNodeKind) -> Vec<SearchableOption> {
     match kind {
-        NoiseNodeKind::Noise2D => vec![
+        NoiseNodeKind::Noise2D | NoiseNodeKind::Noise3D => vec![
             SearchableOption::new("0", "Single"),
             SearchableOption::new("1", "FBM"),
             SearchableOption::new("2", "Ridged"),
@@ -108,6 +110,9 @@ pub fn sub_op_options_for_kind(kind: NoiseNodeKind) -> Vec<SearchableOption> {
             SearchableOption::new("5", "Eroded Height"),
             SearchableOption::new("6", "Temperature"),
             SearchableOption::new("7", "Humidity"),
+            SearchableOption::new("8", "World Y"),
+            SearchableOption::new("9", "Depth"),
+            SearchableOption::new("10", "Column Height"),
         ],
         _ => vec![SearchableOption::new("0", "Padrão")],
     }
@@ -218,6 +223,16 @@ pub(crate) fn input_pins_for_kind(kind: NoiseNodeKind) -> Vec<(&'static str, Pin
             ("High", PinDataType::Float),
         ],
         NoiseNodeKind::DomainWarp => vec![("Warp", PinDataType::Vec2)],
+        NoiseNodeKind::DomainWarp3D => vec![
+            ("X", PinDataType::Float),
+            ("Y", PinDataType::Float),
+            ("Z", PinDataType::Float),
+        ],
+        NoiseNodeKind::Noise3D => vec![
+            ("X", PinDataType::Float),
+            ("Y", PinDataType::Float),
+            ("Z", PinDataType::Float),
+        ],
         NoiseNodeKind::SubGraph => vec![("Ctx", PinDataType::Float)],
     }
 }
@@ -776,6 +791,38 @@ pub fn default_node_for_kind(id: u32, kind: NoiseNodeKind, position: [f32; 2]) -
             param1: 0.0,
             param2: 0.0,
             param3: 0.0,
+            extra0: 0,
+            extra1: 0,
+            subgraph_id: None,
+        },
+        NoiseNodeKind::Noise3D => NoiseGraphNode {
+            id,
+            kind,
+            position,
+            sub_op: 1,
+            seed_offset: id.wrapping_mul(19),
+            noise_type: 0,
+            octaves: 2,
+            param0: 0.015,
+            param1: 2.0,
+            param2: 0.5,
+            param3: 1.5,
+            extra0: 0,
+            extra1: 0,
+            subgraph_id: None,
+        },
+        NoiseNodeKind::DomainWarp3D => NoiseGraphNode {
+            id,
+            kind,
+            position,
+            sub_op: 0,
+            seed_offset: id.wrapping_mul(31),
+            noise_type: 0,
+            octaves: 2,
+            param0: 0.01,
+            param1: 8.0,
+            param2: 2.0,
+            param3: 0.5,
             extra0: 0,
             extra1: 0,
             subgraph_id: None,
@@ -2305,6 +2352,22 @@ fn render_right_panel(
                         "Selecionar subgrafo...",
                     ));
             }
+            NoiseNodeKind::Noise3D => {
+                inspector = inspector.child(
+                    div()
+                        .text_xs()
+                        .text_color(crate::ui::theme::studio_muted())
+                        .child("Noise 3D (edição completa em UGW-16)."),
+                );
+            }
+            NoiseNodeKind::DomainWarp3D => {
+                inspector = inspector.child(
+                    div()
+                        .text_xs()
+                        .text_color(crate::ui::theme::studio_muted())
+                        .child("Domain Warp 3D (edição completa em UGW-16)."),
+                );
+            }
             NoiseNodeKind::Output => {
                 inspector = inspector.child(
                     div()
@@ -2661,6 +2724,10 @@ fn node_summary_lines(node: &NoiseGraphNode) -> Vec<String> {
                 4 => "Base Height",
                 5 => "Eroded Height",
                 6 => "Temperature",
+                7 => "Humidity",
+                8 => "World Y",
+                9 => "Depth",
+                10 => "Column Height",
                 _ => "Humidity",
             };
             vec![format!("Fonte: {}", source_name)]
@@ -2719,6 +2786,14 @@ fn node_summary_lines(node: &NoiseGraphNode) -> Vec<String> {
             "Target: {}",
             node.subgraph_id.as_deref().unwrap_or("(nenhum)")
         )],
+        NoiseNodeKind::Noise3D => vec![
+            format!("Freq {:.4} · Oct {}", node.param0, node.octaves),
+            format!("Estir. Y {:.2} · Seed {}", node.param3, node.seed_offset),
+        ],
+        NoiseNodeKind::DomainWarp3D => vec![
+            format!("Warp3D Freq: {:.4}", node.param0),
+            format!("Amp: {:.2} · Eixo {}", node.param1, node.extra0),
+        ],
         NoiseNodeKind::Output => vec!["Saída final do grafo".to_string()],
     }
 }
@@ -2728,6 +2803,8 @@ fn node_kind_title(kind: NoiseNodeKind) -> &'static str {
         NoiseNodeKind::Constant => "Constante",
         NoiseNodeKind::ContextInput => "Contexto",
         NoiseNodeKind::Noise2D => "Noise 2D",
+        NoiseNodeKind::Noise3D => "Noise 3D",
+        NoiseNodeKind::DomainWarp3D => "Domain Warp 3D",
         NoiseNodeKind::MathUnary => "Math Unary",
         NoiseNodeKind::MathBinary => "Math Binary",
         NoiseNodeKind::Interpolate => "Interpolate",

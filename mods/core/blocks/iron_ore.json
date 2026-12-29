@@ -1,5 +1,8 @@
 {
   "name": "iron_ore",
   "mesh": "builtin:cube",
-  "texture": "iron_ore"
+  "texture": "iron_ore",
+  "tags": [
+    "ore"
+  ]
 }

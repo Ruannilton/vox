@@ -165,6 +165,7 @@ fn compile_mod_directory(source_directory: &Path, output_path: &Path) -> Result<
         ("fluids", ".json", VmodEntryKind::FluidJson),
         ("structures", ".json", VmodEntryKind::StructureJson),
         ("vegetation", ".json", VmodEntryKind::VegetationJson),
+        ("ores", ".json", VmodEntryKind::OreJson),
         ("particles", ".json", VmodEntryKind::ParticleJson),
         ("meshes", ".json", VmodEntryKind::MeshJson),
         ("meshes", ".vmesh", VmodEntryKind::MeshVmesh),
@@ -328,6 +329,7 @@ fn validate_entry(logical_path: &str, kind: VmodEntryKind, data: &[u8]) -> Resul
         }
         VmodEntryKind::StructureJson => validate_structure_json(logical_path, data)?,
         VmodEntryKind::VegetationJson => validate_vegetation_json(logical_path, data)?,
+        VmodEntryKind::OreJson => validate_ore_json(logical_path, data)?,
         VmodEntryKind::MeshVmesh => {
             vmesh_parse_bytes(logical_path, data)?;
         }
@@ -609,6 +611,36 @@ fn validate_vegetation_json(logical_path: &str, data: &[u8]) -> Result<(), Strin
     Ok(())
 }
 
+fn validate_ore_json(logical_path: &str, data: &[u8]) -> Result<(), String> {
+    let parsed_value: Value = serde_json::from_slice(data)
+        .map_err(|error| format!("{logical_path}: JSON inválido ({error})"))?;
+    let object = parsed_value
+        .as_object()
+        .ok_or_else(|| format!("{logical_path}: regra de minério deve ser um objeto JSON"))?;
+    let ore_name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            format!("{logical_path}: regra de minério deve declarar campo 'name' não vazio")
+        })?;
+    if ore_name.contains(':') {
+        return Err(format!(
+            "{logical_path}: 'name' de minério ('{ore_name}') não pode conter ':' (use overrides/)"
+        ));
+    }
+    if object
+        .get("block")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        return Err(format!(
+            "{logical_path}: regra de minério deve declarar campo 'block' não vazio"
+        ));
+    }
+    Ok(())
+}
+
 fn parse_structure_ivec3(
     logical_path: &str,
     field_name: &str,
@@ -806,5 +838,37 @@ mod tests {
         let expected = fs::read(&reference_vmod).expect("ler bin/mods/core.vmod");
         assert_eq!(generated.len(), expected.len());
         assert_eq!(generated, expected);
+    }
+
+    #[test]
+    fn packs_mod_with_ore_json_entry() {
+        let temp_root =
+            std::env::temp_dir().join(format!("vox_mod_cli_ore_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_root);
+        let mod_dir = temp_root.join("mod");
+        let ores_dir = mod_dir.join("ores");
+        fs::create_dir_all(&ores_dir).expect("criar ores dir");
+        fs::write(
+            mod_dir.join("mod.json"),
+            r#"{"id":"ore_test","version":"0.1.0","dependencies":[]}"#,
+        )
+        .expect("gravar mod.json");
+        fs::write(
+            ores_dir.join("iron.json"),
+            r#"{"name":"iron_ore","block":"iron_ore_block","veins_per_chunk":6,"vein_size":{"min":3,"max":8}}"#,
+        )
+        .expect("gravar iron.json");
+        let output_path = temp_root.join("ore_test.vmod");
+        compile_mod_directory(&mod_dir, &output_path).expect("compilar mod com minério");
+        let archive =
+            vmod_decode(&fs::read(&output_path).expect("ler vmod")).expect("decodificar vmod");
+        let _ = fs::remove_dir_all(&temp_root);
+        assert!(
+            archive
+                .entries
+                .iter()
+                .any(|entry| entry.kind == VmodEntryKind::OreJson
+                    && entry.path == "ores/iron.json")
+        );
     }
 }

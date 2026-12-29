@@ -1,5 +1,8 @@
 {
   "name": "lapis_ore",
   "mesh": "builtin:cube",
-  "texture": "lapis_ore"
+  "texture": "lapis_ore",
+  "tags": [
+    "ore"
+  ]
 }

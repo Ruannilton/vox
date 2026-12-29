@@ -1,5 +1,8 @@
 {
   "name": "sulfur",
   "mesh": "builtin:cube",
-  "texture": "sulfur"
+  "texture": "sulfur",
+  "tags": [
+    "ore"
+  ]
 }

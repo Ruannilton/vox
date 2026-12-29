@@ -1,0 +1,28 @@
+{
+  "name": "coal",
+  "block": "coal_ore",
+  "host_blocks": [
+    "#natural_stone"
+  ],
+  "replace_map": [
+    {
+      "host": "deepslate",
+      "block": "deepslate_coal_ore"
+    }
+  ],
+  "altitude": {
+    "min": 16,
+    "max": 180
+  },
+  "distribution": {
+    "kind": "uniform"
+  },
+  "veins_per_chunk": 16.0,
+  "chance": 1.0,
+  "vein_size": {
+    "min": 6,
+    "max": 14
+  },
+  "vein_shape": "cluster",
+  "priority": 10
+}

@@ -13,6 +13,7 @@ pub(crate) enum FolderCollection {
     Structures,
     Mobs,
     Vegetation,
+    Ores,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -34,6 +35,8 @@ pub(crate) struct ProjectFolders {
     mobs: ItemFolders,
     #[serde(skip_serializing_if = "ItemFolders::is_empty")]
     vegetation: ItemFolders,
+    #[serde(skip_serializing_if = "ItemFolders::is_empty")]
+    ores: ItemFolders,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -130,6 +133,7 @@ impl ProjectFolders {
             FolderCollection::Structures => &self.structures,
             FolderCollection::Mobs => &self.mobs,
             FolderCollection::Vegetation => &self.vegetation,
+            FolderCollection::Ores => &self.ores,
         }
     }
 
@@ -140,6 +144,7 @@ impl ProjectFolders {
             FolderCollection::Structures => &mut self.structures,
             FolderCollection::Mobs => &mut self.mobs,
             FolderCollection::Vegetation => &mut self.vegetation,
+            FolderCollection::Ores => &mut self.ores,
         }
     }
 
@@ -167,6 +172,9 @@ pub(crate) fn collection_item_names(
         FolderCollection::Vegetation => {
             project.vegetation.iter().map(|species| species.name().to_string()).collect()
         }
+        FolderCollection::Ores => {
+            project.ores.iter().map(|ore| ore.name().to_string()).collect()
+        }
     }
 }
 
@@ -187,6 +195,7 @@ pub(crate) fn serialize_manifest_document(
         FolderCollection::Structures,
         FolderCollection::Mobs,
         FolderCollection::Vegetation,
+        FolderCollection::Ores,
     ] {
         let existing = collection_item_names(project, collection).into_iter().collect();
         studio_folders.collection_mut(collection).retain_items(&existing);

@@ -18,14 +18,17 @@ use crate::atmosphere_model::{BiomeAtmosphereSpec, BlockBiomeTintSpec};
 use crate::disk_index::DiskIndex;
 use crate::item_folders::ProjectFolders;
 use crate::mob_spawn_model::spawn_problems;
+use crate::ore_model::{OreAsset, validate_ores};
 use crate::vegetation_model::VegetationAsset;
 use crate::vegetation_rules::validate_vegetation;
+use vox_vpack::caves::{CaveConfigDocument, CaveNoiseType, CompiledCaveConfig};
 use crate::wfc_structure::{WfcStructureAsset, validate_wfc_structures};
 
 pub use crate::ecs_model::*;
 
 const DEFAULT_CAVE_DEPTH: [u32; 2] = [0, 160];
-const BIOME_FIELDS: [&str; 17] = [
+const DEFAULT_CAVE_ALTITUDE: [i32; 2] = [0, 32_767];
+const BIOME_FIELDS: [&str; 25] = [
     "name",
     "climate",
     "base_height",
@@ -34,6 +37,10 @@ const BIOME_FIELDS: [&str; 17] = [
     "surface_block",
     "subsurface_block",
     "deep_block",
+    "floor_block",
+    "wall_block",
+    "ceiling_block",
+    "floor_depth",
     "subsurface_depth",
     "plant_block",
     "generator",
@@ -42,6 +49,10 @@ const BIOME_FIELDS: [&str; 17] = [
     "structures",
     "underground",
     "depth",
+    "altitude",
+    "climate_weight",
+    "cave_modifier",
+    "surface_biomes",
     "atmosphere",
 ];
 const STATIC_STRUCTURE_FIELDS: [&str; 16] = [
@@ -110,6 +121,77 @@ pub struct WorldgenConfig {
     pub temperature_frequency: f32,
     pub humidity_frequency: f32,
     pub world_offset: [f32; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caves: Option<CaveConfigDocument>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underground_biomes: Option<UndergroundBiomesWorldgenConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UndergroundBiomesWorldgenConfig {
+    #[serde(default)]
+    pub climate: UndergroundClimateConfig,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UndergroundClimateConfig {
+    #[serde(default = "default_ug_temp_frequency")]
+    pub temperature_frequency: f32,
+    #[serde(default = "default_ug_hum_frequency")]
+    pub humidity_frequency: f32,
+    #[serde(default = "default_ug_weird_frequency")]
+    pub weirdness_frequency: f32,
+    #[serde(default = "default_ug_vertical_scale")]
+    pub vertical_scale: f32,
+    #[serde(default)]
+    pub noise_type: CaveNoiseType,
+    #[serde(default = "default_ug_octaves")]
+    pub octaves: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_graph: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub humidity_graph: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weirdness_graph: Option<String>,
+    #[serde(default)]
+    pub seed_offset: u32,
+}
+
+impl Default for UndergroundClimateConfig {
+    fn default() -> Self {
+        Self {
+            temperature_frequency: default_ug_temp_frequency(),
+            humidity_frequency: default_ug_hum_frequency(),
+            weirdness_frequency: default_ug_weird_frequency(),
+            vertical_scale: default_ug_vertical_scale(),
+            noise_type: CaveNoiseType::Simplex,
+            octaves: default_ug_octaves(),
+            temperature_graph: None,
+            humidity_graph: None,
+            weirdness_graph: None,
+            seed_offset: 0,
+        }
+    }
+}
+
+fn default_ug_temp_frequency() -> f32 {
+    0.004
+}
+
+fn default_ug_hum_frequency() -> f32 {
+    0.0045
+}
+
+fn default_ug_weird_frequency() -> f32 {
+    0.005
+}
+
+fn default_ug_vertical_scale() -> f32 {
+    1.5
+}
+
+fn default_ug_octaves() -> u32 {
+    2
 }
 
 impl Default for WorldgenConfig {
@@ -131,6 +213,8 @@ impl Default for WorldgenConfig {
             temperature_frequency: BIOME_DEFAULT_TEMPERATURE_FREQUENCY,
             humidity_frequency: BIOME_DEFAULT_HUMIDITY_FREQUENCY,
             world_offset: [0.0, 0.0],
+            caves: None,
+            underground_biomes: None,
         }
     }
 }
@@ -1302,6 +1386,16 @@ pub struct BiomeAsset {
     pub structures: Vec<BiomeStructureSpawn>,
     pub is_underground: bool,
     pub cave_depth: [u32; 2],
+    pub cave_altitude: [i32; 2],
+    pub weirdness: f32,
+    pub climate_weight: f32,
+    pub floor_block: Option<String>,
+    pub wall_block: Option<String>,
+    pub ceiling_block: Option<String>,
+    pub floor_depth: u32,
+    pub cave_width_scale: f32,
+    pub cave_carving: bool,
+    pub surface_biomes: Vec<String>,
     pub atmosphere: Option<BiomeAtmosphereSpec>,
     pub other_fields: Map<String, Value>,
 }
@@ -1326,6 +1420,16 @@ impl BiomeAsset {
             structures: Vec::new(),
             is_underground: false,
             cave_depth: DEFAULT_CAVE_DEPTH,
+            cave_altitude: DEFAULT_CAVE_ALTITUDE,
+            weirdness: 0.0,
+            climate_weight: 1.0,
+            floor_block: None,
+            wall_block: None,
+            ceiling_block: None,
+            floor_depth: 1,
+            cave_width_scale: 1.0,
+            cave_carving: true,
+            surface_biomes: Vec::new(),
             atmosphere: None,
             other_fields: Map::new(),
         }
@@ -1336,7 +1440,15 @@ impl BiomeAsset {
         obj.insert("name".to_string(), json!(self.name));
         obj.insert(
             "climate".to_string(),
-            json!({ "temperature": self.temperature, "humidity": self.humidity }),
+            if self.is_underground && self.weirdness.abs() > 1e-6 {
+                json!({
+                    "temperature": self.temperature,
+                    "humidity": self.humidity,
+                    "weirdness": self.weirdness,
+                })
+            } else {
+                json!({ "temperature": self.temperature, "humidity": self.humidity })
+            },
         );
         obj.insert("base_height".to_string(), json!(self.base_height));
         if self.ideal_height.abs() > 1e-6 || self.height_weight.abs() > 1e-6 {
@@ -1402,6 +1514,43 @@ impl BiomeAsset {
                 "depth".to_string(),
                 json!({ "min": self.cave_depth[0], "max": self.cave_depth[1] }),
             );
+            if self.cave_altitude != DEFAULT_CAVE_ALTITUDE {
+                obj.insert(
+                    "altitude".to_string(),
+                    json!({ "min": self.cave_altitude[0], "max": self.cave_altitude[1] }),
+                );
+            }
+            if (self.climate_weight - 1.0).abs() > 1e-6 {
+                obj.insert("climate_weight".to_string(), json!(self.climate_weight));
+            }
+            if let Some(floor) = &self.floor_block
+                && !floor.is_empty()
+            {
+                obj.insert("floor_block".to_string(), json!(floor));
+            }
+            if let Some(wall) = &self.wall_block
+                && !wall.is_empty()
+            {
+                obj.insert("wall_block".to_string(), json!(wall));
+            }
+            if let Some(ceiling) = &self.ceiling_block
+                && !ceiling.is_empty()
+            {
+                obj.insert("ceiling_block".to_string(), json!(ceiling));
+            }
+            obj.insert("floor_depth".to_string(), json!(self.floor_depth));
+            if (self.cave_width_scale - 1.0).abs() > 1e-6 || !self.cave_carving {
+                obj.insert(
+                    "cave_modifier".to_string(),
+                    json!({
+                        "width_scale": self.cave_width_scale,
+                        "carving": self.cave_carving,
+                    }),
+                );
+            }
+            if !self.surface_biomes.is_empty() {
+                obj.insert("surface_biomes".to_string(), json!(self.surface_biomes));
+            }
         }
         if let Some(atmosphere) = &self.atmosphere {
             obj.insert("atmosphere".to_string(), atmosphere.to_json_value());
@@ -1587,6 +1736,60 @@ impl BiomeAsset {
                         (depth.max(0.0) as u32).min(DEFAULT_CAVE_DEPTH[1])
                     })
             }),
+            cave_altitude: std::array::from_fn(|side| {
+                obj.get("altitude")
+                    .and_then(|alt| alt.get(["min", "max"][side]))
+                    .and_then(Value::as_f64)
+                    .map_or(DEFAULT_CAVE_ALTITUDE[side], |alt| alt as i32)
+            }),
+            weirdness: climate
+                .and_then(|c| c.get("weirdness"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as f32,
+            climate_weight: obj
+                .get("climate_weight")
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0) as f32,
+            floor_block: obj
+                .get("floor_block")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            wall_block: obj
+                .get("wall_block")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            ceiling_block: obj
+                .get("ceiling_block")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            floor_depth: obj
+                .get("floor_depth")
+                .and_then(Value::as_u64)
+                .unwrap_or(1) as u32,
+            cave_width_scale: obj
+                .get("cave_modifier")
+                .and_then(|m| m.get("width_scale"))
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0) as f32,
+            cave_carving: obj
+                .get("cave_modifier")
+                .and_then(|m| m.get("carving"))
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            surface_biomes: obj
+                .get("surface_biomes")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
             atmosphere: obj
                 .get("atmosphere")
                 .map(|atmosphere| BiomeAtmosphereSpec::from_json_value(atmosphere, base_height)),
@@ -2263,6 +2466,7 @@ pub struct ModProject {
     pub raw_particles: Vec<RawJsonFile>,
     pub raw_fluids: Vec<RawJsonFile>,
     pub(crate) vegetation: Vec<VegetationAsset>,
+    pub(crate) ores: Vec<OreAsset>,
     pub raw_json_meshes: Vec<RawJsonFile>,
     pub passthrough_files: Vec<PassthroughFile>,
     pub dependency_assets: DependencyAssets,
@@ -2428,6 +2632,7 @@ impl ModProject {
             raw_particles: Vec::new(),
             raw_fluids: Vec::new(),
             vegetation: Vec::new(),
+            ores: Vec::new(),
             raw_json_meshes: Vec::new(),
             passthrough_files: Vec::new(),
             dependency_assets: DependencyAssets::default(),
@@ -3046,6 +3251,44 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
     }
 
     issues.extend(validate_vegetation(project));
+    issues.extend(validate_ores(project));
+    if let Some(worldgen) = &project.manifest.worldgen {
+        if let Some(caves) = &worldgen.caves {
+            let empty_graphs = vox_vpack::CompiledNoiseGraphs::default();
+            if let Err(error) = CompiledCaveConfig::compile(caves, &empty_graphs)
+                && !matches!(error, vox_vpack::caves::CaveConfigError::UnknownGraph(_))
+            {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: "worldgen.caves".to_string(),
+                    message: format!("Erro: {error}"),
+                });
+            }
+        }
+        if let Some(underground) = &worldgen.underground_biomes {
+            let climate = &underground.climate;
+            if climate.temperature_frequency <= 0.0
+                || climate.humidity_frequency <= 0.0
+                || climate.weirdness_frequency <= 0.0
+                || climate.vertical_scale <= 0.0
+            {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: "worldgen.underground_biomes".to_string(),
+                    message: "Erro: frequências e escala vertical do clima devem ser > 0"
+                        .to_string(),
+                });
+            }
+            if !(1..=4).contains(&climate.octaves) {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: "worldgen.underground_biomes".to_string(),
+                    message: "Erro: oitavas do clima subterrâneo deve ficar entre 1 e 4"
+                        .to_string(),
+                });
+            }
+        }
+    }
     issues
 }
 

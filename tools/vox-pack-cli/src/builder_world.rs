@@ -1,6 +1,12 @@
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
+use vox_vpack::caves::CompiledCaveConfig;
+use vox_vpack::noise_graph::CompiledNoiseGraphs;
+use vox_vpack::underground::{
+    CompiledUndergroundBiomes, UndergroundBiomeDocument, UndergroundBiomesPayload,
+    UndergroundClimateDocument,
+};
 use vox_vpack::wfc::WfcRules;
 use vox_vpack::{
     BIOME_DEFAULT_SUBSURFACE_DEPTH, BIOME_FLAG_PERMITE_PLANTAS, BIOME_FLAG_UNDERGROUND,
@@ -31,6 +37,7 @@ const STRUCTURE_EVENT_ON_TICK: u32 = 8;
 
 const DEFAULT_CAVE_BIOME_MINIMUM_DEPTH: u32 = 0;
 const DEFAULT_CAVE_BIOME_MAXIMUM_DEPTH: u32 = 160;
+const MAX_UNDERGROUND_ALTITUDE: i32 = 32_767;
 
 pub(crate) struct BuiltBiomes {
     pub(crate) definitions: Vec<BiomeDefinition>,
@@ -481,6 +488,209 @@ pub(crate) fn count_surface_biomes(biomes: &[BiomeDefinition]) -> Result<u32, St
         return Err("nenhum bioma de superfície definido nos mods carregados".to_string());
     }
     Ok(surface_count)
+}
+
+pub(crate) fn build_cave_config_json(
+    resolved: &ResolvedPack,
+    compiled_graphs: &CompiledNoiseGraphs,
+) -> Result<String, String> {
+    let Some(ref caves_map) = resolved.worldgen_caves else {
+        return Ok(String::new());
+    };
+    let encoded = serde_json::to_string(&Value::Object(caves_map.clone()))
+        .map_err(|error| format!("worldgen.caves: falha ao codificar JSON ({error})"))?;
+    CompiledCaveConfig::from_json_or_default(&encoded, compiled_graphs)
+        .map_err(|error| format!("worldgen.caves: {error}"))?;
+    Ok(encoded)
+}
+
+pub(crate) fn build_underground_biomes_json(
+    resolved: &ResolvedPack,
+    built_biomes: &BuiltBiomes,
+    surface_biome_count: u32,
+    compiled_graphs: &CompiledNoiseGraphs,
+) -> Result<String, String> {
+    let climate = parse_underground_climate_document(resolved.worldgen_underground_biomes.as_ref())?;
+    let mut biomes = Vec::new();
+    for (biome_index, biome_entry) in resolved.biomes.iter().enumerate() {
+        if !is_underground_biome(&biome_entry.fields) {
+            continue;
+        }
+        let context_label = format!("bioma subterrâneo '{}'", biome_entry.canonical_name);
+        let fields = &biome_entry.fields;
+        let definition = &built_biomes.definitions[biome_index];
+
+        let (altitude_min, altitude_max) =
+            parse_underground_altitude_range(&context_label, fields.get("altitude"))?;
+        let weirdness = fields
+            .get("climate")
+            .and_then(Value::as_object)
+            .and_then(|climate_obj| climate_obj.get("weirdness"))
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                json_number(value)
+                    .filter(|number| (-1.0..=1.0).contains(number))
+                    .ok_or_else(|| {
+                        format!("{context_label}: 'climate.weirdness' deve estar em [-1, 1]")
+                    })
+            })
+            .transpose()?
+            .unwrap_or(0.0) as f32;
+        let climate_weight = fields
+            .get("climate_weight")
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                json_number(value).filter(|number| *number > 0.0).ok_or_else(|| {
+                    format!("{context_label}: 'climate_weight' deve ser > 0")
+                })
+            })
+            .transpose()?
+            .unwrap_or(1.0) as f32;
+
+        let floor_block = if fields
+            .get("floor_block")
+            .is_some_and(|value| !value.is_null())
+        {
+            resolve_biome_block_id(
+                resolved,
+                &context_label,
+                "floor_block",
+                fields.get("floor_block"),
+                false,
+            )?
+        } else {
+            definition.bloco_superficie
+        };
+        let wall_block = if fields
+            .get("wall_block")
+            .is_some_and(|value| !value.is_null())
+        {
+            resolve_biome_block_id(
+                resolved,
+                &context_label,
+                "wall_block",
+                fields.get("wall_block"),
+                false,
+            )?
+        } else {
+            definition.bloco_profundo
+        };
+        let ceiling_block = if fields
+            .get("ceiling_block")
+            .is_some_and(|value| !value.is_null())
+        {
+            resolve_biome_block_id(
+                resolved,
+                &context_label,
+                "ceiling_block",
+                fields.get("ceiling_block"),
+                false,
+            )?
+        } else {
+            definition.bloco_profundo
+        };
+        let floor_depth = fields
+            .get("floor_depth")
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                json_integer(value)
+                    .filter(|number| (1..=4).contains(number))
+                    .ok_or_else(|| {
+                        format!("{context_label}: 'floor_depth' deve ficar entre 1 e 4")
+                    })
+            })
+            .transpose()?
+            .unwrap_or(1) as u32;
+
+        let mut cave_width_scale = 1.0f32;
+        let mut cave_carving = true;
+        if let Some(modifier_value) = fields
+            .get("cave_modifier")
+            .filter(|value| !value.is_null())
+        {
+            let modifier_obj = modifier_value.as_object().ok_or_else(|| {
+                format!("{context_label}: 'cave_modifier' deve ser objeto JSON")
+            })?;
+            if let Some(scale_val) = modifier_obj
+                .get("width_scale")
+                .filter(|value| !value.is_null())
+            {
+                cave_width_scale = json_number(scale_val)
+                    .filter(|number| (0.25..=2.5).contains(number))
+                    .ok_or_else(|| {
+                        format!("{context_label}: 'cave_modifier.width_scale' deve ficar entre 0.25 e 2.5")
+                    })? as f32;
+            }
+            if let Some(carving_val) = modifier_obj
+                .get("carving")
+                .filter(|value| !value.is_null())
+            {
+                cave_carving = carving_val.as_bool().ok_or_else(|| {
+                    format!("{context_label}: 'cave_modifier.carving' deve ser booleano")
+                })?;
+            }
+        }
+
+        let mut surface_biomes = Vec::new();
+        if let Some(surface_value) = fields
+            .get("surface_biomes")
+            .filter(|value| !value.is_null())
+        {
+            let surface_array = surface_value.as_array().ok_or_else(|| {
+                format!("{context_label}: 'surface_biomes' deve ser array")
+            })?;
+            for (item_index, item) in surface_array.iter().enumerate() {
+                let biome_name = item
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| {
+                        format!("{context_label}: 'surface_biomes[{item_index}]' deve ser string não vazia")
+                    })?;
+                let &target_index = resolved.biome_index.get(biome_name).ok_or_else(|| {
+                    format!("{context_label}: bioma de superfície '{biome_name}' não encontrado")
+                })?;
+                if target_index >= surface_biome_count as usize {
+                    return Err(format!(
+                        "{context_label}: 'surface_biomes[{item_index}]' ('{biome_name}') não é um bioma de superfície"
+                    ));
+                }
+                surface_biomes.push(target_index as u32);
+            }
+        }
+
+        biomes.push(UndergroundBiomeDocument {
+            biome_index: biome_index as u32,
+            depth_min: definition.cave_depth_range[0] as i32,
+            depth_max: definition.cave_depth_range[1] as i32,
+            altitude_min,
+            altitude_max,
+            climate_target: [
+                definition.centro_climatico[0],
+                definition.centro_climatico[1],
+                weirdness,
+            ],
+            climate_weight,
+            deep_block: definition.bloco_profundo,
+            floor_block,
+            subsurface_block: definition.bloco_subsuperficie,
+            wall_block,
+            ceiling_block,
+            floor_depth,
+            cave_width_scale,
+            cave_carving,
+            surface_biomes,
+        });
+    }
+
+    if resolved.worldgen_underground_biomes.is_none() && biomes.is_empty() {
+        return Ok(String::new());
+    }
+
+    let payload = UndergroundBiomesPayload { climate, biomes };
+    CompiledUndergroundBiomes::compile(&payload, compiled_graphs)
+        .map_err(|error| format!("worldgen.underground_biomes: {error}"))?;
+    serde_json::to_string(&payload)
+        .map_err(|error| format!("worldgen.underground_biomes: falha ao codificar JSON ({error})"))
 }
 
 pub(crate) fn build_biomes(
@@ -1206,6 +1416,126 @@ fn fill_static_grid_from_voxels(
         voxel_grid[linear_index] = block_id;
     }
     Ok(())
+}
+
+fn parse_underground_climate_document(
+    config_option: Option<&Map<String, Value>>,
+) -> Result<UndergroundClimateDocument, String> {
+    let mut document = UndergroundClimateDocument::default();
+    let Some(root_map) = config_option else {
+        return Ok(document);
+    };
+    let Some(climate_value) = root_map.get("climate").filter(|value| !value.is_null()) else {
+        return Ok(document);
+    };
+    let climate_obj = climate_value.as_object().ok_or_else(|| {
+        "worldgen.underground_biomes.climate deve ser um objeto JSON".to_string()
+    })?;
+    if let Some(value) = climate_obj
+        .get("temperature_frequency")
+        .and_then(json_number)
+    {
+        document.temperature_frequency = value as f32;
+    }
+    if let Some(value) = climate_obj
+        .get("humidity_frequency")
+        .and_then(json_number)
+    {
+        document.humidity_frequency = value as f32;
+    }
+    if let Some(value) = climate_obj
+        .get("weirdness_frequency")
+        .and_then(json_number)
+    {
+        document.weirdness_frequency = value as f32;
+    }
+    if let Some(value) = climate_obj.get("vertical_scale").and_then(json_number) {
+        document.vertical_scale = value as f32;
+    }
+    if let Some(noise_value) = climate_obj.get("noise_type").filter(|value| !value.is_null()) {
+        document.noise_type = if let Some(noise_name) = noise_value.as_str() {
+            match noise_name {
+                "simplex" => BIOME_NOISE_TYPE_SIMPLEX,
+                "perlin" => BIOME_NOISE_TYPE_PERLIN,
+                "cellular" => BIOME_NOISE_TYPE_CELLULAR,
+                _ => {
+                    return Err(format!(
+                        "worldgen.underground_biomes.climate.noise_type desconhecido '{noise_name}'"
+                    ));
+                }
+            }
+        } else if let Some(noise_int) = json_integer(noise_value) {
+            if !(0..=2).contains(&noise_int) {
+                return Err(
+                    "worldgen.underground_biomes.climate.noise_type fora de 0..=2".to_string(),
+                );
+            }
+            noise_int as u32
+        } else {
+            return Err(
+                "worldgen.underground_biomes.climate.noise_type deve ser string ou inteiro"
+                    .to_string(),
+            );
+        };
+    }
+    if let Some(octaves_value) = climate_obj.get("octaves").and_then(json_integer) {
+        if octaves_value < 0 || octaves_value > i64::from(u32::MAX) {
+            return Err("worldgen.underground_biomes.climate.octaves inválido".to_string());
+        }
+        document.octaves = octaves_value as u32;
+    }
+    if let Some(seed_value) = climate_obj.get("seed_offset").and_then(json_integer) {
+        document.seed_offset = seed_value as u32;
+    }
+    for (key, target) in [
+        ("temperature_graph", &mut document.temperature_graph),
+        ("humidity_graph", &mut document.humidity_graph),
+        ("weirdness_graph", &mut document.weirdness_graph),
+    ] {
+        if let Some(graph_name) = climate_obj
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            *target = Some(graph_name.to_string());
+        }
+    }
+    Ok(document)
+}
+
+fn parse_underground_altitude_range(
+    context_label: &str,
+    value: Option<&Value>,
+) -> Result<(i32, i32), String> {
+    let mut min_altitude = 0i32;
+    let mut max_altitude = MAX_UNDERGROUND_ALTITUDE;
+    let Some(value) = value.filter(|item| !item.is_null()) else {
+        return Ok((min_altitude, max_altitude));
+    };
+    let range_object = value
+        .as_object()
+        .ok_or_else(|| format!("{context_label}: 'altitude' deve ser objeto com 'min' e 'max'"))?;
+    if let Some(limit) = range_object.get("min").filter(|item| !item.is_null()) {
+        min_altitude = json_integer(limit)
+            .filter(|alt| (0..=i64::from(MAX_UNDERGROUND_ALTITUDE)).contains(alt))
+            .ok_or_else(|| {
+                format!("{context_label}: 'altitude.min' deve ser inteiro entre 0 e {MAX_UNDERGROUND_ALTITUDE}")
+            })? as i32;
+    }
+    if let Some(limit) = range_object.get("max").filter(|item| !item.is_null()) {
+        max_altitude = json_integer(limit)
+            .filter(|alt| (0..=i64::from(MAX_UNDERGROUND_ALTITUDE)).contains(alt))
+            .ok_or_else(|| {
+                format!("{context_label}: 'altitude.max' deve ser inteiro entre 0 e {MAX_UNDERGROUND_ALTITUDE}")
+            })? as i32;
+    }
+    if min_altitude > max_altitude {
+        return Err(format!(
+            "{context_label}: 'altitude.min' maior que 'altitude.max'"
+        ));
+    }
+    Ok((min_altitude, max_altitude))
 }
 
 fn parse_cave_depth_range(context_label: &str, value: Option<&Value>) -> Result<[u32; 2], String> {

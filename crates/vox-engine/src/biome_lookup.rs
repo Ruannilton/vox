@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use bevy_ecs::prelude::Resource;
 use parking_lot::Mutex;
+use vox_vpack::underground::{CompiledUndergroundBiomes, evaluate_underground_biome_cpu};
 use vox_vpack::{BIOME_FLAG_UNDERGROUND, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, CompiledNoiseGraphs, worldgen_column_topographic_cpu};
 
 use crate::voxel_assets::VoxelAssets;
@@ -29,6 +30,7 @@ struct BiomeWorldgenData {
     biomes: Vec<BiomeDefinition>,
     layers: Vec<BiomeNoiseLayer>,
     compiled_graphs: CompiledNoiseGraphs,
+    underground_biomes: Arc<CompiledUndergroundBiomes>,
     biome_names: Vec<String>,
     can_use_cpu_worldgen_parity: bool,
 }
@@ -127,6 +129,7 @@ impl BiomeLookup {
             biomes: assets.biomes.biomes.clone(),
             layers: assets.biomes.layers.clone(),
             compiled_graphs: assets.compiled_noise_graphs.clone(),
+            underground_biomes: Arc::clone(&assets.underground_biomes),
             biome_names: assets.biomes.names.clone(),
             can_use_cpu_worldgen_parity: assets.can_use_cpu_worldgen_parity,
         });
@@ -189,10 +192,29 @@ impl BiomeLookup {
         world_z: i32,
     ) -> Option<u32> {
         let column = self.column_info(world_x, world_z)?;
-        self.cave_biome_for_depth(column.biome_index, column.height as i32 - world_y)
+        self.cave_biome_at_column(column, [world_x, world_y, world_z])
     }
 
-    pub(crate) fn cave_biome_for_depth(&self, surface_biome_index: u32, depth: i32) -> Option<u32> {
+    pub(crate) fn cave_biome_at_column(
+        &self,
+        column: BiomeColumnSample,
+        world_position: [i32; 3],
+    ) -> Option<u32> {
+        let worldgen = self.worldgen.as_ref()?;
+        if !worldgen.underground_biomes.biomes.is_empty() {
+            return evaluate_underground_biome_cpu(
+                &worldgen.underground_biomes,
+                &worldgen.compiled_graphs,
+                worldgen.globals.semente,
+                column.biome_index,
+                column.height as i32,
+                world_position,
+            );
+        }
+        self.cave_biome_for_depth(column.biome_index, column.height as i32 - world_position[1])
+    }
+
+    fn cave_biome_for_depth(&self, surface_biome_index: u32, depth: i32) -> Option<u32> {
         let worldgen = self.worldgen.as_ref()?;
         let surface_climate = worldgen
             .biomes

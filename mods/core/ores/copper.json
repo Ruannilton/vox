@@ -1,0 +1,35 @@
+{
+  "name": "copper",
+  "block": "copper_ore",
+  "host_blocks": [
+    "#natural_stone"
+  ],
+  "replace_map": [
+    {
+      "host": "deepslate",
+      "block": "deepslate_copper_ore"
+    }
+  ],
+  "biome_chances": [
+    {
+      "biome": "caverna_de_estalactites",
+      "chance": 1.6
+    }
+  ],
+  "altitude": {
+    "min": 20,
+    "max": 120
+  },
+  "distribution": {
+    "kind": "triangular",
+    "peak": 64
+  },
+  "veins_per_chunk": 12.0,
+  "chance": 1.0,
+  "vein_size": {
+    "min": 5,
+    "max": 12
+  },
+  "vein_shape": "ellipsoid",
+  "priority": 15
+}

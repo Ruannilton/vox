@@ -113,7 +113,8 @@ pub const VPCK_VERSION_V13: u32 = 13;
 pub const VPCK_VERSION_V14: u32 = 14;
 pub const VPCK_VERSION_V15: u32 = 15;
 pub const VPCK_VERSION_V16: u32 = 16;
-pub const VPCK_VERSION: u32 = 17;
+pub const VPCK_VERSION_V17: u32 = 17;
+pub const VPCK_VERSION: u32 = 18;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
 pub const VPACK_SECTION_COUNT_V2: usize = 27;
@@ -131,7 +132,8 @@ pub const VPACK_SECTION_COUNT_V13: usize = 48;
 pub const VPACK_SECTION_COUNT_V14: usize = 49;
 pub const VPACK_SECTION_COUNT_V15: usize = 51;
 pub const VPACK_SECTION_COUNT_V16: usize = 52;
-pub const VPACK_SECTION_COUNT: usize = 57;
+pub const VPACK_SECTION_COUNT_V17: usize = 57;
+pub const VPACK_SECTION_COUNT: usize = 60;
 pub const VPACK_HEADER_BYTES_V2: usize = 772;
 pub const VPACK_HEADER_BYTES_V3: usize = 792;
 pub const VPACK_HEADER_BYTES_V4: usize = 860;
@@ -147,7 +149,16 @@ pub const VPACK_HEADER_BYTES_V13: usize = 1172;
 pub const VPACK_HEADER_BYTES_V14: usize = 1188;
 pub const VPACK_HEADER_BYTES_V15: usize = 1224;
 pub const VPACK_HEADER_BYTES_V16: usize = 1240;
-pub const VPACK_HEADER_BYTES: usize = 1340;
+pub const VPACK_HEADER_BYTES_V17: usize = 1340;
+pub const VPACK_HEADER_BYTES: usize = 1392;
+
+pub const MAX_CAVE_LAYERS: usize = 16;
+pub const MAX_CAVE_WATER_GUARD_RADIUS: i32 = 32;
+pub const MAX_UNDERGROUND_BIOMES: usize = 64;
+pub const MAX_UNDERGROUND_FLOOR_DEPTH: u32 = 4;
+pub const MAX_ORE_RULES: usize = 128;
+pub const MAX_ORE_VEIN_SIZE: u32 = 64;
+pub const MAX_ORE_PROXIMITY_RADIUS: u32 = 6;
 
 pub const MAX_FLUID_ID: usize = 255;
 // bit 0 = OCEAN_DEFAULT | bit 1 = EXTINGUISH_FIRE | bit 2 = DAMAGING | bit 3 = WAVE_ANIMATION
@@ -592,6 +603,204 @@ impl Default for StructureParam {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct UndergroundGlobals {
+    pub cave_config_address: u64,
+    pub cave_layers_address: u64,
+    pub underground_climate_address: u64,
+    pub underground_biomes_address: u64,
+    pub underground_surface_filters_address: u64,
+    pub ore_rules_address: u64,
+    pub ore_host_blocks_address: u64,
+    pub ore_replace_pairs_address: u64,
+    pub ore_biome_chances_address: u64,
+    pub ore_proximity_rules_address: u64,
+    pub ore_proximity_blocks_address: u64,
+    pub cave_layer_count: u32,
+    pub underground_biome_count: u32,
+    pub ore_rule_count: u32,
+    pub surface_biome_count: u32,
+    pub cave_graph_id: u32,
+    pub cave_graph_mode: u32,
+    pub cave_graph_threshold: f32,
+    // bit 0 = caves enabled | bit 1 = underground biomes enabled | bit 2 = ores enabled
+    pub flags: u32,
+    pub reserved: [u32; 2],
+}
+
+impl Default for UndergroundGlobals {
+    fn default() -> Self {
+        Self {
+            cave_config_address: 0,
+            cave_layers_address: 0,
+            underground_climate_address: 0,
+            underground_biomes_address: 0,
+            underground_surface_filters_address: 0,
+            ore_rules_address: 0,
+            ore_host_blocks_address: 0,
+            ore_replace_pairs_address: 0,
+            ore_biome_chances_address: 0,
+            ore_proximity_rules_address: 0,
+            ore_proximity_blocks_address: 0,
+            cave_layer_count: 0,
+            underground_biome_count: 0,
+            ore_rule_count: 0,
+            surface_biome_count: 0,
+            cave_graph_id: NOISE_GRAPH_INVALID_ID,
+            cave_graph_mode: 0,
+            cave_graph_threshold: 0.5,
+            flags: 0,
+            reserved: [0; 2],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct CaveConfigGpu {
+    // bit 0 = enabled
+    pub flags: u32,
+    pub world_floor: i32,
+    pub maximum_depth: i32,
+    pub minimum_roof: i32,
+    pub sea_margin: i32,
+    pub water_guard_radius: i32,
+    pub entrance_noise_type: u32,
+    pub entrance_octaves: u32,
+    pub entrance_frequency: f32,
+    pub entrance_start: f32,
+    pub entrance_full: f32,
+    pub entrance_seed_offset: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct CaveLayerGpu {
+    pub kind: u32,
+    // bit 0 = layer enabled
+    pub flags: u32,
+    pub noise_type: u32,
+    pub fractal_type: u32,
+    pub octaves: u32,
+    pub seed_offset: u32,
+    pub depth_min: i32,
+    pub depth_max: i32,
+    pub altitude_min: i32,
+    pub altitude_max: i32,
+    pub frequency: f32,
+    pub vertical_stretch: f32,
+    pub threshold: f32,
+    pub deep_widening: f32,
+    pub lacunarity: f32,
+    pub gain: f32,
+    pub warp_amplitude: f32,
+    pub warp_frequency: f32,
+    pub reserved: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct UndergroundClimateGpu {
+    pub temperature_frequency: f32,
+    pub humidity_frequency: f32,
+    pub weirdness_frequency: f32,
+    pub vertical_scale: f32,
+    pub noise_type: u32,
+    pub octaves: u32,
+    pub temperature_graph_id: u32,
+    pub humidity_graph_id: u32,
+    pub weirdness_graph_id: u32,
+    pub seed_offset: u32,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct UndergroundBiomeGpu {
+    pub biome_index: u32,
+    // bit 0 = enabled | bit 1 = carving allowed
+    pub flags: u32,
+    pub depth_min: i32,
+    pub depth_max: i32,
+    pub altitude_min: i32,
+    pub altitude_max: i32,
+    pub climate_target: [f32; 3],
+    pub climate_weight: f32,
+    pub deep_block: u32,
+    pub floor_block: u32,
+    pub subsurface_block: u32,
+    pub wall_block: u32,
+    pub ceiling_block: u32,
+    pub floor_depth: u32,
+    pub cave_width_scale: f32,
+    pub surface_filter_first: u32,
+    pub surface_filter_count: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct OreRuleGpu {
+    pub identity_hash: u32,
+    pub default_block_id: u32,
+    // bit 0 = triangular distribution | bit 1 = uses climate bounds
+    pub flags: u32,
+    pub vein_shape: u32,
+    pub air_exposure_mode: u32,
+    pub altitude_min: i32,
+    pub altitude_max: i32,
+    pub depth_min: i32,
+    pub depth_max: i32,
+    pub distribution_peak: i32,
+    pub vein_size_min: u32,
+    pub vein_size_max: u32,
+    pub veins_per_chunk: f32,
+    pub chance: f32,
+    pub air_exposure_discard_chance: f32,
+    pub temperature_min: f32,
+    pub temperature_max: f32,
+    pub humidity_min: f32,
+    pub humidity_max: f32,
+    pub host_first: u32,
+    pub host_count: u32,
+    pub replace_first: u32,
+    pub replace_count: u32,
+    pub biome_chance_first: u32,
+    pub biome_chance_count: u32,
+    pub avoid_first: u32,
+    pub avoid_count: u32,
+    pub near_first: u32,
+    pub near_count: u32,
+    pub priority: i32,
+    pub reserved: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct OreReplacePair {
+    pub host_block_id: u32,
+    pub ore_block_id: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct OreBiomeChance {
+    pub biome_index: u32,
+    pub multiplier: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct OreProximityRule {
+    pub block_first: u32,
+    pub block_count: u32,
+    pub radius: u32,
+    // bit 0 = matches hydrological water
+    pub flags: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -639,5 +848,14 @@ mod tests {
         assert_eq!(size_of::<CoarseStampJob>(), 16);
         assert_eq!(size_of::<StructurePaletteEntry>(), 64);
         assert_eq!(size_of::<StructureParam>(), 64);
+        assert_eq!(size_of::<UndergroundGlobals>(), 128);
+        assert_eq!(size_of::<CaveConfigGpu>(), 48);
+        assert_eq!(size_of::<CaveLayerGpu>(), 80);
+        assert_eq!(size_of::<UndergroundClimateGpu>(), 48);
+        assert_eq!(size_of::<UndergroundBiomeGpu>(), 80);
+        assert_eq!(size_of::<OreRuleGpu>(), 128);
+        assert_eq!(size_of::<OreReplacePair>(), 8);
+        assert_eq!(size_of::<OreBiomeChance>(), 8);
+        assert_eq!(size_of::<OreProximityRule>(), 16);
     }
 }

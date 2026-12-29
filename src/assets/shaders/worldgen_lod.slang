@@ -179,6 +179,8 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
                         column_sample.raw_height = float(column_height);
                         column_sample.slope = 0.0;
                         column_sample.allows_carving = 0u;
+                        column_sample.underground_biome_entry = UNDERGROUND_BIOME_NONE;
+                        column_sample.cave_width_scale = 1.0;
                         int3 column_world = job.chunk_world_origin + int3(base_local.x + int(sx), base_local.y, base_local.z + int(sz));
                         for (uint sy = 0u; sy < uint(COARSE_VOXEL_SCALE); sy++) {
                             int3 local_voxel = base_local + int3(int(sx), int(sy), int(sz));

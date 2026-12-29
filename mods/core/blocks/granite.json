@@ -1,5 +1,8 @@
 {
   "name": "granite",
   "mesh": "builtin:cube",
-  "texture": "granite"
+  "texture": "granite",
+  "tags": [
+    "natural_stone"
+  ]
 }
