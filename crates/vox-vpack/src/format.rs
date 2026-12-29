@@ -1224,70 +1224,58 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let block_tags = if header.version < VPCK_VERSION_V8 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::BlockTags),
-            (header.block_tag_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackBlockTag {
-                tag_name: pair[0].clone(),
-                block_name: pair[1].clone(),
-            })
-            .collect()
+            header.block_tag_count as usize,
+        )?
+        .into_iter()
+        .map(|(tag_name, block_name)| VpackBlockTag {
+            tag_name,
+            block_name,
+        })
+        .collect()
     };
     let mob_species = if header.version < VPCK_VERSION_V8 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::MobSpecies),
-            (header.mob_species_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackMobSpecies {
-                species_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.mob_species_count as usize,
+        )?
+        .into_iter()
+        .map(|(species_name, json_source)| VpackMobSpecies {
+            species_name,
+            json_source,
+        })
+        .collect()
     };
     let mob_rigs = if header.version < VPCK_VERSION_V8 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::MobRigs),
-            (header.mob_rig_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackMobRig {
-                rig_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.mob_rig_count as usize,
+        )?
+        .into_iter()
+        .map(|(rig_name, json_source)| VpackMobRig {
+            rig_name,
+            json_source,
+        })
+        .collect()
     };
     let blockbench_models = if header.version < VPCK_VERSION_V8 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::BlockbenchModels),
-            (header.blockbench_model_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackBlockbenchModel {
-                model_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.blockbench_model_count as usize,
+        )?
+        .into_iter()
+        .map(|(model_name, json_source)| VpackBlockbenchModel {
+            model_name,
+            json_source,
+        })
+        .collect()
     };
     let entity_prefabs = if header.version < VPCK_VERSION_V9 {
         Vec::new()
@@ -1300,104 +1288,86 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let mob_tags = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::MobTags),
-            (header.mob_tag_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackMobTag {
-                tag_name: pair[0].clone(),
-                species_name: pair[1].clone(),
-            })
-            .collect()
+            header.mob_tag_count as usize,
+        )?
+        .into_iter()
+        .map(|(tag_name, species_name)| VpackMobTag {
+            tag_name,
+            species_name,
+        })
+        .collect()
     };
     let structure_tags = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::StructureTags),
-            (header.structure_tag_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackStructureTag {
-                tag_name: pair[0].clone(),
-                structure_name: pair[1].clone(),
-            })
-            .collect()
+            header.structure_tag_count as usize,
+        )?
+        .into_iter()
+        .map(|(tag_name, structure_name)| VpackStructureTag {
+            tag_name,
+            structure_name,
+        })
+        .collect()
     };
     let block_rules = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::BlockRules),
-            (header.block_rule_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackBlockRule {
-                block_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.block_rule_count as usize,
+        )?
+        .into_iter()
+        .map(|(block_name, json_source)| VpackBlockRule {
+            block_name,
+            json_source,
+        })
+        .collect()
     };
     let world_tickers = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::WorldTickers),
-            (header.world_ticker_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackWorldTicker {
-                ticker_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.world_ticker_count as usize,
+        )?
+        .into_iter()
+        .map(|(ticker_name, json_source)| VpackWorldTicker {
+            ticker_name,
+            json_source,
+        })
+        .collect()
     };
     let wfc_rules = if header.version < VPCK_VERSION_V12 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::WfcRules),
-            (header.wfc_rules_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackWfcRules {
-                structure_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.wfc_rules_count as usize,
+        )?
+        .into_iter()
+        .map(|(structure_name, json_source)| VpackWfcRules {
+            structure_name,
+            json_source,
+        })
+        .collect()
     };
     let vegetation_rules = if header.version < VPCK_VERSION_V13 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::VegetationRules),
-            (header.vegetation_rule_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackVegetationRule {
-                species_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.vegetation_rule_count as usize,
+        )?
+        .into_iter()
+        .map(|(species_name, json_source)| VpackVegetationRule {
+            species_name,
+            json_source,
+        })
+        .collect()
     };
     let biome_names = if header.version < VPCK_VERSION_V14 {
         Vec::new()
@@ -1410,97 +1380,67 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let biome_properties = if header.version < VPCK_VERSION_V15 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::BiomeProperties),
-            (header.biome_count as usize) * 2,
+            header.biome_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackBiomeProperties {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackBiomeProperties { name, json_source })
         .collect()
     };
     let particle_effects = if header.version < VPCK_VERSION_V15 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::ParticleEffects),
-            (header.particle_effect_count as usize) * 2,
+            header.particle_effect_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackParticleEffect {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackParticleEffect { name, json_source })
         .collect()
     };
     let structure_properties = if header.version < VPCK_VERSION_V16 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::StructureProperties),
-            (header.structure_count as usize) * 2,
+            header.structure_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackStructureProperties {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackStructureProperties { name, json_source })
         .collect()
     };
     let ui_screens = if header.version < VPCK_VERSION_V17 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::UiScreens),
-            (header.ui_screen_count as usize) * 2,
+            header.ui_screen_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackUiScreen {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackUiScreen { name, json_source })
         .collect()
     };
     let ui_styles = if header.version < VPCK_VERSION_V17 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::UiStyles),
-            (header.ui_style_count as usize) * 2,
+            header.ui_style_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackUiStyle {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackUiStyle { name, json_source })
         .collect()
     };
     let ui_patches = if header.version < VPCK_VERSION_V17 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::UiPatches),
-            (header.ui_patch_count as usize) * 2,
+            header.ui_patch_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackUiPatch {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackUiPatch { name, json_source })
         .collect()
     };
     let ui_textures = if header.version < VPCK_VERSION_V17 {
@@ -1542,16 +1482,14 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let ore_rules = if header.version < VPCK_VERSION {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::OreRules),
-            (header.ore_rule_count as usize) * 2,
+            header.ore_rule_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackOreRule {
-            ore_name: pair[0].clone(),
-            json_source: pair[1].clone(),
+        .into_iter()
+        .map(|(ore_name, json_source)| VpackOreRule {
+            ore_name,
+            json_source,
         })
         .collect()
     };
