@@ -3067,6 +3067,20 @@ fn validate_host_no_aliasing(cols: &[ResolvedColumn]) -> Result<(), String> {
 fn register_ecs_host_functions(
     linker: &mut Linker<WasmEcsHostState>,
 ) -> Result<(), wasmtime::Error> {
+    register_schema_host_functions(linker)?;
+    register_asset_and_command_host_functions(linker)?;
+    register_voxel_and_fluid_host_functions(linker)?;
+    register_entity_and_block_host_functions(linker)?;
+    register_spatial_voxel_host_functions(linker)?;
+    register_spatial_entity_host_functions(linker)?;
+    register_nav_and_world_host_functions(linker)?;
+    register_guard_and_sampler_host_functions(linker)?;
+    Ok(())
+}
+
+fn register_schema_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "register_component",
@@ -3225,7 +3239,12 @@ fn register_ecs_host_functions(
                 .insert(system_id, PendingEventRouteDecl { flags, rules });
         },
     )?;
+    Ok(())
+}
 
+fn register_asset_and_command_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "resolve_block_id",
@@ -3292,7 +3311,12 @@ fn register_ecs_host_functions(
             0
         },
     )?;
+    Ok(())
+}
 
+fn register_voxel_and_fluid_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "voxel_get_block",
@@ -3488,7 +3512,12 @@ fn register_ecs_host_functions(
                 .unwrap_or(INVALID_SURFACE_Y)
         },
     )?;
+    Ok(())
+}
 
+fn register_entity_and_block_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "voxel_get_entity",
@@ -3547,7 +3576,12 @@ fn register_ecs_host_functions(
             u32::from(has_tag)
         },
     )?;
+    Ok(())
+}
 
+fn register_spatial_voxel_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "voxel_find_nearest_with_tag",
@@ -3866,7 +3900,12 @@ fn register_ecs_host_functions(
             visited.len() as u32
         },
     )?;
+    Ok(())
+}
 
+fn register_spatial_entity_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "spatial_query_entities_in_sphere",
@@ -4056,7 +4095,12 @@ fn register_ecs_host_functions(
             accepted
         },
     )?;
+    Ok(())
+}
 
+fn register_nav_and_world_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "nav_request_path",
@@ -4250,7 +4294,12 @@ fn register_ecs_host_functions(
             u32::from(catalog.evaluate(condition_id, [x, y, z], &guard, &caller.data().block_tags))
         },
     )?;
+    Ok(())
+}
 
+fn register_guard_and_sampler_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "register_edit_guard",
