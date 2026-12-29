@@ -223,8 +223,8 @@ struct Candidate {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpeciesDocument {
-    #[allow(dead_code)]
-    name: String,
+    #[serde(rename = "name")]
+    _name: String,
     block: Option<String>,
     structure: Option<String>,
     #[serde(default)]

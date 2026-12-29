@@ -439,21 +439,24 @@ pub(crate) fn mob_utility_ai_system(
     }
 }
 
-#[allow(clippy::type_complexity)]
+type AttackResolutionMobQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static MobSpeciesId,
+        &'static Transform,
+        &'static mut MobVitals,
+        Option<&'static mut MobLifecycle>,
+        Option<&'static mut MobActionMemory>,
+    ),
+    Without<MobDying>,
+>;
+
 pub(crate) fn mob_attack_resolution_system(
     clock: Res<SimulationClock>,
     mut attacks: ResMut<MobAttackQueue>,
     mut message_bus: Option<ResMut<DynamicMessageBus>>,
-    mut mob_query: Query<
-        (
-            &MobSpeciesId,
-            &Transform,
-            &mut MobVitals,
-            Option<&mut MobLifecycle>,
-            Option<&mut MobActionMemory>,
-        ),
-        Without<MobDying>,
-    >,
+    mut mob_query: AttackResolutionMobQuery,
 ) {
     if attacks.attacks.is_empty() {
         return;

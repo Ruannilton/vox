@@ -709,6 +709,3 @@ fn create_block_texture_sampler(
     let sampler = unsafe { gpu.device.create_sampler(&sampler_info, None)? };
     Ok(sampler)
 }
-
-#[allow(dead_code)]
-fn _keep_chain_import(_chain: &TextureMipChain) {}

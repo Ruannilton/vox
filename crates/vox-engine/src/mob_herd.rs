@@ -26,24 +26,27 @@ struct AlertSource {
     hops: u32,
 }
 
-#[allow(clippy::type_complexity)]
+type HerdAlertMobQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static MobSpeciesId,
+        &'static Transform,
+        &'static MobBrainState,
+        Option<&'static MobPerception>,
+        &'static mut MobHerd,
+        &'static mut MobVitals,
+        &'static mut MobActionMemory,
+    ),
+    Without<MobDying>,
+>;
+
 pub(crate) fn mob_herd_alert_system(
     clock: Res<SimulationClock>,
     spatial_grid: Res<SpatialEntityGrid>,
     mut message_bus: Option<ResMut<DynamicMessageBus>>,
-    mut query: Query<
-        (
-            Entity,
-            &MobSpeciesId,
-            &Transform,
-            &MobBrainState,
-            Option<&MobPerception>,
-            &mut MobHerd,
-            &mut MobVitals,
-            &mut MobActionMemory,
-        ),
-        Without<MobDying>,
-    >,
+    mut query: HerdAlertMobQuery,
 ) {
     let _zone = vox_tracy::zone_span("mob_herd_alert");
     let mut sources = Vec::new();

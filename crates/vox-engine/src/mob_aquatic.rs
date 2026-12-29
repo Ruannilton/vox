@@ -92,24 +92,27 @@ pub(crate) fn sample_body_water(
     body_water
 }
 
-#[allow(clippy::type_complexity)]
+type AquaticMobQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Transform,
+        &'static MobBrainState,
+        &'static mut MobLocomotion,
+        &'static mut MobAquaticLocomotion,
+        &'static mut MobVitals,
+        Option<&'static mut MobLifecycle>,
+        &'static mut MobActionMemory,
+    ),
+    Without<MobDying>,
+>;
+
 pub(crate) fn mob_aquatic_locomotion_system(
     clock: Res<SimulationClock>,
     mirror_handle: Option<Res<MirrorHandle>>,
     fluid_handle: Option<Res<FluidHandle>>,
-    mut query: Query<
-        (
-            Entity,
-            &Transform,
-            &MobBrainState,
-            &mut MobLocomotion,
-            &mut MobAquaticLocomotion,
-            &mut MobVitals,
-            Option<&mut MobLifecycle>,
-            &mut MobActionMemory,
-        ),
-        Without<MobDying>,
-    >,
+    mut query: AquaticMobQuery,
 ) {
     let _zone = vox_tracy::zone_span("mob_aquatic_locomotion");
     let (Some(mirror_handle), Some(fluid_handle)) = (mirror_handle, fluid_handle) else {
@@ -208,21 +211,24 @@ pub(crate) fn mob_aquatic_locomotion_system(
     }
 }
 
-#[allow(clippy::type_complexity)]
+type ShoreSeekMobQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Transform,
+        &'static MobBrainState,
+        &'static mut MobLocomotion,
+        &'static mut MobActionMemory,
+    ),
+    (Without<MobDying>, Without<MobAquaticLocomotion>),
+>;
+
 pub(crate) fn mob_shore_seek_system(
     clock: Res<SimulationClock>,
     mirror_handle: Option<Res<MirrorHandle>>,
     fluid_handle: Option<Res<FluidHandle>>,
-    mut query: Query<
-        (
-            Entity,
-            &Transform,
-            &MobBrainState,
-            &mut MobLocomotion,
-            &mut MobActionMemory,
-        ),
-        (Without<MobDying>, Without<MobAquaticLocomotion>),
-    >,
+    mut query: ShoreSeekMobQuery,
 ) {
     let _zone = vox_tracy::zone_span("mob_shore_seek");
     let (Some(mirror_handle), Some(fluid_handle)) = (mirror_handle, fluid_handle) else {
