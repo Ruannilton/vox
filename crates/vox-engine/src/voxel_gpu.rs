@@ -486,7 +486,7 @@ impl VoxelGpu {
         )?;
         fill_buffer_zero(
             gpu,
-            compute_command_buffers[0],
+            command_pools.compute_command_buffers[0],
             chunk_emitter_masks.handle,
             chunk_emitter_masks_bytes,
         )?;
@@ -572,7 +572,7 @@ impl VoxelGpu {
         )?;
         fill_buffer_zero(
             gpu,
-            compute_command_buffers[0],
+            command_pools.compute_command_buffers[0],
             hiz_rejected_dummy.handle,
             256,
         )?;
