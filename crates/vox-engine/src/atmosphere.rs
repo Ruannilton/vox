@@ -538,8 +538,8 @@ mod tests {
     #[test]
     fn atmosphere_daylight_is_full_at_the_reference_hour() {
         let reference = sky_state(REFERENCE_DAY_FRACTION, 0);
-        let day = atmosphere_globals(&reference, &BiomeBlend::neutral(), true);
-        let night = atmosphere_globals(&sky_state(0.0, 0), &BiomeBlend::neutral(), true);
+        let day = atmosphere_globals(&reference, &BiomeBlend::neutral(), true, false);
+        let night = atmosphere_globals(&sky_state(0.0, 0), &BiomeBlend::neutral(), true, false);
         assert!((day.water_tint[3] - 1.0).abs() < 0.02);
         assert!(night.water_tint[3] < 0.3);
     }
