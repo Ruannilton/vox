@@ -3,7 +3,7 @@
 Fonte única de regras do projeto, lida pelo Claude e pelo Antigravity. O que for específico de uma ferramenta fica em `CLAUDE.md` (Claude) ou `.agents/rules/antigravity.md` (Antigravity), nunca aqui.
 
 ## Regras inegociáveis
-0. Não escrever comentários no código (apenas documentar máscara de bit).
+0. Não escrever comentários no código (exceções: documentar máscara de bit e comentários `// SAFETY:` em `unsafe`).
 1. Ao implementar uma feature escreva código que seja extensível.
 2. Voxel = 1 unidade³ sempre. Objetos maiores = múltiplos voxels-parte.
 3. Slot 0 da paleta é AR. Nunca reciclar.
