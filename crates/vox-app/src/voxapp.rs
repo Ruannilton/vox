@@ -54,7 +54,7 @@ use vox_engine::ui_hud::{
     display_item_name,
 };
 use vox_engine::voxel_engine::{VoxelEngine, WorldSnapshotMeta, chunk_coordinate_from_world};
-use vox_engine::voxel_types::{EditChunkJob, VisibleChunk, VisibleCoarseChunk};
+use vox_engine::voxel_types::{CHUNK_SIZE, EditChunkJob, VisibleChunk, VisibleCoarseChunk};
 use vox_engine::vulkan::GpuContext;
 use vox_engine::world_save::{LoadedWorld, RestoredState, WorldSaveController};
 use vox_framegraph::ExecutorHooks;
