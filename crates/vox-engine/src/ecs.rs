@@ -976,13 +976,11 @@ impl EcsWorld {
         }
     }
 
-    pub fn step_and_update(
+    fn sync_physics_colliders_for_step(
         &mut self,
-        frame_delta_seconds: f32,
         voxel_engine: &VoxelEngine,
         assets: &VoxelAssets,
-    ) {
-        self.ensure_world_handles(voxel_engine);
+    ) -> usize {
         let camera_chunk = chunk_coordinate_from_world(self.render_pose().position.to_array());
         let mut focus_chunks = vec![camera_chunk];
         for transform in self
@@ -1046,6 +1044,17 @@ impl EcsWorld {
                 },
             );
         }
+        rebuilt_chunks
+    }
+
+    pub fn step_and_update(
+        &mut self,
+        frame_delta_seconds: f32,
+        voxel_engine: &VoxelEngine,
+        assets: &VoxelAssets,
+    ) {
+        self.ensure_world_handles(voxel_engine);
+        let rebuilt_chunks = self.sync_physics_colliders_for_step(voxel_engine, assets);
 
         {
             let _sync_zone = vox_tracy::zone_span("ecs_stateful_sync");
