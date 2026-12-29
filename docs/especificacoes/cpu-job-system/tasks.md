@@ -4,10 +4,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
-- **Atualizado em**: 2026-12-29 11:41
-- **Próximo passo**: revisão do plano pelo Ruan; depois, assumir branch e iniciar `JOB-01`
+- **Responsável**: Antigravity
+- **Branch**: `antigravity/cpu-job-system`
+- **Atualizado em**: 2026-12-29
+- **Próximo passo**: implementar `JOB-01`..`JOB-06` na branch `antigravity/cpu-job-system`
 - **Bloqueios e achados**: planejado a partir da leitura de `crates/vox-engine/src/voxel_fluid_worker.rs`, `voxel_fluid_gpu.rs` e `lib.rs`. Pool próprio usando `std::thread` + `parking_lot` (zero crates novos). Escopo inicial restrito a `pack_fluid_page_y_to_x`; migração de solver de fluidos e demais simulações CPU listada em *Não escopo* no `plan.md`.
 
 ## Regras de Execução
