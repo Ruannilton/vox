@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
-- **Atualizado em**: 2026-12-29 13:24
-- **Próximo passo**: assumir branch `antigravity/rust-code-quality` (ou `claude/rust-code-quality`) e iniciar `RCQ-01`
-- **Bloqueios e achados**: exceção `// SAFETY:` aprovada pelo Ruan e registrada na Regra 0 do `AGENTS.md` (`RCQ-03`). Auditoria feita em leitura na `main` (230 arquivos `.rs` em `crates/`, 116.996 linhas de produção antes de `#[cfg(test)]`). Arquivos não commitados pré-existentes na `main` (`Cargo.lock`, `crates/vox-engine/src/world_save/tests.rs`) não foram tocados. Nota: o CI (`.github/workflows/ci.yml`) ainda não executa `cargo clippy` nem `cargo fmt --check`, e não há `[workspace.lints]` no `Cargo.toml`.
+- **Responsável**: Antigravity
+- **Branch**: `antigravity/rust-code-quality`
+- **Atualizado em**: 2026-12-29 15:56
+- **Próximo passo**: executar Fases 1–5 (`RCQ-01`, `RCQ-02`, `RCQ-04`..`RCQ-18`) na branch `antigravity/rust-code-quality` e validar no CI do GitHub Actions
+- **Bloqueios e achados**: exceção `// SAFETY:` aprovada pelo Ruan e registrada na Regra 0 do `AGENTS.md` (`RCQ-03`). Auditoria feita em leitura na `main` (230 arquivos `.rs` em `crates/`, 116.996 linhas de produção antes de `#[cfg(test)]`). Nota: o CI (`.github/workflows/ci.yml`) ainda não executa `cargo clippy` nem `cargo fmt --check`, e não há `[workspace.lints]` no `Cargo.toml`.
 
 ## Regras de Execução
 
