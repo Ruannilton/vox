@@ -446,9 +446,6 @@ where
     if has_world {
         input.voxel_rt.check_camera_cut(input.camera_position);
     }
-    if input.edit_job_count > 0 && gi_wavefront_active {
-        input.voxel_rt.invalidate_history();
-    }
 
     let sky_change_rate = input.surface_cache.update_sky_state(input.sky_state);
     if sky_change_rate >= 0.99 && input.surface_cache.did_reset_for_sky_jump() {
@@ -3949,7 +3946,7 @@ where
                         &push_constants,
                         rt.denoise_pipelines[0],
                         extent,
-                        false,
+                        true,
                     );
                 })),
                 false,
@@ -3988,7 +3985,7 @@ where
                         &push_constants,
                         rt.denoise_pipelines[1],
                         extent,
-                        false,
+                        true,
                     );
                 })),
                 false,

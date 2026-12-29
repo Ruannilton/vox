@@ -81,7 +81,6 @@ pub struct VoxApp {
     peak_loaded_chunks: u32,
     peak_visible_chunks: u32,
     peak_coarse_visible_chunks: u32,
-    last_applied_edits: u64,
     debug_light_mode: u32,
     torch_enabled: bool,
     last_hotbar_drop_slot: i32,
@@ -135,7 +134,6 @@ impl VoxApp {
             peak_loaded_chunks: 0,
             peak_visible_chunks: 0,
             peak_coarse_visible_chunks: 0,
-            last_applied_edits: 0,
             debug_light_mode: 0,
             torch_enabled: true,
             last_hotbar_drop_slot: -1,
@@ -395,7 +393,6 @@ impl VoxApp {
         self.config = new_config;
         self.active_streaming_signature = new_signature;
         self.last_snapshot = WorldSnapshotMeta::default();
-        self.last_applied_edits = 0;
         let camera_chunk = chunk_coordinate_from_world(self.ecs.render_pose().position.to_array());
         engine_state
             .voxel_engine
@@ -501,13 +498,6 @@ impl VoxApp {
             self.last_snapshot.slots_saved_total,
         );
 
-        let (applied_edits, _, _, _) = voxel_engine.edit_stats();
-        if applied_edits != self.last_applied_edits {
-            self.last_applied_edits = applied_edits;
-            voxel_rt.invalidate_history();
-            entity_light.invalidate();
-        }
-
         let acquire_start = Instant::now();
         let acquire = unsafe {
             gpu.swapchain_loader.acquire_next_image(
@@ -535,16 +525,42 @@ impl VoxApp {
             .update_gameplay_target(voxel_engine, voxel_gpu, self.frame_index as u32);
 
         let next_graphics_signal = self.total_frames + 1;
-        let edit_job_count = voxel_engine.edit_ring_write(
+        let edit_impact = voxel_engine.edit_ring_write(
             self.frame_index as u32,
             next_graphics_signal,
             voxel_gpu.edit_jobs.mapped_ptr as *mut EditChunkJob,
             voxel_gpu.voxel_edits.mapped_ptr as *mut u32,
         );
-        if edit_job_count > 0 && self.config.render_features.gi_surface_cache_active() {
-            engine_state
-                .voxel_surface_cache
-                .push_dirty_sphere(camera_position, 12.0, 2, 128);
+        let edit_job_count = edit_impact.job_count;
+        if edit_job_count > 0 {
+            if self.config.render_features.gi_surface_cache_active() {
+                let max_gi_distance = (self
+                    .config
+                    .render_features
+                    .effective_path_tracing_radius(&self.config)
+                    * (CHUNK_SIZE as u32)) as f32;
+                for (center, radius) in &edit_impact.dirty_spheres {
+                    let dx = center[0] - camera_position[0];
+                    let dy = center[1] - camera_position[1];
+                    let dz = center[2] - camera_position[2];
+                    let limit = max_gi_distance + *radius;
+                    if dx * dx + dy * dy + dz * dz <= limit * limit {
+                        engine_state
+                            .voxel_surface_cache
+                            .push_dirty_sphere(*center, *radius, 2, 128);
+                    }
+                }
+            }
+            let near_major_edit = edit_impact.major_edit_centers.iter().any(|center| {
+                let dx = center[0] - camera_position[0];
+                let dy = center[1] - camera_position[1];
+                let dz = center[2] - camera_position[2];
+                dx * dx + dy * dy + dz * dz <= 48.0 * 48.0
+            });
+            if near_major_edit {
+                voxel_rt.invalidate_history();
+                entity_light.invalidate();
+            }
         }
 
         let snapshot = voxel_engine.consume_snapshot(
