@@ -297,7 +297,8 @@ pub fn render_ores_tab(
                 Input::new(&app.ore_editor.biomes_input),
             )),
         cx,
-    );
+    )
+    .into_any_element();
 
     let shape_section = if let Some(ore) = &selected_ore {
         let dist_index = ORE_DISTRIBUTIONS
