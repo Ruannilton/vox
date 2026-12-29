@@ -639,7 +639,7 @@ Todos os buffers de `entity_light` (`light_state`, `light_instances`, `dynamic_e
 
 **CI (`.github/workflows/ci.yml`):** em cada PR (abertura e commits novos) e em cada push na `main`, que também aquece o cache do Cargo, um runner Windows do GitHub instala `slangc` e Odin nas versões fixadas no topo do arquivo, o Vulkan SDK (pelo `spirv-val`), o OpenGL por software da Mesa e o alvo `wasm32-unknown-unknown` e roda `vox build`, `cargo build --workspace`, `vox test --no-fail-fast` e os testes do comando `vox`. O runner não tem GPU: conferência de VUIDs, captura Tracy e o jogo aberto continuam no PC.
 
-`crates/vox-app/Cargo.toml` (`version = "0.1.N"`) é a fonte única da versão do motor (lida em tempo de compilação via `env!("CARGO_PKG_VERSION")`). O hook `tools/git-hooks/pre-commit`, ativado localmente por `git config core.hooksPath tools/git-hooks`, lê a versão atual nesse arquivo, incrementa `N`, atualiza a entrada `vulkan-engine` do `Cargo.lock` quando ele não tem mudanças pendentes, adiciona os dois ao commit e valida a documentação via `cargo doc --workspace --no-deps`.
+`crates/vox-app/VERSION` (`0.1.N`) é a fonte única da versão do motor (lida em tempo de compilação por `crates/vox-app/build.rs` via `env!("VOX_ENGINE_VERSION")`). O hook `tools/git-hooks/pre-commit`, ativado localmente por `git config core.hooksPath tools/git-hooks`, lê a versão atual nesse arquivo, incrementa `N` e o adiciona ao commit sem alterar `Cargo.toml`/`Cargo.lock` nem executar `cargo doc`.
 
 Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e suas subpastas (`log.txt`, `telemetry/`, `events/`, `tracy/`).
 

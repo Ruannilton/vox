@@ -32,7 +32,7 @@ O repositório é a única memória comum: o que ficar só no chat ou na memóri
 - **Trabalho alheio**: nunca executar `stash`, `reset`, `restore`, `clean`, troca de branch ou commit sobre mudanças não commitadas que você não fez.
 - **Ao parar ou passar adiante**: commitar as alterações da feature, marcar as tasks validadas, atualizar `## Estado` (próximo passo, bloqueios e achados que a outra ferramenta precisaria redescobrir) e enviar a branch ao GitHub com `git push` (onde o GitHub Actions valida build e testes). Sem o push, o Claude na nuvem não enxerga o trabalho.
 - **Onde registrar**: progresso em `tasks.md`; ideias e pendências em `docs/tracking/backlog.md`; decisões estruturais em ADR; regra permanente neste arquivo; procedimento reutilizável em `.agents/skills/`.
-- **Conflito de versão**: o hook incrementa a versão em `crates/vox-app/Cargo.toml` a cada commit (os demais crates ficam em `0.1.0` para não recompilar); ao integrar branches, manter a maior versão nesse arquivo e atualizar a versão correspondente no `Cargo.lock`.
+- **Conflito de versão**: o hook incrementa a versão em `crates/vox-app/VERSION` a cada commit (todos os `Cargo.toml` ficam em `0.1.0` e o `Cargo.lock` não é alterado); ao integrar branches, manter a maior versão em `crates/vox-app/VERSION`.
 
 ## Workflow
 Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo específico de cada ferramenta.
@@ -53,7 +53,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
   - Toda feature/etapa implementada deve ser instrumentada com zones Tracy (CPU e, quando aplicável, GPU) via crate oficial `tracy-client` (`--features tracy`, com `manual-lifetime` e `delayed-init` — nunca inicializar antes do Vulkan), além de paridade de memória (regra 14).
   - Todos os arquivos de debug, telemetria, gravações e capturas ficam em `./bin/debug/<version>/`, nas subpastas `tracy/`, `events/`, `telemetry/`, `journal/` e `log.txt` (`debug_paths.rs`).
   - Quando o usuário solicitar validação local de performance/Tracy ao finalizar uma implementação: rodar captura Tracy (via skill `vox-performance-analysis` / `vox perf`, ou `vox tracy` + `tools/tracy/tracy-capture.exe`), salvar em `bin/debug/<version>/tracy/<nome>.tracy`, validar `0 VUIDs` (incluindo `SYNCHRONIZATION_VALIDATION`) e `untracked_frees=0` (`--full-teardown` quando aplicável), e despachar um subagente coder (**modelo rápido**) para comparar a performance com a versão anterior.
-- **Commit**: ao fim de uma feature ou marco, realizar o commit referenciando o identificador na mensagem (`<slug> — ...` ou `<PREFIX>-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento em `crates/vox-app/Cargo.toml`.
+- **Commit**: ao fim de uma feature ou marco, realizar o commit referenciando o identificador na mensagem (`<slug> — ...` ou `<PREFIX>-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento em `crates/vox-app/VERSION`.
 
 ## Recursos, skills e documentação
 - **Stack Rust / Vulkan 1.4 da engine**: `ash` (Vulkan 1.4, `EXT_mesh_shader`, `EXT_memory_budget`; opcionais: `EXT_memory_priority`, `EXT_pageable_device_local_memory`), `ash-window`, `vk-mem`, `winit`, `raw-window-handle`, `bevy_ecs`, `rapier3d`, `glam`, `bytemuck`, `rspirv-reflect`, `egui`, `egui-winit`, `thiserror`, `tracing`, `tracing-subscriber`, `tracy-client` (feature `tracy`).
@@ -80,7 +80,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
   - `vox perf -OutputName <nome> [-BuildProfile dev|release] [-DisableValidation]`: captura headless (`run_perf_capture.ps1`); depois, `python .agents/skills/vox-performance-analysis/scripts/extract_tracy_data.py "<TRACE_PATH>"`.
   - `vox test [--tracy] [filtro ou opções do cargo test]`: `cargo test --workspace`.
   - `vox journal list|text|timeline|state <pasta> [filtros]`: converte para texto uma gravação feita com `vox run --journal`; `separate <pasta>` cria um arquivo por sujeito se o jogo não fechou normalmente (guia: `docs/obsidian/journal-de-estado.md`).
-  - `vox clean [--days <n>] [--all] [--yes]`: mostra o que sairia da `target` (versões antigas dos crates do Vox e caches incrementais sem uso há 7 dias) e pergunta antes de apagar. `--yes` só com autorização do Ruan.
+  - `vox clean [--days <n>] [--keep-incremental <n>] [--all] [--yes]`: mostra o que sairia da `target` (versões antigas dos crates do Vox e de dependências externas, e caches incrementais excedentes ou sem uso há 7 dias, mantendo 2 sessões por crate por padrão) e pergunta antes de apagar. `vox build`/`vox run` também executam essa limpeza leve automaticamente ao final. `--yes` só com autorização do Ruan.
   - `run`, `tracy` e `build` aceitam `--release` e `--shader-debug` (ou `VOX_SHADER_DEBUG=1`).
 - **Espaço em disco**: preferir `vox test <filtro>` a `cargo test -p <crate>`; `-p` muda as features das dependências e duplica artefatos na `target`.
 - **Suíte E2E Python**: `python tests/e2e_vs34/run_e2e.py`.
