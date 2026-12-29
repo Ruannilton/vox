@@ -607,8 +607,9 @@ mod tests {
 
     fn assert_spirv_val(spirv_bytes: &[u8]) {
         let temp_file = env::temp_dir().join(format!(
-            "vox_spirv_val_{}_{}.spv",
+            "vox_spirv_val_{}_{}_{:016x}.spv",
             std::process::id(),
+            LINK_SEQUENCE.fetch_add(1, Ordering::Relaxed),
             fnv1a_64(spirv_bytes)
         ));
         fs::write(&temp_file, spirv_bytes).expect("write temp spv");
