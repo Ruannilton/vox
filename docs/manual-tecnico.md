@@ -630,7 +630,8 @@ Todos os buffers de `entity_light` (`light_state`, `light_instances`, `dynamic_e
 
 - **Crate `crates/vox-framegraph/`:** `types.rs`, `builder.rs`, `compiler.rs`, `barriers.rs`, `executor.rs`, `transient_pool.rs`, `reflect.rs` (validação SPIR-V via `rspirv-reflect`, zero dependência de `vox-engine` ou `winit`), reutilizado entre frames via `FrameGraph::reset_for_frame` com nomes `Cow<'static, str>` e scratch buffers no `TransientResourcePool`.
 - **Gerenciador de Filas (`crates/vox-engine/src/vulkan/queues.rs`):** `GpuQueueManager` com `parking_lot::Mutex` dedicado por fila (`graphics`, `compute`, `transfer`).
-- **Ponte da Engine (`crates/vox-engine/src/render_graph_bridge.rs`):** orquestra todos os passes de mundo, culling two-phase, Hi-Z, iluminação/ReSTIR DI, RT/GI, composição e overlay `egui` (`crates/vox-ui/`), preservando os timestamps `VS-05` do `telemetry_*.csv`.
+- **Ponte da Engine (`crates/vox-engine/src/render_graph_bridge/`):** dividida em `mod.rs` e `commands.rs`, orquestra todos os passes de mundo, culling two-phase, Hi-Z, iluminação/ReSTIR DI, RT/GI, composição e overlay `egui` (`crates/vox-ui/`), preservando os timestamps `VS-05` do `telemetry_*.csv`.
+- **Qualidade e Lints Rust (`rust-code-quality`):** `[workspace.lints]` no `Cargo.toml` raiz (`unreachable_pub`, `unsafe_op_in_unsafe_fn`, `clippy::all`), herdado pelos 13 crates de `crates/`, com `rustfmt.toml` (`newline_style = "Native"`), `clippy.toml` e validações de `cargo fmt --check` e `cargo clippy --workspace --all-targets` no CI.
 - **Vulkan 1.4 Nativo (`Push Descriptors` + `BDA`):** `VK_KHR_buffer_device_address` e `vkCmdPushDescriptorSet` alimentam Set 1 e `hizPipelineLayout`.
 
 ## 12. Versionamento e saídas de debug

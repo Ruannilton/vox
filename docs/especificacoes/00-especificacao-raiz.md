@@ -26,6 +26,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
   - `tools/vox2vmesh/` (C++ + `meshoptimizer` + `vmesh_inspect.odin` — `.vox` → `.vmesh` v3).
   - `tools/tracy/` (`tracy-capture.exe`, `tracy-csvexport.exe`, `tracy-profiler.exe`).
   - `tools/sim/` e `tests/e2e_vs34/` (Python — simuladores e suíte E2E Tiers 1–4).
+- **Governança de qualidade Rust (`rust-code-quality`)**: `[workspace.lints]` em `Cargo.toml` (`unreachable_pub`, `unsafe_op_in_unsafe_fn`, `clippy::all`, `dbg_macro`, `todo`) herdado pelos 13 crates em `crates/`, `rustfmt.toml` (`newline_style = "Native"`), `clippy.toml`, comentários `// SAFETY:` obrigatórios em blocos/impls `unsafe`, erros tipados `EngineInitError` (`vox-app`) e `VoxelGpuError` (`vox-engine`), `#[must_use]` e `debug_assert!` em handles SSA do `vox-framegraph`, `SdkCell<T>` com guarda atômica `AtomicBool` em `vox-mod-sdk`, canais `mpsc` com backpressure (`sync_channel` + `try_send`) e etapas `cargo fmt --check` + `cargo clippy --workspace --all-targets` no CI.
 
 ---
 
