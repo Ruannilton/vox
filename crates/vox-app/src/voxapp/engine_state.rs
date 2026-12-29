@@ -14,7 +14,7 @@ use vox_engine::telemetry::Telemetry;
 use vox_engine::voxel_assets::VoxelAssets;
 use vox_engine::voxel_engine::VoxelEngine;
 use vox_engine::voxel_entity_light::VoxelEntityLight;
-use vox_engine::voxel_gpu::VoxelGpu;
+use vox_engine::voxel_gpu::{VoxelGpu, VoxelGpuError};
 use vox_engine::voxel_hiz::VoxelHiZ;
 use vox_engine::voxel_rt::VoxelRt;
 use vox_engine::voxel_sky_exposure::VoxelSkyExposure;
@@ -29,6 +29,32 @@ use winit::window::Window;
 use crate::ENGINE_VERSION;
 use crate::voxapp::VoxApp;
 use crate::voxapp::utils::effective_pack_path;
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum EngineInitError {
+    #[error("falha ao criar janela: {0}")]
+    Window(#[from] winit::error::OsError),
+    #[error("falha ao inicializar Vulkan: {0}")]
+    Vulkan(#[from] vox_engine::vulkan::VulkanError),
+    #[error("configuracao invalida: {0}")]
+    Config(#[from] vox_engine::config::ConfigError),
+    #[error("falha ao carregar assets: {0}")]
+    Assets(#[from] vox_engine::voxel_assets::AssetsError),
+    #[error("falha ao inicializar VoxelGpu: {0}")]
+    VoxelGpu(#[from] VoxelGpuError),
+    #[error("falha Vulkan em {stage}: {source}")]
+    VulkanStage {
+        stage: &'static str,
+        #[source]
+        source: vk::Result,
+    },
+    #[error("falha ao inicializar UI: {0}")]
+    Ui(#[from] vox_ui::UiError),
+    #[error("falha ao carregar bundle de UI: {0}")]
+    UiBundle(#[from] vox_ui::UiSchemaError),
+    #[error("falha ao carregar mundo salvo: {0}")]
+    WorldLoad(#[from] vox_engine::world_save::WorldLoadError),
+}
 
 pub(crate) struct EngineState {
     pub(crate) window: Window,
@@ -54,10 +80,10 @@ pub(crate) struct EngineState {
 }
 
 impl EngineState {
-    pub fn new(
+    pub(super) fn new(
         vox_app: &mut VoxApp,
         event_loop: &ActiveEventLoop,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    ) -> Result<Self, EngineInitError> {
         let window = Self::init_window(event_loop)?;
 
         let gpu = Self::init_gpu(&window, &vox_app.config, &vox_app.cli, event_loop)?;
@@ -73,7 +99,7 @@ impl EngineState {
         vox_app.config = Self::fit_config_to_memory(&gpu, &vox_app.config, event_loop)?;
         vox_app.active_streaming_signature = vox_app.config.streaming_pool_signature();
 
-        let gpu_crash_dump = Self::init_gpu_crash_dump(&gpu)?;
+        let gpu_crash_dump = Self::init_gpu_crash_dump(&gpu);
 
         let swapchain = Self::init_swapchain(&window, &gpu, event_loop)?;
 
@@ -194,10 +220,15 @@ impl EngineState {
             &vox_app.config,
             &voxel_assets,
             has_saved_world,
-        )?;
+        );
 
         #[cfg(debug_assertions)]
-        let vram_capture = VramCapture::create(&gpu, gpu.frames.len() as u32)?;
+        let vram_capture = VramCapture::create(&gpu, gpu.frames.len() as u32).map_err(|source| {
+            EngineInitError::VulkanStage {
+                stage: "VramCapture",
+                source,
+            }
+        })?;
 
         Ok(Self {
             window,
@@ -223,7 +254,7 @@ impl EngineState {
         })
     }
 
-    fn init_window(event_loop: &ActiveEventLoop) -> Result<Window, Box<dyn std::error::Error>> {
+    fn init_window(event_loop: &ActiveEventLoop) -> Result<Window, EngineInitError> {
         let attributes = Window::default_attributes()
             .with_title(format!("Vox Engine {}", ENGINE_VERSION))
             .with_inner_size(LogicalSize::new(1280u32, 720u32));
@@ -244,7 +275,7 @@ impl EngineState {
         config: &Config,
         cli: &CliOptions,
         event_loop: &ActiveEventLoop,
-    ) -> Result<Arc<GpuContext>, Box<dyn std::error::Error>> {
+    ) -> Result<Arc<GpuContext>, EngineInitError> {
         let gpu = match GpuContext::create(
             window,
             config.frames_in_flight,
@@ -304,7 +335,7 @@ impl EngineState {
         gpu: &GpuContext,
         config: &Config,
         event_loop: &ActiveEventLoop,
-    ) -> Result<Config, Box<dyn std::error::Error>> {
+    ) -> Result<Config, EngineInitError> {
         match config.fit_to_memory_budget(gpu.device_local_budget_bytes()) {
             Ok(fitted) => Ok(fitted),
             Err(err) => {
@@ -319,7 +350,7 @@ impl EngineState {
         window: &Window,
         gpu: &Arc<GpuContext>,
         event_loop: &ActiveEventLoop,
-    ) -> Result<SwapchainState, Box<dyn std::error::Error>> {
+    ) -> Result<SwapchainState, EngineInitError> {
         let size = window.inner_size();
 
         let swapchain = match SwapchainState::create(gpu, size.width.max(1), size.height.max(1)) {
@@ -340,7 +371,7 @@ impl EngineState {
         swapchain_format: Format,
         event_loop: &ActiveEventLoop,
         assets: &VoxelAssets,
-    ) -> Result<VoxelGpu, Box<dyn std::error::Error>> {
+    ) -> Result<VoxelGpu, EngineInitError> {
         let voxel_gpu = match VoxelGpu::create(gpu, config, assets, swapchain_format, shader_dir) {
             Ok(voxel_gpu) => voxel_gpu,
             Err(err) => {
@@ -359,7 +390,7 @@ impl EngineState {
         shader_dir: &PathBuf,
         extent: vk::Extent2D,
         event_loop: &ActiveEventLoop,
-    ) -> Result<VoxelHiZ, Box<dyn std::error::Error>> {
+    ) -> Result<VoxelHiZ, EngineInitError> {
         let voxel_hiz = match VoxelHiZ::create(
             gpu,
             config,
@@ -368,10 +399,13 @@ impl EngineState {
             extent,
         ) {
             Ok(hiz) => hiz,
-            Err(err) => {
-                error!("Falha ao inicializar VoxelHiZ: {}", err);
+            Err(source) => {
+                error!("Falha ao inicializar VoxelHiZ: {}", source);
                 event_loop.exit();
-                return Err(err.into());
+                return Err(EngineInitError::VulkanStage {
+                    stage: "VoxelHiZ",
+                    source,
+                });
             }
         };
         Ok(voxel_hiz)
@@ -383,7 +417,7 @@ impl EngineState {
         shader_dir: &PathBuf,
         extent: vk::Extent2D,
         event_loop: &ActiveEventLoop,
-    ) -> Result<VoxelEntityLight, Box<dyn std::error::Error>> {
+    ) -> Result<VoxelEntityLight, EngineInitError> {
         let entity_light = match VoxelEntityLight::create(
             gpu,
             config,
@@ -392,10 +426,13 @@ impl EngineState {
             extent,
         ) {
             Ok(light) => light,
-            Err(err) => {
-                error!("Falha ao inicializar VoxelEntityLight: {}", err);
+            Err(source) => {
+                error!("Falha ao inicializar VoxelEntityLight: {}", source);
                 event_loop.exit();
-                return Err(err.into());
+                return Err(EngineInitError::VulkanStage {
+                    stage: "VoxelEntityLight",
+                    source,
+                });
             }
         };
         Ok(entity_light)
@@ -407,7 +444,7 @@ impl EngineState {
         extent: vk::Extent2D,
         allocate_gi_buffers: bool,
         event_loop: &ActiveEventLoop,
-    ) -> Result<VoxelRt, Box<dyn std::error::Error>> {
+    ) -> Result<VoxelRt, EngineInitError> {
         let voxel_rt = match VoxelRt::create(
             gpu,
             shader_dir,
@@ -416,10 +453,13 @@ impl EngineState {
             allocate_gi_buffers,
         ) {
             Ok(rt) => rt,
-            Err(err) => {
-                error!("Falha ao inicializar VoxelRt: {}", err);
+            Err(source) => {
+                error!("Falha ao inicializar VoxelRt: {}", source);
                 event_loop.exit();
-                return Err(err.into());
+                return Err(EngineInitError::VulkanStage {
+                    stage: "VoxelRt",
+                    source,
+                });
             }
         };
         Ok(voxel_rt)
@@ -431,7 +471,7 @@ impl EngineState {
         frames_in_flight: u32,
         allocate_buffers: bool,
         event_loop: &ActiveEventLoop,
-    ) -> Result<VoxelSurfaceCache, Box<dyn std::error::Error>> {
+    ) -> Result<VoxelSurfaceCache, EngineInitError> {
         let surface_cache = match VoxelSurfaceCache::create(
             gpu,
             shader_dir,
@@ -440,10 +480,13 @@ impl EngineState {
             allocate_buffers,
         ) {
             Ok(cache) => cache,
-            Err(err) => {
-                error!("Falha ao inicializar VoxelSurfaceCache: {}", err);
+            Err(source) => {
+                error!("Falha ao inicializar VoxelSurfaceCache: {}", source);
                 event_loop.exit();
-                return Err(err.into());
+                return Err(EngineInitError::VulkanStage {
+                    stage: "VoxelSurfaceCache",
+                    source,
+                });
             }
         };
         Ok(surface_cache)
@@ -454,7 +497,7 @@ impl EngineState {
         shader_dir: &PathBuf,
         allocate_volume: bool,
         event_loop: &ActiveEventLoop,
-    ) -> Result<VoxelSkyExposure, Box<dyn std::error::Error>> {
+    ) -> Result<VoxelSkyExposure, EngineInitError> {
         match VoxelSkyExposure::create(
             gpu,
             shader_dir,
@@ -462,10 +505,13 @@ impl EngineState {
             allocate_volume,
         ) {
             Ok(sky_exposure) => Ok(sky_exposure),
-            Err(err) => {
-                error!("Falha ao inicializar VoxelSkyExposure: {}", err);
+            Err(source) => {
+                error!("Falha ao inicializar VoxelSkyExposure: {}", source);
                 event_loop.exit();
-                Err(err.into())
+                Err(EngineInitError::VulkanStage {
+                    stage: "VoxelSkyExposure",
+                    source,
+                })
             }
         }
     }
@@ -476,13 +522,16 @@ impl EngineState {
         config: &Config,
         assets: &VoxelAssets,
         event_loop: &ActiveEventLoop,
-    ) -> Result<WorldAtmosphere, Box<dyn std::error::Error>> {
+    ) -> Result<WorldAtmosphere, EngineInitError> {
         match WorldAtmosphere::create(gpu, shader_dir, config, assets) {
             Ok(atmosphere) => Ok(atmosphere),
-            Err(err) => {
-                error!("Falha ao inicializar WorldAtmosphere: {}", err);
+            Err(source) => {
+                error!("Falha ao inicializar WorldAtmosphere: {}", source);
                 event_loop.exit();
-                Err(err.into())
+                Err(EngineInitError::VulkanStage {
+                    stage: "WorldAtmosphere",
+                    source,
+                })
             }
         }
     }
@@ -492,7 +541,7 @@ impl EngineState {
         config: &Config,
         telemetry_dir: PathBuf,
         event_loop: &ActiveEventLoop,
-    ) -> Result<Telemetry, Box<dyn std::error::Error>> {
+    ) -> Result<Telemetry, EngineInitError> {
         let telemetry = match Telemetry::create(
             gpu,
             config.frames_in_flight,
@@ -500,31 +549,36 @@ impl EngineState {
             config.telemetry_hardware_counters,
         ) {
             Ok(telemetry) => telemetry,
-            Err(err) => {
-                error!("Falha ao inicializar Telemetry: {}", err);
+            Err(source) => {
+                error!("Falha ao inicializar Telemetry: {}", source);
                 event_loop.exit();
-                return Err(err.into());
+                return Err(EngineInitError::VulkanStage {
+                    stage: "Telemetry",
+                    source,
+                });
             }
         };
         Ok(telemetry)
     }
 
-    fn init_gpu_crash_dump(gpu: &GpuContext) -> Result<GpuCrashDump, Box<dyn std::error::Error>> {
-        let gpu_crash_dump = GpuCrashDump::new(gpu);
-        Ok(gpu_crash_dump)
+    fn init_gpu_crash_dump(gpu: &GpuContext) -> GpuCrashDump {
+        GpuCrashDump::new(gpu)
     }
 
     fn init_render_targets(
         gpu: &GpuContext,
         extent: vk::Extent2D,
         event_loop: &ActiveEventLoop,
-    ) -> Result<RenderTargets, Box<dyn std::error::Error>> {
+    ) -> Result<RenderTargets, EngineInitError> {
         match RenderTargets::create(gpu, gpu.frames[0].command_buffer, extent) {
             Ok(targets) => Ok(targets),
-            Err(err) => {
-                error!("Falha ao criar RenderTargets: {}", err);
+            Err(source) => {
+                error!("Falha ao criar RenderTargets: {}", source);
                 event_loop.exit();
-                Err(err.into())
+                Err(EngineInitError::VulkanStage {
+                    stage: "RenderTargets",
+                    source,
+                })
             }
         }
     }
@@ -537,7 +591,7 @@ impl EngineState {
         config: &Config,
         ui_spirv: &Vec<u8>,
         icon_array_view: vk::ImageView,
-    ) -> Result<UiSystem, Box<dyn std::error::Error>> {
+    ) -> Result<UiSystem, EngineInitError> {
         let ui_system = {
             let allocator_guard = gpu.allocator.lock();
             let allocator = allocator_guard.as_ref().expect("allocator ativo");
@@ -574,17 +628,15 @@ impl EngineState {
         config: &Config,
         assets: &VoxelAssets,
         has_saved_world: bool,
-    ) -> Result<VoxelEngine, Box<dyn std::error::Error>> {
-        let voxel_engine =
-            VoxelEngine::start(Arc::clone(gpu), voxel_gpu, config, assets, has_saved_world);
-        Ok(voxel_engine)
+    ) -> VoxelEngine {
+        VoxelEngine::start(Arc::clone(gpu), voxel_gpu, config, assets, has_saved_world)
     }
 
     fn init_world_session(
         vox_app: &mut VoxApp,
         assets: &VoxelAssets,
         event_loop: &ActiveEventLoop,
-    ) -> Result<bool, Box<dyn std::error::Error>> {
+    ) -> Result<bool, EngineInitError> {
         let Some(loaded_world) = vox_app.loaded_world.take() else {
             return Ok(false);
         };
@@ -607,7 +659,7 @@ impl EngineState {
         config: &Config,
         cli: &CliOptions,
         event_loop: &ActiveEventLoop,
-    ) -> Result<VoxelAssets, Box<dyn std::error::Error>> {
+    ) -> Result<VoxelAssets, EngineInitError> {
         let pack_path = effective_pack_path(config, cli);
 
         let assets = match VoxelAssets::load(&pack_path) {

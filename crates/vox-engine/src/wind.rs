@@ -76,7 +76,7 @@ pub(crate) struct CloudDrift {
 
 #[repr(C)]
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct WindSource {
+pub(crate) struct WindSource {
     pub direction: [f32; 3],
     pub range: f32,
     pub radius: f32,
@@ -87,7 +87,7 @@ pub struct WindSource {
 
 #[repr(C)]
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct WindResistance {
+pub(crate) struct WindResistance {
     pub resistance: f32,
 }
 

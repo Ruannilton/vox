@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::SyncSender;
 
 use vox_save::{REGION_CHUNK_SPAN, region_of_chunk};
 use vox_vpack::MAX_WFC_EXTENT_XZ;
@@ -29,10 +29,10 @@ pub(crate) enum RegionCommand {
     },
     Extract {
         region: RegionCoordinate,
-        reply: Sender<VoxelCapture>,
+        reply: SyncSender<VoxelCapture>,
     },
     Capture {
-        reply: Sender<VoxelCapture>,
+        reply: SyncSender<VoxelCapture>,
     },
 }
 

@@ -541,7 +541,7 @@ fn build_taffy_tree<'a>(
         source, item_alias, ..
     } = &node.def.kind
         && let Some(template) = &node.list_template
-        && let Some(rows) = store.get_list(source)
+        && let Some(rows) = store.list(source)
     {
         for row in rows {
             if let Some(child_id) = build_taffy_tree(
@@ -913,14 +913,15 @@ fn paint_entry(
             let span = (max_value - min_value).max(1e-6);
             let target_ratio = ((current_value - min_value) / span).clamp(0.0, 1.0) as f32;
             let smoothed = if let Some(transition) = &entry.compiled.def.transitions {
-                let prev = progress_cache
-                    .get(&entry.compiled.key)
-                    .copied()
-                    .unwrap_or(target_ratio);
                 let speed = (delta_seconds * 1000.0 / transition.duration_ms.max(1.0)).clamp(0.0, 1.0);
-                let next = prev + (target_ratio - prev) * speed;
-                progress_cache.insert(entry.compiled.key.clone(), next);
-                next
+                if let Some(cached) = progress_cache.get_mut(&entry.compiled.key) {
+                    let next = *cached + (target_ratio - *cached) * speed;
+                    *cached = next;
+                    next
+                } else {
+                    progress_cache.insert(entry.compiled.key.clone(), target_ratio);
+                    target_ratio
+                }
             } else {
                 target_ratio
             };

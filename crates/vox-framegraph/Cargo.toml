@@ -13,3 +13,6 @@ ash.workspace = true
 vk-mem.workspace = true
 rspirv-reflect.workspace = true
 thiserror.workspace = true
+
+[lints]
+workspace = true

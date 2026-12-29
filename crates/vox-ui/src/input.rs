@@ -56,7 +56,7 @@ impl UiInputState {
                 self.cursor_pos = [position.x as f32 / scale, position.y as f32 / scale];
                 self.hovered_node = find_top_hit(hit_targets, self.cursor_pos, false)
                     .map(|target| target.node_key.clone());
-                if let Some(slider_key) = self.active_slider.clone()
+                if let Some(slider_key) = self.active_slider.as_deref()
                     && let Some(target) = hit_targets
                         .iter()
                         .find(|item| item.node_key == slider_key)
@@ -192,7 +192,7 @@ impl UiInputState {
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed =>
             {
-                let Some(focused_key) = self.focused_node.clone() else {
+                let Some(focused_key) = self.focused_node.as_deref() else {
                     return false;
                 };
                 let Some(target) = hit_targets.iter().find(|item| item.node_key == focused_key)
@@ -235,10 +235,9 @@ impl UiInputState {
                         {
                             let buf = self.text_buffers.entry(value_key.clone()).or_default();
                             buf.pop();
-                            let value = buf.clone();
                             self.pending_actions.push(UiAction::SetState {
                                 key: value_key.clone(),
-                                value: serde_json::json!(value),
+                                value: serde_json::json!(&*buf),
                             });
                             if let Some(action_def) = on_change {
                                 self.emit_action_def(

@@ -70,56 +70,82 @@ impl MobAttackQueue {
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+type UtilityAiReadTuple = (
+    Option<&'static MobHerbivoreAi>,
+    Option<&'static MobDiet>,
+    Option<&'static MobFear>,
+    Option<&'static MobPerception>,
+    Option<&'static MobGroundLocomotion>,
+    Option<&'static MobMovementConfig>,
+    Option<&'static MobSenses>,
+    Option<&'static MobLifecycle>,
+    Option<&'static MobHerd>,
+    Option<&'static MobHome>,
+    Option<&'static MobAquaticLocomotion>,
+);
+
+type UtilityAiOptMutTuple = (
+    Option<&'static mut MobBrainOverride>,
+    Option<&'static mut MobPredation>,
+    Option<&'static mut MobNeeds>,
+    Option<&'static mut MobActionMemory>,
+);
+
+type UtilityAiMutTuple = (
+    &'static mut MobLocomotion,
+    &'static mut MobVitals,
+    &'static mut MobBrainState,
+    &'static mut MobNavigation,
+    &'static mut MobAnimationIntent,
+);
+
+type UtilityAiMobQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static MobSpeciesId,
+        &'static Transform,
+        UtilityAiReadTuple,
+        UtilityAiOptMutTuple,
+        UtilityAiMutTuple,
+    ),
+    Without<MobDying>,
+>;
+
+#[derive(bevy_ecs::system::SystemParam)]
+pub(crate) struct UtilityAiResources<'w> {
+    clock: Res<'w, SimulationClock>,
+    world_clock: Option<Res<'w, WorldClock>>,
+    catalog: Res<'w, MobSpeciesCatalog>,
+    mirror_handle: Option<Res<'w, MirrorHandle>>,
+    fluid_handle: Option<Res<'w, FluidHandle>>,
+    block_tags: Option<Res<'w, BlockTagLookup>>,
+    reservations: ResMut<'w, VoxelReservationTable>,
+    path_queue: ResMut<'w, MobPathfinderQueue>,
+    pending_world: ResMut<'w, PendingWorldCommands>,
+    attacks: ResMut<'w, MobAttackQueue>,
+}
+
 pub(crate) fn mob_utility_ai_system(
     mut budget_cursor: Local<usize>,
-    clock: Res<SimulationClock>,
-    world_clock: Option<Res<WorldClock>>,
-    catalog: Res<MobSpeciesCatalog>,
-    mirror_handle: Option<Res<MirrorHandle>>,
-    fluid_handle: Option<Res<FluidHandle>>,
-    block_tags: Option<Res<BlockTagLookup>>,
-    mut reservations: ResMut<VoxelReservationTable>,
-    mut path_queue: ResMut<MobPathfinderQueue>,
-    mut pending_world: ResMut<PendingWorldCommands>,
-    mut attacks: ResMut<MobAttackQueue>,
+    resources: UtilityAiResources<'_>,
     player_query: Query<(Entity, &Transform), With<PlayerTag>>,
     position_query: Query<(&Transform, Has<MobDying>)>,
-    mut mob_query: Query<
-        (
-            Entity,
-            &MobSpeciesId,
-            &Transform,
-            (
-                Option<&MobHerbivoreAi>,
-                Option<&MobDiet>,
-                Option<&MobFear>,
-                Option<&MobPerception>,
-                Option<&MobGroundLocomotion>,
-                Option<&MobMovementConfig>,
-                Option<&MobSenses>,
-                Option<&MobLifecycle>,
-                Option<&MobHerd>,
-                Option<&MobHome>,
-                Option<&MobAquaticLocomotion>,
-            ),
-            (
-                Option<&mut MobBrainOverride>,
-                Option<&mut MobPredation>,
-                Option<&mut MobNeeds>,
-                Option<&mut MobActionMemory>,
-            ),
-            (
-                &mut MobLocomotion,
-                &mut MobVitals,
-                &mut MobBrainState,
-                &mut MobNavigation,
-                &mut MobAnimationIntent,
-            ),
-        ),
-        Without<MobDying>,
-    >,
+    mut mob_query: UtilityAiMobQuery<'_, '_>,
 ) {
+    let UtilityAiResources {
+        clock,
+        world_clock,
+        catalog,
+        mirror_handle,
+        fluid_handle,
+        block_tags,
+        mut reservations,
+        mut path_queue,
+        mut pending_world,
+        mut attacks,
+    } = resources;
     let _zone = vox_tracy::zone_span("mob_utility_ai");
     reservations.prune_expired(clock.tick);
     let Some(mirror_handle) = mirror_handle else {
@@ -439,21 +465,24 @@ pub(crate) fn mob_utility_ai_system(
     }
 }
 
-#[allow(clippy::type_complexity)]
+type AttackResolutionMobQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static MobSpeciesId,
+        &'static Transform,
+        &'static mut MobVitals,
+        Option<&'static mut MobLifecycle>,
+        Option<&'static mut MobActionMemory>,
+    ),
+    Without<MobDying>,
+>;
+
 pub(crate) fn mob_attack_resolution_system(
     clock: Res<SimulationClock>,
     mut attacks: ResMut<MobAttackQueue>,
     mut message_bus: Option<ResMut<DynamicMessageBus>>,
-    mut mob_query: Query<
-        (
-            &MobSpeciesId,
-            &Transform,
-            &mut MobVitals,
-            Option<&mut MobLifecycle>,
-            Option<&mut MobActionMemory>,
-        ),
-        Without<MobDying>,
-    >,
+    mut mob_query: AttackResolutionMobQuery<'_, '_>,
 ) {
     if attacks.attacks.is_empty() {
         return;

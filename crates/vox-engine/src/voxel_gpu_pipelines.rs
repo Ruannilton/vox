@@ -463,12 +463,7 @@ pub(crate) fn create_composite_pipeline(
         .dynamic_state(&dynamic_state)
         .layout(gpu.graphics_pipeline_layout);
 
-    let pipelines = unsafe {
-        gpu.device
-            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
-            .map_err(|(_, err)| err)?
-    };
-    Ok(pipelines[0])
+    create_graphics_pipeline(gpu, &pipeline_info)
 }
 
 pub(crate) fn create_shader_module_from_bytes(
@@ -493,9 +488,21 @@ pub(crate) fn load_shader_module(
     device: &ash::Device,
     path: &Path,
 ) -> ash::prelude::VkResult<vk::ShaderModule> {
-    let bytes = fs::read(path)
-        .unwrap_or_else(|err| panic!("falha ao ler shader SPIR-V '{}': {}", path.display(), err));
-    assert_eq!(bytes.len() % 4, 0, "SPIR-V invalido em {}", path.display());
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            tracing::error!("falha ao ler shader SPIR-V '{}': {}", path.display(), err);
+            return Err(vk::Result::ERROR_INITIALIZATION_FAILED);
+        }
+    };
+    if !bytes.len().is_multiple_of(4) {
+        tracing::error!(
+            "SPIR-V invalido (tamanho {} nao multiplo de 4) em '{}'",
+            bytes.len(),
+            path.display()
+        );
+        return Err(vk::Result::ERROR_INITIALIZATION_FAILED);
+    }
     let words: Vec<u32> = bytes
         .as_chunks::<4>()
         .0
@@ -596,12 +603,7 @@ fn create_mob_mesh_pipeline(
         .color_blend_state(&color_blend)
         .dynamic_state(&dynamic_state)
         .layout(layout);
-    let pipelines = unsafe {
-        gpu.device
-            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
-            .map_err(|(_, err)| err)?
-    };
-    Ok(pipelines[0])
+    create_graphics_pipeline(gpu, &pipeline_info)
 }
 
 fn create_mob_proxy_pipeline(
@@ -658,12 +660,7 @@ fn create_mob_proxy_pipeline(
         .color_blend_state(&color_blend)
         .dynamic_state(&dynamic_state)
         .layout(layout);
-    let pipelines = unsafe {
-        gpu.device
-            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
-            .map_err(|(_, err)| err)?
-    };
-    Ok(pipelines[0])
+    create_graphics_pipeline(gpu, &pipeline_info)
 }
 
 fn create_mesh_pipeline(
@@ -742,12 +739,7 @@ fn create_mesh_pipeline(
         .dynamic_state(&dynamic_state)
         .layout(gpu.graphics_pipeline_layout);
 
-    let pipelines = unsafe {
-        gpu.device
-            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
-            .map_err(|(_, err)| err)?
-    };
-    Ok(pipelines[0])
+    create_graphics_pipeline(gpu, &pipeline_info)
 }
 
 fn create_subvoxel_opaque_pipeline(
@@ -815,12 +807,7 @@ fn create_subvoxel_opaque_pipeline(
         .color_blend_state(&color_blend)
         .dynamic_state(&dynamic_state)
         .layout(gpu.graphics_pipeline_layout);
-    let pipelines = unsafe {
-        gpu.device
-            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
-            .map_err(|(_, err)| err)?
-    };
-    Ok(pipelines[0])
+    create_graphics_pipeline(gpu, &pipeline_info)
 }
 
 fn create_subvoxel_translucent_pipeline(
@@ -899,12 +886,7 @@ fn create_subvoxel_translucent_pipeline(
         .color_blend_state(&color_blend)
         .dynamic_state(&dynamic_state)
         .layout(gpu.graphics_pipeline_layout);
-    let pipelines = unsafe {
-        gpu.device
-            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
-            .map_err(|(_, err)| err)?
-    };
-    Ok(pipelines[0])
+    create_graphics_pipeline(gpu, &pipeline_info)
 }
 
 fn create_translucent_mesh_pipeline(
@@ -997,12 +979,7 @@ fn create_translucent_mesh_pipeline(
         .dynamic_state(&dynamic_state)
         .layout(gpu.graphics_pipeline_layout);
 
-    let pipelines = unsafe {
-        gpu.device
-            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
-            .map_err(|(_, err)| err)?
-    };
-    Ok(pipelines[0])
+    create_graphics_pipeline(gpu, &pipeline_info)
 }
 
 fn create_and_update_descriptor_set(
@@ -1233,10 +1210,19 @@ pub(crate) fn create_wboit_mesh_pipeline(
         .color_blend_state(&color_blend)
         .dynamic_state(&dynamic_state)
         .layout(gpu.graphics_pipeline_layout);
+    create_graphics_pipeline(gpu, &pipeline_info)
+}
+
+fn create_graphics_pipeline(
+    gpu: &GpuContext,
+    create_info: &vk::GraphicsPipelineCreateInfo,
+) -> ash::prelude::VkResult<vk::Pipeline> {
+    let infos = [*create_info];
+    // SAFETY: O chamador garante que todos os shaders, layouts e descritores referenciados em `create_info` sao validos durante a criacao.
     let pipelines = unsafe {
         gpu.device
-            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
-            .map_err(|(_, err)| err)?
+            .create_graphics_pipelines(gpu.pipeline_cache.handle, &infos, None)
+            .map_err(|(_, error)| error)?
     };
     Ok(pipelines[0])
 }

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -89,10 +89,10 @@ pub(crate) enum FluidCommand {
     RestoreRegion(RestoredFluidRegion),
     ExtractRegion {
         region: RegionCoordinate,
-        reply: Sender<FluidCapture>,
+        reply: SyncSender<FluidCapture>,
     },
     Capture {
-        reply: Sender<FluidCapture>,
+        reply: SyncSender<FluidCapture>,
     },
 }
 
@@ -305,7 +305,7 @@ impl FluidBridge {
         &self,
         region: RegionCoordinate,
     ) -> Receiver<FluidCapture> {
-        let (reply, receiver) = mpsc::channel();
+        let (reply, receiver) = mpsc::sync_channel(1);
         self.commands
             .lock()
             .push_back(FluidCommand::ExtractRegion { region, reply });
@@ -314,7 +314,7 @@ impl FluidBridge {
     }
 
     pub(crate) fn request_capture(&self) -> Receiver<FluidCapture> {
-        let (reply, receiver) = mpsc::channel();
+        let (reply, receiver) = mpsc::sync_channel(1);
         self.commands
             .lock()
             .push_back(FluidCommand::Capture { reply });

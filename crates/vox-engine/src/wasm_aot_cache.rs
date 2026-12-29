@@ -23,8 +23,9 @@ pub fn load_or_compile_module(
     if let Ok(raw) = fs::read(&cache_path)
         && raw.len() > 8
         && raw[0..4] == AOT_MAGIC
+        && let Some(crc_bytes) = raw.get(4..8).and_then(|slice| <[u8; 4]>::try_from(slice).ok())
     {
-        let expected_crc = u32::from_le_bytes(raw[4..8].try_into().unwrap());
+        let expected_crc = u32::from_le_bytes(crc_bytes);
         let payload = &raw[8..];
         let actual_crc = crc32fast_hash(payload);
         if actual_crc == expected_crc {

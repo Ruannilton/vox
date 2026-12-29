@@ -473,7 +473,9 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         });
     }
 
-    let declared_version = u32::from_le_bytes(raw_bytes[4..8].try_into().unwrap());
+    let declared_version = read_u32_le_at(raw_bytes, 4).ok_or(VpackError::TruncatedHeader {
+        expected: VPACK_HEADER_BYTES,
+    })?;
     let (
         header_bytes,
         section_count,
@@ -945,7 +947,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     })
 }
 
-pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
+fn validate_vpack_header_and_crc(raw_bytes: &[u8]) -> Result<(VpackHeader, u64, u64), VpackError> {
     let header = decode_vpack_header(raw_bytes)?;
 
     if header.magic != VPCK_MAGIC {
@@ -1016,6 +1018,14 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         });
     }
 
+    Ok((header, biome_globals_bytes, biome_record_bytes))
+}
+
+fn validate_vpack_section_sizes(
+    header: &VpackHeader,
+    biome_globals_bytes: u64,
+    biome_record_bytes: u64,
+) -> Result<(), VpackError> {
     for (section_index, section_info) in header.sections.iter().enumerate() {
         if !range_within_bounds(section_info.offset, section_info.size, header.total_size) {
             return Err(VpackError::SectionOutOfBounds { section_index });
@@ -1023,111 +1033,118 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     }
 
     if !validate_section_size(
-        &header,
+        header,
         VpackSectionId::BlockRegistry,
         header.block_count as u64 * size_of::<BlockDefinition>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::BlockPhysics,
         header.block_count as u64 * size_of::<PhysicsDefinition>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::MeshTemplates,
         header.template_count as u64 * size_of::<MeshTemplate>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::HeavyTemplates,
         header.heavy_template_count as u64 * size_of::<HeavyTemplate>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::TemplateMeshlets,
         header.meshlet_count as u64 * size_of::<TemplateMeshlet>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::TemplateVertices,
         header.vertex_count as u64 * size_of::<[f32; 4]>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::TemplateColors,
         header.vertex_count as u64 * size_of::<u32>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::TemplateTriangles,
         header.triangle_count as u64 * size_of::<u32>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::TemplateUvs,
         header.uv_count as u64 * size_of::<[f32; 2]>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::SparseDescriptors,
         header.template_count as u64 * size_of::<SparseTemplateDescriptor>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::SparseBitmasks,
         header.sparse_bitmask_word_count as u64 * size_of::<u32>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::SparsePalettes,
         header.sparse_palette_count as u64 * size_of::<u32>() as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::SparseColors,
         header.sparse_color_count as u64,
     ) || !validate_section_size(
-        &header,
+        header,
         VpackSectionId::LightEmitters,
         header.emitter_count as u64 * size_of::<LightEmitterDefinition>() as u64,
-    ) || !validate_section_size(&header, VpackSectionId::BiomeGlobals, biome_globals_bytes)
+    ) || !validate_section_size(header, VpackSectionId::BiomeGlobals, biome_globals_bytes)
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::BiomeDefinitions,
             header.biome_count as u64 * biome_record_bytes,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::BiomeNoiseLayers,
             header.biome_layer_count as u64 * size_of::<BiomeNoiseLayer>() as u64,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::TextureMipsRgba8,
             header.texture_total_bytes,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::StructureDefinitions,
             header.structure_count as u64 * size_of::<StructureDefinition>() as u64,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::StructureVoxels,
             header.structure_voxel_count as u64 * size_of::<u32>() as u64,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::StructurePaletteEntries,
             header.structure_palette_count as u64 * size_of::<StructurePaletteEntry>() as u64,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::StructureParams,
             header.structure_param_count as u64 * size_of::<StructureParam>() as u64,
         )
         || !validate_section_size(
-            &header,
+            header,
             VpackSectionId::BiomeStructures,
             header.biome_structure_count as u64 * size_of::<BiomeStructureEntry>() as u64,
         )
         || (header.version >= VPCK_VERSION_V6
             && !validate_section_size(
-                &header,
+                header,
                 VpackSectionId::BlockBehaviors,
                 header.block_count as u64 * size_of::<BlockBehaviorDefinition>() as u64,
             ))
     {
         return Err(VpackError::SectionSizeMismatch);
     }
+
+    Ok(())
+}
+
+pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
+    let (header, biome_globals_bytes, biome_record_bytes) = validate_vpack_header_and_crc(raw_bytes)?;
+    validate_vpack_section_sizes(&header, biome_globals_bytes, biome_record_bytes)?;
 
     let mods = decode_mod_manifests(
         section_bytes(raw_bytes, &header, VpackSectionId::ModManifests),
@@ -1162,24 +1179,24 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
                 Vec::new(),
             )
         } else {
-            let wg_pairs = decode_string_table(
+            let wg_modules = decode_string_pairs(
                 section_bytes(raw_bytes, &header, VpackSectionId::WorldgenModules),
-                (header.worldgen_module_count as usize) * 2,
-            )?;
-            let mut wg_modules = Vec::with_capacity(header.worldgen_module_count as usize);
-            for chunk in wg_pairs.as_chunks::<2>().0 {
-                wg_modules.push(VpackWorldgenModule {
-                    module_name: chunk[0].clone(),
-                    slang_source: chunk[1].clone(),
-                });
-            }
-            let wg_cfg_strings = decode_string_table(
+                header.worldgen_module_count as usize,
+            )?
+            .into_iter()
+            .map(|(module_name, slang_source)| VpackWorldgenModule {
+                module_name,
+                slang_source,
+            })
+            .collect();
+            let mut wg_cfg_iter = decode_string_table(
                 section_bytes(raw_bytes, &header, VpackSectionId::WorldgenConfig),
                 2,
-            )?;
+            )?
+            .into_iter();
             let wg_cfg = VpackWorldgenConfig {
-                pipeline_name: wg_cfg_strings[0].clone(),
-                default_biome_generator: wg_cfg_strings[1].clone(),
+                pipeline_name: wg_cfg_iter.next().unwrap_or_default(),
+                default_biome_generator: wg_cfg_iter.next().unwrap_or_default(),
             };
             let generators = decode_string_table(
                 section_bytes(raw_bytes, &header, VpackSectionId::BiomeGenerators),
@@ -1192,18 +1209,16 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let worldgen_graphs = if header.version < VPCK_VERSION_V5 {
         Vec::new()
     } else {
-        let graph_pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::WorldgenGraphs),
-            (header.worldgen_graph_count as usize) * 2,
-        )?;
-        let mut graphs = Vec::with_capacity(header.worldgen_graph_count as usize);
-        for chunk in graph_pairs.as_chunks::<2>().0 {
-            graphs.push(VpackWorldgenGraph {
-                graph_name: chunk[0].clone(),
-                json_source: chunk[1].clone(),
-            });
-        }
-        graphs
+            header.worldgen_graph_count as usize,
+        )?
+        .into_iter()
+        .map(|(graph_name, json_source)| VpackWorldgenGraph {
+            graph_name,
+            json_source,
+        })
+        .collect()
     };
     let block_behaviors = if header.version < VPCK_VERSION_V6 {
         vec![BlockBehaviorDefinition::default(); header.block_count as usize]
@@ -1224,70 +1239,58 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let block_tags = if header.version < VPCK_VERSION_V8 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::BlockTags),
-            (header.block_tag_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackBlockTag {
-                tag_name: pair[0].clone(),
-                block_name: pair[1].clone(),
-            })
-            .collect()
+            header.block_tag_count as usize,
+        )?
+        .into_iter()
+        .map(|(tag_name, block_name)| VpackBlockTag {
+            tag_name,
+            block_name,
+        })
+        .collect()
     };
     let mob_species = if header.version < VPCK_VERSION_V8 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::MobSpecies),
-            (header.mob_species_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackMobSpecies {
-                species_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.mob_species_count as usize,
+        )?
+        .into_iter()
+        .map(|(species_name, json_source)| VpackMobSpecies {
+            species_name,
+            json_source,
+        })
+        .collect()
     };
     let mob_rigs = if header.version < VPCK_VERSION_V8 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::MobRigs),
-            (header.mob_rig_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackMobRig {
-                rig_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.mob_rig_count as usize,
+        )?
+        .into_iter()
+        .map(|(rig_name, json_source)| VpackMobRig {
+            rig_name,
+            json_source,
+        })
+        .collect()
     };
     let blockbench_models = if header.version < VPCK_VERSION_V8 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::BlockbenchModels),
-            (header.blockbench_model_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackBlockbenchModel {
-                model_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.blockbench_model_count as usize,
+        )?
+        .into_iter()
+        .map(|(model_name, json_source)| VpackBlockbenchModel {
+            model_name,
+            json_source,
+        })
+        .collect()
     };
     let entity_prefabs = if header.version < VPCK_VERSION_V9 {
         Vec::new()
@@ -1300,104 +1303,86 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let mob_tags = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::MobTags),
-            (header.mob_tag_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackMobTag {
-                tag_name: pair[0].clone(),
-                species_name: pair[1].clone(),
-            })
-            .collect()
+            header.mob_tag_count as usize,
+        )?
+        .into_iter()
+        .map(|(tag_name, species_name)| VpackMobTag {
+            tag_name,
+            species_name,
+        })
+        .collect()
     };
     let structure_tags = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::StructureTags),
-            (header.structure_tag_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackStructureTag {
-                tag_name: pair[0].clone(),
-                structure_name: pair[1].clone(),
-            })
-            .collect()
+            header.structure_tag_count as usize,
+        )?
+        .into_iter()
+        .map(|(tag_name, structure_name)| VpackStructureTag {
+            tag_name,
+            structure_name,
+        })
+        .collect()
     };
     let block_rules = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::BlockRules),
-            (header.block_rule_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackBlockRule {
-                block_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.block_rule_count as usize,
+        )?
+        .into_iter()
+        .map(|(block_name, json_source)| VpackBlockRule {
+            block_name,
+            json_source,
+        })
+        .collect()
     };
     let world_tickers = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::WorldTickers),
-            (header.world_ticker_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackWorldTicker {
-                ticker_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.world_ticker_count as usize,
+        )?
+        .into_iter()
+        .map(|(ticker_name, json_source)| VpackWorldTicker {
+            ticker_name,
+            json_source,
+        })
+        .collect()
     };
     let wfc_rules = if header.version < VPCK_VERSION_V12 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::WfcRules),
-            (header.wfc_rules_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackWfcRules {
-                structure_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.wfc_rules_count as usize,
+        )?
+        .into_iter()
+        .map(|(structure_name, json_source)| VpackWfcRules {
+            structure_name,
+            json_source,
+        })
+        .collect()
     };
     let vegetation_rules = if header.version < VPCK_VERSION_V13 {
         Vec::new()
     } else {
-        let pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::VegetationRules),
-            (header.vegetation_rule_count as usize) * 2,
-        )?;
-        pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| VpackVegetationRule {
-                species_name: pair[0].clone(),
-                json_source: pair[1].clone(),
-            })
-            .collect()
+            header.vegetation_rule_count as usize,
+        )?
+        .into_iter()
+        .map(|(species_name, json_source)| VpackVegetationRule {
+            species_name,
+            json_source,
+        })
+        .collect()
     };
     let biome_names = if header.version < VPCK_VERSION_V14 {
         Vec::new()
@@ -1410,97 +1395,67 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let biome_properties = if header.version < VPCK_VERSION_V15 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::BiomeProperties),
-            (header.biome_count as usize) * 2,
+            header.biome_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackBiomeProperties {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackBiomeProperties { name, json_source })
         .collect()
     };
     let particle_effects = if header.version < VPCK_VERSION_V15 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::ParticleEffects),
-            (header.particle_effect_count as usize) * 2,
+            header.particle_effect_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackParticleEffect {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackParticleEffect { name, json_source })
         .collect()
     };
     let structure_properties = if header.version < VPCK_VERSION_V16 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::StructureProperties),
-            (header.structure_count as usize) * 2,
+            header.structure_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackStructureProperties {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackStructureProperties { name, json_source })
         .collect()
     };
     let ui_screens = if header.version < VPCK_VERSION_V17 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::UiScreens),
-            (header.ui_screen_count as usize) * 2,
+            header.ui_screen_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackUiScreen {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackUiScreen { name, json_source })
         .collect()
     };
     let ui_styles = if header.version < VPCK_VERSION_V17 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::UiStyles),
-            (header.ui_style_count as usize) * 2,
+            header.ui_style_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackUiStyle {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackUiStyle { name, json_source })
         .collect()
     };
     let ui_patches = if header.version < VPCK_VERSION_V17 {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::UiPatches),
-            (header.ui_patch_count as usize) * 2,
+            header.ui_patch_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackUiPatch {
-            name: pair[0].clone(),
-            json_source: pair[1].clone(),
-        })
+        .into_iter()
+        .map(|(name, json_source)| VpackUiPatch { name, json_source })
         .collect()
     };
     let ui_textures = if header.version < VPCK_VERSION_V17 {
@@ -1542,16 +1497,14 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let ore_rules = if header.version < VPCK_VERSION {
         Vec::new()
     } else {
-        decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::OreRules),
-            (header.ore_rule_count as usize) * 2,
+            header.ore_rule_count as usize,
         )?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| VpackOreRule {
-            ore_name: pair[0].clone(),
-            json_source: pair[1].clone(),
+        .into_iter()
+        .map(|(ore_name, json_source)| VpackOreRule {
+            ore_name,
+            json_source,
         })
         .collect()
     };
@@ -1750,11 +1703,8 @@ fn decode_binary_entries(
     let mut entries = Vec::with_capacity(count);
     let mut offset = 0usize;
     for _ in 0..count {
-        if offset + 4 > raw_bytes.len() {
-            return Err(VpackError::MalformedStringTable);
-        }
-        let name_len =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let name_len = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedStringTable)? as usize;
         offset += 4;
         if offset + name_len + 4 > raw_bytes.len() {
             return Err(VpackError::MalformedStringTable);
@@ -1762,8 +1712,8 @@ fn decode_binary_entries(
         let name = String::from_utf8(raw_bytes[offset..offset + name_len].to_vec())
             .map_err(|_| VpackError::InvalidUtf8)?;
         offset += name_len;
-        let data_len =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let data_len = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedStringTable)? as usize;
         offset += 4;
         if offset + data_len > raw_bytes.len() {
             return Err(VpackError::MalformedStringTable);
@@ -1789,9 +1739,10 @@ fn decode_entity_prefabs_section(
             return Err(VpackError::MalformedEntityPrefabTable);
         }
         let target_kind = raw_bytes[offset];
-        let target_id = u32::from_le_bytes(raw_bytes[offset + 4..offset + 8].try_into().unwrap());
-        let name_len =
-            u32::from_le_bytes(raw_bytes[offset + 8..offset + 12].try_into().unwrap()) as usize;
+        let target_id = read_u32_le_at(raw_bytes, offset + 4)
+            .ok_or(VpackError::MalformedEntityPrefabTable)?;
+        let name_len = read_u32_le_at(raw_bytes, offset + 8)
+            .ok_or(VpackError::MalformedEntityPrefabTable)? as usize;
         offset += 12;
         if offset + name_len + 4 > raw_bytes.len() {
             return Err(VpackError::MalformedEntityPrefabTable);
@@ -1800,8 +1751,8 @@ fn decode_entity_prefabs_section(
             .map_err(|_| VpackError::InvalidUtf8)?
             .to_owned();
         offset += name_len;
-        let data_len =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let data_len = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedEntityPrefabTable)? as usize;
         offset += 4;
         if offset + data_len > raw_bytes.len() {
             return Err(VpackError::MalformedEntityPrefabTable);
@@ -1829,20 +1780,38 @@ fn decode_legacy_biome_globals_96(raw_bytes: &[u8]) -> BiomeGlobals {
 
 fn decode_legacy_biome_globals_48(raw_bytes: &[u8]) -> BiomeGlobals {
     let mut globals = BiomeGlobals::default();
-    if raw_bytes.len() < 36 {
+    let (
+        Some(offset_x),
+        Some(offset_y),
+        Some(semente),
+        Some(num_biomas),
+        Some(num_camadas_total),
+        Some(forca_distorcao),
+        Some(limiar_transicao),
+        Some(frequencia_temperatura),
+        Some(frequencia_umidade),
+    ) = (
+        read_f32_le_at(raw_bytes, 0),
+        read_f32_le_at(raw_bytes, 4),
+        read_u32_le_at(raw_bytes, 8),
+        read_u32_le_at(raw_bytes, 12),
+        read_u32_le_at(raw_bytes, 16),
+        read_f32_le_at(raw_bytes, 20),
+        read_f32_le_at(raw_bytes, 24),
+        read_f32_le_at(raw_bytes, 28),
+        read_f32_le_at(raw_bytes, 32),
+    )
+    else {
         return globals;
-    }
-    globals.offset_mundial = [
-        f32::from_le_bytes(raw_bytes[0..4].try_into().unwrap()),
-        f32::from_le_bytes(raw_bytes[4..8].try_into().unwrap()),
-    ];
-    globals.semente = u32::from_le_bytes(raw_bytes[8..12].try_into().unwrap());
-    globals.num_biomas = u32::from_le_bytes(raw_bytes[12..16].try_into().unwrap());
-    globals.num_camadas_total = u32::from_le_bytes(raw_bytes[16..20].try_into().unwrap());
-    globals.forca_distorcao = f32::from_le_bytes(raw_bytes[20..24].try_into().unwrap());
-    globals.limiar_transicao = f32::from_le_bytes(raw_bytes[24..28].try_into().unwrap());
-    globals.frequencia_temperatura = f32::from_le_bytes(raw_bytes[28..32].try_into().unwrap());
-    globals.frequencia_umidade = f32::from_le_bytes(raw_bytes[32..36].try_into().unwrap());
+    };
+    globals.offset_mundial = [offset_x, offset_y];
+    globals.semente = semente;
+    globals.num_biomas = num_biomas;
+    globals.num_camadas_total = num_camadas_total;
+    globals.forca_distorcao = forca_distorcao;
+    globals.limiar_transicao = limiar_transicao;
+    globals.frequencia_temperatura = frequencia_temperatura;
+    globals.frequencia_umidade = frequencia_umidade;
     globals
 }
 
@@ -1940,15 +1909,24 @@ fn clone_typed_section<T: Pod>(raw_bytes: &[u8], count: usize) -> Vec<T> {
     output
 }
 
+fn read_u32_le_at(bytes: &[u8], offset: usize) -> Option<u32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(u32::from_le_bytes(array))
+}
+
+fn read_f32_le_at(bytes: &[u8], offset: usize) -> Option<f32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(f32::from_le_bytes(array))
+}
+
 fn decode_string_table(raw_bytes: &[u8], expected_count: usize) -> Result<Vec<String>, VpackError> {
     let mut output = Vec::with_capacity(expected_count);
     let mut offset = 0usize;
     for _ in 0..expected_count {
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedStringTable);
-        }
-        let length_value =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let length_value = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedStringTable)? as usize;
         offset += size_of::<u32>();
         if offset + length_value > raw_bytes.len() {
             return Err(VpackError::MalformedStringTable);
@@ -1961,19 +1939,30 @@ fn decode_string_table(raw_bytes: &[u8], expected_count: usize) -> Result<Vec<St
     Ok(output)
 }
 
+fn decode_string_pairs(
+    raw_bytes: &[u8],
+    pair_count: usize,
+) -> Result<Vec<(String, String)>, VpackError> {
+    let strings = decode_string_table(raw_bytes, pair_count * 2)?;
+    let mut iter = strings.into_iter();
+    let mut pairs = Vec::with_capacity(pair_count);
+    while let (Some(first), Some(second)) = (iter.next(), iter.next()) {
+        pairs.push((first, second));
+    }
+    Ok(pairs)
+}
+
 fn decode_mod_manifests(
     raw_bytes: &[u8],
     mod_count: usize,
 ) -> Result<Vec<VpackModInfo>, VpackError> {
-    let pairs = decode_string_table(raw_bytes, mod_count * 2)?;
-    let mut output = Vec::with_capacity(mod_count);
-    for index in 0..mod_count {
-        output.push(VpackModInfo {
-            mod_id: pairs[index * 2].clone(),
-            mod_version: pairs[index * 2 + 1].clone(),
-        });
-    }
-    Ok(output)
+    Ok(decode_string_pairs(raw_bytes, mod_count)?
+        .into_iter()
+        .map(|(mod_id, mod_version)| VpackModInfo {
+            mod_id,
+            mod_version,
+        })
+        .collect())
 }
 
 fn decode_wasm_modules_section(
@@ -1983,11 +1972,8 @@ fn decode_wasm_modules_section(
     let mut output = Vec::with_capacity(expected_count);
     let mut offset = 0usize;
     for _ in 0..expected_count {
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedWasmTable);
-        }
-        let name_length =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let name_length = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedWasmTable)? as usize;
         offset += size_of::<u32>();
         if offset + name_length > raw_bytes.len() {
             return Err(VpackError::MalformedWasmTable);
@@ -1997,11 +1983,8 @@ fn decode_wasm_modules_section(
             .to_owned();
         offset += name_length;
 
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedWasmTable);
-        }
-        let wasm_length =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let wasm_length = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedWasmTable)? as usize;
         offset += size_of::<u32>();
         if offset + wasm_length > raw_bytes.len() {
             return Err(VpackError::MalformedWasmTable);
@@ -2026,11 +2009,8 @@ fn decode_ecs_wasm_modules_section(
     let mut output = Vec::with_capacity(expected_count);
     let mut offset = 0usize;
     for _ in 0..expected_count {
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedWasmTable);
-        }
-        let mod_id_length =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let mod_id_length = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedWasmTable)? as usize;
         offset += size_of::<u32>();
         if offset + mod_id_length > raw_bytes.len() {
             return Err(VpackError::MalformedWasmTable);
@@ -2040,11 +2020,8 @@ fn decode_ecs_wasm_modules_section(
             .to_owned();
         offset += mod_id_length;
 
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedWasmTable);
-        }
-        let module_name_length =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let module_name_length = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedWasmTable)? as usize;
         offset += size_of::<u32>();
         if offset + module_name_length > raw_bytes.len() {
             return Err(VpackError::MalformedWasmTable);
@@ -2054,11 +2031,8 @@ fn decode_ecs_wasm_modules_section(
             .to_owned();
         offset += module_name_length;
 
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedWasmTable);
-        }
-        let wasm_length =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let wasm_length = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedWasmTable)? as usize;
         offset += size_of::<u32>();
         if offset + wasm_length > raw_bytes.len() {
             return Err(VpackError::MalformedWasmTable);
@@ -2398,6 +2372,17 @@ mod tests {
         assert_eq!(regenerated.total_bytes, chain.total_bytes);
         assert_eq!(regenerated.levels, chain.levels);
         assert_eq!(regenerated.pixels, chain.pixels);
+    }
+
+    #[test]
+    fn truncated_sections_return_errors_without_panicking() {
+        assert!(decode_binary_entries(&[1, 0], 1).is_err());
+        assert!(decode_entity_prefabs_section(&[0; 8], 1).is_err());
+        assert!(decode_string_table(&[5, 0, 0, 0, b'a'], 1).is_err());
+        assert!(decode_wasm_modules_section(&[4, 0, 0, 0, b'a', b'b'], 1).is_err());
+        assert!(decode_ecs_wasm_modules_section(&[2, 0], 1).is_err());
+        let globals = decode_legacy_biome_globals_48(&[0; 12]);
+        assert_eq!(globals.semente, BiomeGlobals::default().semente);
     }
 }
 

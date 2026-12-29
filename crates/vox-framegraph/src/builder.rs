@@ -281,6 +281,10 @@ impl FrameGraph {
         resource_handle: ResourceHandle,
         usage: ResourceUsage,
     ) -> ResourceHandle {
+        debug_assert!(
+            self.is_valid_pass(pass_handle) && self.is_valid_resource(resource_handle),
+            "FrameGraph::read chamado com handle invalido"
+        );
         if !self.is_valid_pass(pass_handle) || !self.is_valid_resource(resource_handle) {
             return INVALID_RESOURCE;
         }
@@ -294,12 +298,17 @@ impl FrameGraph {
         resource_handle
     }
 
+    #[must_use]
     pub fn write(
         &mut self,
         pass_handle: PassHandle,
         resource_handle: ResourceHandle,
         usage: ResourceUsage,
     ) -> ResourceHandle {
+        debug_assert!(
+            self.is_valid_pass(pass_handle) && self.is_valid_resource(resource_handle),
+            "FrameGraph::write chamado com handle invalido"
+        );
         if !self.is_valid_pass(pass_handle) || !self.is_valid_resource(resource_handle) {
             return INVALID_RESOURCE;
         }
@@ -324,18 +333,24 @@ impl FrameGraph {
         next_handle
     }
 
+    #[must_use]
     pub fn read_write(
         &mut self,
         pass_handle: PassHandle,
         resource_handle: ResourceHandle,
         usage: ResourceUsage,
     ) -> ResourceHandle {
+        debug_assert!(
+            self.is_valid_pass(pass_handle) && self.is_valid_resource(resource_handle),
+            "FrameGraph::read_write chamado com handle invalido"
+        );
         if self.read(pass_handle, resource_handle, usage) == INVALID_RESOURCE {
             return INVALID_RESOURCE;
         }
         self.write(pass_handle, resource_handle, usage)
     }
 
+    #[must_use]
     pub fn attach_color(
         &mut self,
         pass_handle: PassHandle,
@@ -345,6 +360,10 @@ impl FrameGraph {
         clear_value: vk::ClearValue,
         infer_load_op: bool,
     ) -> ResourceHandle {
+        debug_assert!(
+            self.is_valid_pass(pass_handle) && self.is_valid_resource(resource_handle),
+            "FrameGraph::attach_color chamado com handle invalido"
+        );
         if !self.is_valid_pass(pass_handle) || !self.is_valid_resource(resource_handle) {
             return INVALID_RESOURCE;
         }
@@ -383,6 +402,7 @@ impl FrameGraph {
         output_handle
     }
 
+    #[must_use]
     pub fn attach_depth(
         &mut self,
         pass_handle: PassHandle,
@@ -392,6 +412,10 @@ impl FrameGraph {
         clear_value: vk::ClearValue,
         read_only: bool,
     ) -> ResourceHandle {
+        debug_assert!(
+            self.is_valid_pass(pass_handle) && self.is_valid_resource(resource_handle),
+            "FrameGraph::attach_depth chamado com handle invalido"
+        );
         if !self.is_valid_pass(pass_handle) || !self.is_valid_resource(resource_handle) {
             return INVALID_RESOURCE;
         }
@@ -433,25 +457,25 @@ impl FrameGraph {
         self.backbuffer_target = resource_handle;
     }
 
-    pub fn get_vk_buffer(&self, resource_handle: ResourceHandle) -> vk::Buffer {
-        self.get_physical_resource(resource_handle)
+    pub fn vk_buffer(&self, resource_handle: ResourceHandle) -> vk::Buffer {
+        self.physical_resource(resource_handle)
             .map(|resource| resource.vk_buffer)
             .unwrap_or(vk::Buffer::null())
     }
 
-    pub fn get_vk_image(&self, resource_handle: ResourceHandle) -> vk::Image {
-        self.get_physical_resource(resource_handle)
+    pub fn vk_image(&self, resource_handle: ResourceHandle) -> vk::Image {
+        self.physical_resource(resource_handle)
             .map(|resource| resource.vk_image)
             .unwrap_or(vk::Image::null())
     }
 
-    pub fn get_vk_image_view(&self, resource_handle: ResourceHandle) -> vk::ImageView {
-        self.get_physical_resource(resource_handle)
+    pub fn vk_image_view(&self, resource_handle: ResourceHandle) -> vk::ImageView {
+        self.physical_resource(resource_handle)
             .map(|resource| resource.vk_image_view)
             .unwrap_or(vk::ImageView::null())
     }
 
-    pub fn get_physical_resource(
+    pub fn physical_resource(
         &self,
         resource_handle: ResourceHandle,
     ) -> Option<&PhysicalResource> {

@@ -53,22 +53,38 @@ struct SpawnWorldView<'a> {
     player_position: Vec3,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(bevy_ecs::system::SystemParam)]
+pub(crate) struct MobSpawningResources<'w> {
+    clock: Res<'w, SimulationClock>,
+    world_clock: Res<'w, WorldClock>,
+    spawn_catalog: Res<'w, MobSpawnCatalog>,
+    species_catalog: Res<'w, MobSpeciesCatalog>,
+    biome_lookup: ResMut<'w, BiomeLookup>,
+    spawner: Res<'w, MobSpawnerState>,
+    dormant: Res<'w, DormantEntityStore>,
+    frame_context: Option<Res<'w, WasmFrameContext>>,
+    mirror_handle: Option<Res<'w, MirrorHandle>>,
+    fluid_handle: Option<Res<'w, FluidHandle>>,
+}
+
 pub(crate) fn mob_spawning_system(
     mut commands: Commands,
-    clock: Res<SimulationClock>,
-    world_clock: Res<WorldClock>,
-    spawn_catalog: Res<MobSpawnCatalog>,
-    species_catalog: Res<MobSpeciesCatalog>,
-    mut biome_lookup: ResMut<BiomeLookup>,
-    spawner: Res<MobSpawnerState>,
-    dormant: Res<DormantEntityStore>,
-    frame_context: Option<Res<WasmFrameContext>>,
-    mirror_handle: Option<Res<MirrorHandle>>,
-    fluid_handle: Option<Res<FluidHandle>>,
+    resources: MobSpawningResources<'_>,
     player_query: Query<&Transform, With<PlayerTag>>,
     mob_query: Query<(&MobSpeciesId, &Transform), Without<MobDying>>,
 ) {
+    let MobSpawningResources {
+        clock,
+        world_clock,
+        spawn_catalog,
+        species_catalog,
+        mut biome_lookup,
+        spawner,
+        dormant,
+        frame_context,
+        mirror_handle,
+        fluid_handle,
+    } = resources;
     if !spawner.enabled || spawn_catalog.0.is_empty() {
         return;
     }

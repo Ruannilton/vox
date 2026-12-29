@@ -681,7 +681,7 @@ pub(crate) fn capture_dynamic_components(
     let mut components = Vec::new();
     if let Some(registry) = world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>() {
         for &component_id in entity.archetype().components() {
-            if let Some(registered) = registry.get_by_id(component_id)
+            if let Some(registered) = registry.by_id(component_id)
                 && (!registered.is_native
                     || persisted_native_components.contains(&registered.name.as_str()))
                 && let Ok(pointer) = entity.get_by_id(component_id)
@@ -720,7 +720,7 @@ pub(crate) fn insert_dynamic_components(
     let registry = world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>();
     for component in components {
         match registry
-            .and_then(|registry| registry.get_by_name(&component.component_name))
+            .and_then(|registry| registry.by_name(&component.component_name))
             .filter(|registered| registered.layout.size() == component.bytes.len())
         {
             Some(registered) => resolved.push((

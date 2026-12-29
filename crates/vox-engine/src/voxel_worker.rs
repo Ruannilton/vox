@@ -595,11 +595,14 @@ fn service_completions(
         };
 
         let mut completed_count = 0usize;
-        while let Some(batch) = state.submitted_batches.front() {
-            if batch.compute_timeline_value > completed_compute {
+        while state
+            .submitted_batches
+            .front()
+            .is_some_and(|batch| batch.compute_timeline_value <= completed_compute)
+        {
+            let Some(batch) = state.submitted_batches.pop_front() else {
                 break;
-            }
-            let batch = state.submitted_batches.pop_front().unwrap();
+            };
             compute_telemetry.collect_batch(
                 &handles.gpu.device,
                 shared,
@@ -1626,12 +1629,13 @@ fn visible_set_remove(state: &mut WorkerState, coordinate: ChunkCoordinate) {
     let Some(index) = state.visible_membership.remove(&coordinate) else {
         return;
     };
-    let last_entry = state.visible_set.pop().unwrap();
     if index < state.visible_set.len() {
-        state.visible_set[index] = last_entry;
-        state
-            .visible_membership
-            .insert(last_entry.coordinate, index);
+        state.visible_set.swap_remove(index);
+        if let Some(moved_entry) = state.visible_set.get(index) {
+            state
+                .visible_membership
+                .insert(moved_entry.coordinate, index);
+        }
     }
 }
 

@@ -62,7 +62,9 @@ pub fn ensure_safe_mip_chain_rgba8(
     while cur_w > 1 || cur_h > 1 {
         let next_w = (cur_w / 2).max(1);
         let next_h = (cur_h / 2).max(1);
-        let prev = chain.last().unwrap();
+        let Some(prev) = chain.last() else {
+            break;
+        };
         let mut next = vec![0u8; (next_w * next_h * 4) as usize];
         for y in 0..next_h {
             for x in 0..next_w {

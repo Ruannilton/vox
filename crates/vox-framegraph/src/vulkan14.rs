@@ -2,12 +2,12 @@ use ash::vk;
 
 use crate::types::{FrameGraph, ResourceHandle};
 
-pub fn get_buffer_address(
+pub fn buffer_address(
     device: &ash::Device,
     frame_graph: &FrameGraph,
     handle: ResourceHandle,
 ) -> vk::DeviceAddress {
-    let buffer_handle = frame_graph.get_vk_buffer(handle);
+    let buffer_handle = frame_graph.vk_buffer(handle);
     if buffer_handle == vk::Buffer::null() {
         return 0;
     }

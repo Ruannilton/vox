@@ -27,21 +27,61 @@ pub struct AlignedEventBuffer {
     pub data: [u8; EVENT_CAPACITY_BYTES],
 }
 
-struct SdkCell<T>(core::cell::UnsafeCell<T>);
+struct SdkCell<T> {
+    inner: core::cell::UnsafeCell<T>,
+    locked: core::sync::atomic::AtomicBool,
+}
+
+struct SdkCellGuard<'a>(&'a core::sync::atomic::AtomicBool);
+
+impl Drop for SdkCellGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+// SAFETY: Em wasm32-unknown-unknown a execucao do convidado e single-threaded; em alvos nativos de teste, o AtomicBool impede acesso mutavel concorrente ou reentrante.
 unsafe impl<T> Sync for SdkCell<T> {}
 
 impl<T> SdkCell<T> {
     const fn new(value: T) -> Self {
-        Self(core::cell::UnsafeCell::new(value))
+        Self {
+            inner: core::cell::UnsafeCell::new(value),
+            locked: core::sync::atomic::AtomicBool::new(false),
+        }
     }
 
-    #[allow(clippy::mut_from_ref)]
-    unsafe fn get_mut(&self) -> &mut T {
-        unsafe { &mut *self.0.get() }
+    fn with_mut<R>(&self, operation: impl FnOnce(&mut T) -> R) -> R {
+        if self
+            .locked
+            .compare_exchange(
+                false,
+                true,
+                core::sync::atomic::Ordering::Acquire,
+                core::sync::atomic::Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            panic!("acesso mutavel concorrente ou reentrante a SdkCell");
+        }
+        let _guard = SdkCellGuard(&self.locked);
+        // SAFETY: O AtomicBool garante exclusividade de acesso durante o escopo de `operation`.
+        let value = unsafe { &mut *self.inner.get() };
+        operation(value)
     }
 
-    unsafe fn get_ref(&self) -> &T {
-        unsafe { &*self.0.get() }
+    fn with_ref<R>(&self, operation: impl FnOnce(&T) -> R) -> R {
+        assert!(
+            !self.locked.load(core::sync::atomic::Ordering::Acquire),
+            "leitura concorrente ou reentrante durante acesso mutavel a SdkCell"
+        );
+        // SAFETY: Nenhum acesso mutavel esta ativo enquanto `locked` for falso.
+        let value = unsafe { &*self.inner.get() };
+        operation(value)
+    }
+
+    fn as_ptr(&self) -> *mut T {
+        self.inner.get()
     }
 }
 
@@ -65,10 +105,13 @@ static FRAME_HEADER: SdkCell<FrameHeader> = SdkCell::new(FrameHeader {
     world_seed: 0,
 });
 
-static CMD_CURSOR: SdkCell<usize> = SdkCell::new(0);
-static NEXT_TEMP_ENTITY_ID: SdkCell<u64> = SdkCell::new(1);
-static SYSTEMS: SdkCell<Vec<Box<dyn FnMut(&BatchHeader, *mut u8)>>> = SdkCell::new(Vec::new());
-static GUARDS: SdkCell<Vec<Box<dyn FnMut(&[u8]) -> EditGuardVerdict>>> = SdkCell::new(Vec::new());
+static CMD_CURSOR: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static NEXT_TEMP_ENTITY_ID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+type SystemRunner = Box<dyn FnMut(&BatchHeader, *mut u8)>;
+type EditGuardRunner = Box<dyn FnMut(&[u8]) -> EditGuardVerdict>;
+
+static SYSTEMS: SdkCell<Vec<SystemRunner>> = SdkCell::new(Vec::new());
+static GUARDS: SdkCell<Vec<EditGuardRunner>> = SdkCell::new(Vec::new());
 static REFLECT_BLOB: SdkCell<Vec<u8>> = SdkCell::new(Vec::new());
 
 #[cfg(target_arch = "wasm32")]
@@ -1401,25 +1444,25 @@ pub struct Res<T> {
 
 impl Res<Time> {
     pub fn dt(&self) -> f32 {
-        unsafe { FRAME_HEADER.get_ref().dt }
+        FRAME_HEADER.with_ref(|header| header.dt)
     }
 
     pub fn fixed_delta_seconds(&self) -> f32 {
-        unsafe { FRAME_HEADER.get_ref().fixed_delta_seconds }
+        FRAME_HEADER.with_ref(|header| header.fixed_delta_seconds)
     }
 
     pub fn elapsed_seconds(&self) -> f64 {
-        unsafe { FRAME_HEADER.get_ref().elapsed_seconds }
+        FRAME_HEADER.with_ref(|header| header.elapsed_seconds)
     }
 
     pub fn tick(&self) -> u64 {
-        unsafe { FRAME_HEADER.get_ref().tick }
+        FRAME_HEADER.with_ref(|header| header.tick)
     }
 }
 
 impl Res<WorldInfo> {
     pub fn seed(&self) -> u64 {
-        unsafe { FRAME_HEADER.get_ref().world_seed }
+        FRAME_HEADER.with_ref(|header| header.world_seed)
     }
 }
 
@@ -1451,26 +1494,29 @@ impl<M: ModMessage> Iterator for MessageIter<M> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let header_size = size_of::<EventRecordHeader>();
-        let buf = unsafe { &EVENT_BUF.get_ref().data };
-        while self.cursor + header_size <= self.end {
-            let header: EventRecordHeader =
-                bytemuck::pod_read_unaligned(&buf[self.cursor..self.cursor + header_size]);
-            let payload_start = self.cursor + header_size;
-            let aligned_len = align_up(header.payload_len as usize, 8);
-            let next_cursor = payload_start.saturating_add(aligned_len);
-            if next_cursor > self.end {
-                self.cursor = self.end;
-                return None;
+        EVENT_BUF.with_ref(|event_buf| {
+            let buf = &event_buf.data;
+            while self.cursor + header_size <= self.end {
+                let header: EventRecordHeader =
+                    bytemuck::pod_read_unaligned(&buf[self.cursor..self.cursor + header_size]);
+                let payload_start = self.cursor + header_size;
+                let aligned_len = align_up(header.payload_len as usize, 8);
+                let next_cursor = payload_start.saturating_add(aligned_len);
+                if next_cursor > self.end {
+                    self.cursor = self.end;
+                    return None;
+                }
+                self.cursor = next_cursor;
+                if header.message_handle == self.handle
+                    && header.payload_len as usize == size_of::<M>()
+                {
+                    return Some(bytemuck::pod_read_unaligned(
+                        &buf[payload_start..payload_start + size_of::<M>()],
+                    ));
+                }
             }
-            self.cursor = next_cursor;
-            if header.message_handle == self.handle && header.payload_len as usize == size_of::<M>()
-            {
-                return Some(bytemuck::pod_read_unaligned(
-                    &buf[payload_start..payload_start + size_of::<M>()],
-                ));
-            }
-        }
-        None
+            None
+        })
     }
 }
 
@@ -2046,8 +2092,7 @@ impl<'a, E: Pod + 'static> EditGuardBuilder<'a, E> {
     where
         Func: FnMut(E) -> EditGuardVerdict + 'static,
     {
-        let guard_id = unsafe {
-            let guards = GUARDS.get_mut();
+        let guard_id = GUARDS.with_mut(|guards| {
             let id = guards.len() as u32;
             guards.push(Box::new(move |bytes: &[u8]| {
                 if bytes.len() < size_of::<E>() {
@@ -2057,7 +2102,7 @@ impl<'a, E: Pod + 'static> EditGuardBuilder<'a, E> {
                 handler(event)
             }));
             id
-        };
+        });
         unsafe {
             register_edit_guard(
                 guard_id,
@@ -2212,12 +2257,11 @@ impl App {
         F::collect_access(&mut cols);
         validate_no_aliasing(&cols);
 
-        let system_id = unsafe {
-            let systems = SYSTEMS.get_mut();
+        let system_id = SYSTEMS.with_mut(|systems| {
             let id = systems.len() as u32;
             systems.push(Box::new(runner));
             id
-        };
+        });
         let (stage_id, tick_period, tick_phase) = stage.to_abi();
         unsafe {
             register_system(
@@ -2260,86 +2304,86 @@ pub fn message_handle<M: ModMessage>() -> u32 {
 
 #[doc(hidden)]
 pub fn runtime_run_system(system_id: u32, batch_ptr: u32) -> u32 {
-    unsafe {
-        *CMD_CURSOR.get_mut() = 0;
-        let base = batch_ptr as *mut u8;
-        let batch = &*(base as *const BatchHeader);
-        if let Some(runner) = SYSTEMS.get_mut().get_mut(system_id as usize) {
+    CMD_CURSOR.store(0, core::sync::atomic::Ordering::Relaxed);
+    let base = batch_ptr as *mut u8;
+    // SAFETY: O host WASM garante que `batch_ptr` aponta para um BatchHeader valido durante esta chamada.
+    let batch = unsafe { &*(base as *const BatchHeader) };
+    SYSTEMS.with_mut(|systems| {
+        if let Some(runner) = systems.get_mut(system_id as usize) {
             runner(batch, base);
         }
-        let cursor = CMD_CURSOR.get_mut();
-        let len = *cursor as u32;
-        *cursor = 0;
-        len
-    }
+    });
+    let len = CMD_CURSOR.swap(0, core::sync::atomic::Ordering::Relaxed) as u32;
+    len
 }
 
 #[doc(hidden)]
 pub fn runtime_reflect_ptr() -> u32 {
-    unsafe { REFLECT_BLOB.get_ref().as_ptr() as u32 }
+    REFLECT_BLOB.with_ref(|blob| blob.as_ptr() as u32)
 }
 
 #[doc(hidden)]
 pub fn runtime_reflect_len() -> u32 {
-    unsafe { REFLECT_BLOB.get_ref().len() as u32 }
+    REFLECT_BLOB.with_ref(|blob| blob.len() as u32)
 }
 
 #[doc(hidden)]
 pub fn runtime_scratch_ptr() -> u32 {
-    SCRATCH_BUF.0.get() as u32
+    SCRATCH_BUF.as_ptr() as u32
 }
 
 #[doc(hidden)]
 pub fn runtime_cmd_ptr() -> u32 {
-    CMD_BUF.0.get() as u32
+    CMD_BUF.as_ptr() as u32
 }
 
 #[doc(hidden)]
 pub fn runtime_event_ptr() -> u32 {
-    EVENT_BUF.0.get() as u32
+    EVENT_BUF.as_ptr() as u32
 }
 
 #[doc(hidden)]
 pub fn runtime_frame_ptr() -> u32 {
-    FRAME_HEADER.0.get() as u32
+    FRAME_HEADER.as_ptr() as u32
 }
 
 #[doc(hidden)]
 pub fn runtime_eval_guard(guard_id: u32, event_ptr: u32, event_len: u32) -> u64 {
-    unsafe {
-        let slice = core::slice::from_raw_parts(event_ptr as *const u8, event_len as usize);
-        if let Some(guard) = GUARDS.get_mut().get_mut(guard_id as usize) {
+    // SAFETY: O host WASM garante que `event_ptr..event_ptr+event_len` e uma fatia legivel valida.
+    let slice = unsafe { core::slice::from_raw_parts(event_ptr as *const u8, event_len as usize) };
+    GUARDS.with_mut(|guards| {
+        if let Some(guard) = guards.get_mut(guard_id as usize) {
             return guard(slice).pack_u64();
         }
         EditGuardVerdict::allow().pack_u64()
-    }
+    })
 }
 
 fn next_temp_entity_id() -> u64 {
-    unsafe {
-        let next = NEXT_TEMP_ENTITY_ID.get_mut();
-        let id = *next;
-        *next = id.wrapping_add(1).max(1);
-        id
-    }
+    NEXT_TEMP_ENTITY_ID
+        .fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+        .max(1)
 }
 
 fn push_command(header: CommandHeader, payload: &[u8]) {
     let header_bytes = bytemuck::bytes_of(&header);
     let total_len = align_up(header_bytes.len() + payload.len(), CMD_ALIGNMENT);
-    unsafe {
-        let cursor = CMD_CURSOR.get_mut();
-        if *cursor + total_len > CMD_CAPACITY_BYTES {
-            if *cursor > 0 {
-                let _ = flush_commands(*cursor as u32);
-                *cursor = 0;
+    let mut cursor = CMD_CURSOR.load(core::sync::atomic::Ordering::Relaxed);
+    if cursor + total_len > CMD_CAPACITY_BYTES {
+        if cursor > 0 {
+            // SAFETY: O host le o prefixo de `CMD_BUF` com comprimento `cursor` sem reentrar em `push_command`.
+            unsafe {
+                let _ = flush_commands(cursor as u32);
             }
-            if total_len > CMD_CAPACITY_BYTES {
-                return;
-            }
+            cursor = 0;
+            CMD_CURSOR.store(0, core::sync::atomic::Ordering::Relaxed);
         }
-        let cmd_buf = CMD_BUF.get_mut();
-        let dst = &mut cmd_buf.data[*cursor..*cursor + total_len];
+        if total_len > CMD_CAPACITY_BYTES {
+            return;
+        }
+    }
+    CMD_BUF.with_mut(|cmd_buf| {
+        let dst = &mut cmd_buf.data[cursor..cursor + total_len];
         dst[..header_bytes.len()].copy_from_slice(header_bytes);
         if !payload.is_empty() {
             dst[header_bytes.len()..header_bytes.len() + payload.len()].copy_from_slice(payload);
@@ -2347,8 +2391,8 @@ fn push_command(header: CommandHeader, payload: &[u8]) {
         for byte in &mut dst[header_bytes.len() + payload.len()..] {
             *byte = 0;
         }
-        *cursor += total_len;
-    }
+    });
+    CMD_CURSOR.store(cursor + total_len, core::sync::atomic::Ordering::Relaxed);
 }
 
 fn validate_no_aliasing(cols: &[ColumnAccess]) {
@@ -2370,14 +2414,16 @@ fn validate_no_aliasing(cols: &[ColumnAccess]) {
 }
 
 fn append_reflect_entry(entry: ReflectComponentEntry) {
-    unsafe {
-        let blob = REFLECT_BLOB.get_mut();
+    REFLECT_BLOB.with_mut(|blob| {
         if blob.is_empty() {
             blob.extend_from_slice(&VOX_REFLECT_MAGIC);
             blob.extend_from_slice(&VOX_REFLECT_VERSION.to_le_bytes());
             blob.extend_from_slice(&0u32.to_le_bytes());
         }
-        let current_count = u32::from_le_bytes(blob[8..12].try_into().unwrap());
+        if blob.len() < 12 {
+            return;
+        }
+        let current_count = u32::from_le_bytes([blob[8], blob[9], blob[10], blob[11]]);
         blob[8..12].copy_from_slice(&(current_count + 1).to_le_bytes());
 
         let name_bytes = entry.name.as_bytes();
@@ -2395,7 +2441,7 @@ fn append_reflect_entry(entry: ReflectComponentEntry) {
             blob.extend_from_slice(&field.offset.to_le_bytes());
             blob.extend_from_slice(&field.size.to_le_bytes());
         }
-    }
+    });
 }
 
 const fn align_up(value: usize, align: usize) -> usize {

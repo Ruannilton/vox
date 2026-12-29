@@ -388,16 +388,20 @@ pub(crate) fn mob_growth_system(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(bevy_ecs::system::SystemParam)]
+pub(crate) struct MobReproductionResources<'w> {
+    clock: Res<'w, SimulationClock>,
+    catalog: Res<'w, MobSpeciesCatalog>,
+    spawner: Res<'w, MobSpawnerState>,
+    dormant: Res<'w, DormantEntityStore>,
+    frame_context: Option<Res<'w, WasmFrameContext>>,
+    mirror_handle: Option<Res<'w, MirrorHandle>>,
+    fluid_handle: Option<Res<'w, FluidHandle>>,
+}
+
 pub(crate) fn mob_reproduction_system(
     mut commands: Commands,
-    clock: Res<SimulationClock>,
-    catalog: Res<MobSpeciesCatalog>,
-    spawner: Res<MobSpawnerState>,
-    dormant: Res<DormantEntityStore>,
-    frame_context: Option<Res<WasmFrameContext>>,
-    mirror_handle: Option<Res<MirrorHandle>>,
-    fluid_handle: Option<Res<FluidHandle>>,
+    resources: MobReproductionResources<'_>,
     mut query: Query<
         (
             Entity,
@@ -409,6 +413,15 @@ pub(crate) fn mob_reproduction_system(
         Without<MobDying>,
     >,
 ) {
+    let MobReproductionResources {
+        clock,
+        catalog,
+        spawner,
+        dormant,
+        frame_context,
+        mirror_handle,
+        fluid_handle,
+    } = resources;
     if !catalog
         .species()
         .iter()

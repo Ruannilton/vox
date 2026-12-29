@@ -227,7 +227,7 @@ pub fn read_reflected_component_field(
     use vox_vpack::wasm_reflect::ReflectFieldKind;
 
     let registry = world.get_resource::<ComponentRegistry>()?;
-    let registered = registry.get_by_name(component_name)?;
+    let registered = registry.by_name(component_name)?;
     let catalog = world.get_resource::<ComponentReflectionCatalog>()?;
     let schema = catalog.get(component_name)?;
 
@@ -264,31 +264,20 @@ pub fn read_reflected_component_field(
         ReflectFieldKind::I32 => slice.get(0..4).map(|b| {
             vox_ui::UiValue::Int(i64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])))
         }),
-        ReflectFieldKind::U64 => slice.get(0..8).map(|b| {
-            let arr: [u8; 8] = b.try_into().unwrap();
-            vox_ui::UiValue::Int(u64::from_le_bytes(arr) as i64)
-        }),
-        ReflectFieldKind::I64 => slice.get(0..8).map(|b| {
-            let arr: [u8; 8] = b.try_into().unwrap();
-            vox_ui::UiValue::Int(i64::from_le_bytes(arr))
-        }),
-        ReflectFieldKind::F32 => slice.get(0..4).map(|b| {
-            let arr: [u8; 4] = b.try_into().unwrap();
-            vox_ui::UiValue::Float(f64::from(f32::from_le_bytes(arr)))
-        }),
-        ReflectFieldKind::F64 => slice.get(0..8).map(|b| {
-            let arr: [u8; 8] = b.try_into().unwrap();
-            vox_ui::UiValue::Float(f64::from_le_bytes(arr))
-        }),
+        ReflectFieldKind::U64 => read_u64_le(slice, 0)
+            .map(|value| vox_ui::UiValue::Int(value as i64)),
+        ReflectFieldKind::I64 => read_i64_le(slice, 0)
+            .map(|value| vox_ui::UiValue::Int(value)),
+        ReflectFieldKind::F32 => read_f32_le(slice, 0)
+            .map(|value| vox_ui::UiValue::Float(f64::from(value))),
+        ReflectFieldKind::F64 => read_f64_le(slice, 0)
+            .map(|value| vox_ui::UiValue::Float(value)),
         ReflectFieldKind::Bool => slice
             .first()
             .map(|&value| vox_ui::UiValue::Bool(value != 0)),
         ReflectFieldKind::Vec2F32 => {
-            if slice.len() < 8 {
-                return None;
-            }
-            let x = f32::from_le_bytes(slice[0..4].try_into().unwrap());
-            let y = f32::from_le_bytes(slice[4..8].try_into().unwrap());
+            let x = read_f32_le(slice, 0)?;
+            let y = read_f32_le(slice, 4)?;
             match sub_component {
                 Some("x") => Some(vox_ui::UiValue::Float(f64::from(x))),
                 Some("y") => Some(vox_ui::UiValue::Float(f64::from(y))),
@@ -296,12 +285,9 @@ pub fn read_reflected_component_field(
             }
         }
         ReflectFieldKind::Vec3F32 => {
-            if slice.len() < 12 {
-                return None;
-            }
-            let x = f32::from_le_bytes(slice[0..4].try_into().unwrap());
-            let y = f32::from_le_bytes(slice[4..8].try_into().unwrap());
-            let z = f32::from_le_bytes(slice[8..12].try_into().unwrap());
+            let x = read_f32_le(slice, 0)?;
+            let y = read_f32_le(slice, 4)?;
+            let z = read_f32_le(slice, 8)?;
             match sub_component {
                 Some("x") => Some(vox_ui::UiValue::Float(f64::from(x))),
                 Some("y") => Some(vox_ui::UiValue::Float(f64::from(y))),
@@ -310,13 +296,10 @@ pub fn read_reflected_component_field(
             }
         }
         ReflectFieldKind::Vec4F32 => {
-            if slice.len() < 16 {
-                return None;
-            }
-            let x = f32::from_le_bytes(slice[0..4].try_into().unwrap());
-            let y = f32::from_le_bytes(slice[4..8].try_into().unwrap());
-            let z = f32::from_le_bytes(slice[8..12].try_into().unwrap());
-            let w = f32::from_le_bytes(slice[12..16].try_into().unwrap());
+            let x = read_f32_le(slice, 0)?;
+            let y = read_f32_le(slice, 4)?;
+            let z = read_f32_le(slice, 8)?;
+            let w = read_f32_le(slice, 12)?;
             match sub_component {
                 Some("x") => Some(vox_ui::UiValue::Float(f64::from(x))),
                 Some("y") => Some(vox_ui::UiValue::Float(f64::from(y))),
@@ -328,12 +311,9 @@ pub fn read_reflected_component_field(
             }
         }
         ReflectFieldKind::Vec3I32 => {
-            if slice.len() < 12 {
-                return None;
-            }
-            let x = i32::from_le_bytes(slice[0..4].try_into().unwrap());
-            let y = i32::from_le_bytes(slice[4..8].try_into().unwrap());
-            let z = i32::from_le_bytes(slice[8..12].try_into().unwrap());
+            let x = read_i32_le(slice, 0)?;
+            let y = read_i32_le(slice, 4)?;
+            let z = read_i32_le(slice, 8)?;
             match sub_component {
                 Some("x") => Some(vox_ui::UiValue::Int(i64::from(x))),
                 Some("y") => Some(vox_ui::UiValue::Int(i64::from(y))),
@@ -493,11 +473,11 @@ impl ComponentRegistry {
         registry
     }
 
-    pub fn get_by_name(&self, name: &str) -> Option<&RegisteredComponent> {
+    pub fn by_name(&self, name: &str) -> Option<&RegisteredComponent> {
         self.by_name.get(name)
     }
 
-    pub fn get_by_id(&self, component_id: ComponentId) -> Option<&RegisteredComponent> {
+    pub fn by_id(&self, component_id: ComponentId) -> Option<&RegisteredComponent> {
         self.by_id.get(&component_id)
     }
 
@@ -597,7 +577,7 @@ pub fn apply_prefab_components(
             prefabs
                 .iter()
                 .filter_map(|prefab| {
-                    let registered = registry.get_by_name(&prefab.component_name)?;
+                    let registered = registry.by_name(&prefab.component_name)?;
                     if registered.is_zst {
                         Some((registered.component_id, registered.layout, Vec::new()))
                     } else if prefab.raw_bytes.len() == registered.layout.size() {
@@ -695,67 +675,73 @@ impl Default for DynamicMessageBus {
             next_frame_records: EventFrameBuffer::default(),
             generation: 1,
         };
-        let _ = bus.register_or_resolve(MESSAGE_BLOCK_PLACED, 24, 4);
-        let _ = bus.register_or_resolve(MESSAGE_BLOCK_BROKEN, 24, 4);
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(MESSAGE_BLOCK_PLACED, 24, 4);
+        bus.register_builtin(MESSAGE_BLOCK_BROKEN, 24, 4);
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_VOXEL_EDIT_REFUSED,
             size_of::<vox_mod_abi::VoxelEditRefusedMessage>(),
             4,
         );
-        let _ = bus.register_or_resolve(MESSAGE_NEIGHBOR_CHANGED, 32, 4);
-        let _ = bus.register_or_resolve(MESSAGE_CHUNK_LOADED, 16, 4);
-        let _ = bus.register_or_resolve(MESSAGE_CHUNK_UNLOADED, 16, 4);
-        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_SPAWNED, 32, 4);
-        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_UNLOADED, 32, 4);
-        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_VOXEL_BROKEN, 48, 4);
-        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_VOXEL_REPLACED, 48, 4);
-        let _ = bus.register_or_resolve(MESSAGE_RANDOM_VOXEL_TICK, 40, 8);
-        let _ = bus.register_or_resolve(MESSAGE_RANDOM_SURFACE_TICK, 40, 8);
-        let _ = bus.register_or_resolve(MESSAGE_RANDOM_MOB_TICK, 48, 8);
-        let _ = bus.register_or_resolve(MESSAGE_RANDOM_STRUCTURE_TICK, 56, 8);
-        let _ = bus.register_or_resolve(MESSAGE_RANDOM_CHUNK_TICK, 40, 8);
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(MESSAGE_NEIGHBOR_CHANGED, 32, 4);
+        bus.register_builtin(MESSAGE_CHUNK_LOADED, 16, 4);
+        bus.register_builtin(MESSAGE_CHUNK_UNLOADED, 16, 4);
+        bus.register_builtin(MESSAGE_STRUCTURE_SPAWNED, 32, 4);
+        bus.register_builtin(MESSAGE_STRUCTURE_UNLOADED, 32, 4);
+        bus.register_builtin(MESSAGE_STRUCTURE_VOXEL_BROKEN, 48, 4);
+        bus.register_builtin(MESSAGE_STRUCTURE_VOXEL_REPLACED, 48, 4);
+        bus.register_builtin(MESSAGE_RANDOM_VOXEL_TICK, 40, 8);
+        bus.register_builtin(MESSAGE_RANDOM_SURFACE_TICK, 40, 8);
+        bus.register_builtin(MESSAGE_RANDOM_MOB_TICK, 48, 8);
+        bus.register_builtin(MESSAGE_RANDOM_STRUCTURE_TICK, 56, 8);
+        bus.register_builtin(MESSAGE_RANDOM_CHUNK_TICK, 40, 8);
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_SPAWNED,
             size_of::<vox_mod_abi::MobSpawnedMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_SPAWN_REFUSED,
             size_of::<vox_mod_abi::MobSpawnRefusedMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_GREW_UP,
             size_of::<vox_mod_abi::MobGrewUpMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_DIED,
             size_of::<vox_mod_abi::MobDiedMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_ATTACKED,
             size_of::<vox_mod_abi::MobAttackedMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_ALERTED,
             size_of::<vox_mod_abi::MobAlertedMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_DAY_PHASE_CHANGED, 16, 8);
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(vox_mod_abi::MESSAGE_DAY_PHASE_CHANGED, 16, 8);
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_UI_ACTION,
             size_of::<vox_mod_abi::UiActionMessage>(),
             align_of::<vox_mod_abi::UiActionMessage>(),
         );
-        let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_WIND_CHANGED, 16, 4);
+        bus.register_builtin(vox_mod_abi::MESSAGE_WIND_CHANGED, 16, 4);
         bus
     }
 }
 
 impl DynamicMessageBus {
+    fn register_builtin(&mut self, name: &str, size: usize, align: usize) {
+        if let Err(err) = self.register_or_resolve(name, size, align) {
+            tracing::warn!("Falha ao registrar mensagem embutida '{}': {}", name, err);
+        }
+    }
+
     pub fn register_or_resolve(
         &mut self,
         name: &str,
@@ -945,11 +931,9 @@ impl U32FieldRouteIndex {
     }
 
     fn lookup(&self, payload: &[u8]) -> &[u32] {
-        let start = self.field_offset as usize;
-        let Some(slice) = payload.get(start..start + 4) else {
+        let Some(value) = read_u32_le(payload, self.field_offset as usize) else {
             return &[];
         };
-        let value = u32::from_le_bytes(slice.try_into().unwrap());
         if (value as usize) < self.dense.len() {
             return self.dense[value as usize].as_slice();
         }
@@ -973,11 +957,9 @@ impl U64FieldRouteIndex {
     }
 
     fn lookup(&self, payload: &[u8]) -> &[u32] {
-        let start = self.field_offset as usize;
-        let Some(slice) = payload.get(start..start + 8) else {
+        let Some(value) = read_u64_le(payload, self.field_offset as usize) else {
             return &[];
         };
-        let value = u64::from_le_bytes(slice.try_into().unwrap());
         self.by_value.get(&value).map(Vec::as_slice).unwrap_or(&[])
     }
 }
@@ -1005,12 +987,13 @@ impl MessageRouteTable {
         {
             return &mut self.u32_indexes[pos];
         }
+        let new_index = self.u32_indexes.len();
         self.u32_indexes.push(U32FieldRouteIndex {
             field_offset,
             dense: Vec::new(),
             sparse: HashMap::new(),
         });
-        self.u32_indexes.last_mut().unwrap()
+        &mut self.u32_indexes[new_index]
     }
 
     fn u64_index_mut(&mut self, field_offset: u16) -> &mut U64FieldRouteIndex {
@@ -1021,11 +1004,12 @@ impl MessageRouteTable {
         {
             return &mut self.u64_indexes[pos];
         }
+        let new_index = self.u64_indexes.len();
         self.u64_indexes.push(U64FieldRouteIndex {
             field_offset,
             by_value: HashMap::new(),
         });
-        self.u64_indexes.last_mut().unwrap()
+        &mut self.u64_indexes[new_index]
     }
 }
 
@@ -1289,11 +1273,9 @@ impl EventRouter {
             };
             let record_idx_u32 = record_index as u32;
             for rule in &table.entity_component_rules {
-                let start = rule.field_offset as usize;
-                let Some(slice) = payload.get(start..start + 8) else {
+                let Some(entity_bits) = read_u64_le(payload, rule.field_offset as usize) else {
                     continue;
                 };
-                let entity_bits = u64::from_le_bytes(slice.try_into().unwrap());
                 if entity_bits == INVALID_ENTITY_BITS {
                     continue;
                 }
@@ -1588,7 +1570,9 @@ impl WasmEcsManager {
                 }
                 mem[ptr..ptr + payload.len()].copy_from_slice(payload);
             }
-            let _ = instance.store.set_fuel(MAX_GUARD_FUEL_PER_CALL);
+            if let Err(err) = instance.store.set_fuel(MAX_GUARD_FUEL_PER_CALL) {
+                tracing::warn!("Falha ao configurar fuel WASM de guard: {}", err);
+            }
             let event_ptr = instance.event_ptr;
             match eval_fn.call(&mut instance.store, (guard.guard_id, event_ptr, payload.len() as u32)) {
                 Ok(packed) => {
@@ -1827,7 +1811,7 @@ impl WasmEcsManager {
                 message: error.to_string(),
             })?;
 
-        if let Some(err) = store.data().init_error.clone() {
+        if let Some(err) = store.data_mut().init_error.take() {
             return Err(WasmEcsError::InitFailed {
                 module: label,
                 message: err,
@@ -1836,12 +1820,24 @@ impl WasmEcsManager {
 
         store.data_mut().init_phase = false;
 
-        let pending_components = store.data().pending_components.clone();
-        let pending_messages = store.data().pending_messages.clone();
-        let pending_systems = store.data().pending_systems.clone();
-        let pending_event_routes = store.data().pending_event_routes.clone();
-        let pending_edit_guards = store.data().pending_edit_guards.clone();
-        let pending_chunk_tickers = store.data().pending_chunk_tickers.clone();
+        let (
+            pending_components,
+            pending_messages,
+            pending_systems,
+            pending_event_routes,
+            pending_edit_guards,
+            pending_chunk_tickers,
+        ) = {
+            let host = store.data_mut();
+            (
+                host.pending_components.clone(),
+                host.pending_messages.clone(),
+                std::mem::take(&mut host.pending_systems),
+                std::mem::take(&mut host.pending_event_routes),
+                std::mem::take(&mut host.pending_edit_guards),
+                std::mem::take(&mut host.pending_chunk_tickers),
+            )
+        };
         let block_tags_snapshot = Arc::clone(&store.data().block_tags);
         let mob_tags_snapshot = Arc::clone(&store.data().mob_tags);
         let structure_tags_snapshot = Arc::clone(&store.data().structure_tags);
@@ -2236,7 +2232,9 @@ fn schedule_dynamic_system(
                         .map(|wind| wind.sampler().clone())
                         .unwrap_or_default();
 
-                    let _ = instance.store.set_fuel(fuel_per_tick);
+                    if let Err(err) = instance.store.set_fuel(fuel_per_tick) {
+                        tracing::warn!("Falha ao configurar fuel WASM de sistema: {}", err);
+                    }
                     let run_result = {
                         let _run_zone = vox_tracy::zone_span("wasm_ecs_run_system");
                         let scratch_ptr = instance.scratch_ptr;
@@ -2367,7 +2365,9 @@ fn schedule_dynamic_system(
                     .map(|wind| wind.sampler().clone())
                     .unwrap_or_default();
 
-                let _ = instance.store.set_fuel(fuel_per_tick);
+                if let Err(err) = instance.store.set_fuel(fuel_per_tick) {
+                    tracing::warn!("Falha ao configurar fuel WASM de sistema: {}", err);
+                }
                 let run_result = {
                     let _run_zone = vox_tracy::zone_span("wasm_ecs_run_system");
                     let scratch_ptr_u32 = instance.scratch_ptr;
@@ -2720,7 +2720,7 @@ fn drain_guest_commands(
             CMD_OP_INSERT => {
                 if let Some(reg) = local_components.get(&header.component_or_message_handle)
                     && payload.len() == reg.layout.size()
-                    && registry.get_by_id(reg.component_id).is_some()
+                    && registry.by_id(reg.component_id).is_some()
                 {
                     parsed_ops.push(ParsedCommand::Insert {
                         target_kind: header.target_kind,
@@ -3067,6 +3067,20 @@ fn validate_host_no_aliasing(cols: &[ResolvedColumn]) -> Result<(), String> {
 fn register_ecs_host_functions(
     linker: &mut Linker<WasmEcsHostState>,
 ) -> Result<(), wasmtime::Error> {
+    register_schema_host_functions(linker)?;
+    register_asset_and_command_host_functions(linker)?;
+    register_voxel_and_fluid_host_functions(linker)?;
+    register_entity_and_block_host_functions(linker)?;
+    register_spatial_voxel_host_functions(linker)?;
+    register_spatial_entity_host_functions(linker)?;
+    register_nav_and_world_host_functions(linker)?;
+    register_guard_and_sampler_host_functions(linker)?;
+    Ok(())
+}
+
+fn register_schema_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "register_component",
@@ -3177,8 +3191,8 @@ fn register_ecs_host_functions(
                     let start = msg_reads_ptr as usize;
                     let byte_len = (msg_reads_len as usize) * size_of::<u32>();
                     if let Some(slice) = memory.data(&caller).get(start..start + byte_len) {
-                        for chunk in slice.chunks_exact(4) {
-                            msg_reads.push(u32::from_le_bytes(chunk.try_into().unwrap()));
+                        for chunk in slice.as_chunks::<4>().0 {
+                            msg_reads.push(u32::from_le_bytes(*chunk));
                         }
                     }
                 }
@@ -3225,7 +3239,12 @@ fn register_ecs_host_functions(
                 .insert(system_id, PendingEventRouteDecl { flags, rules });
         },
     )?;
+    Ok(())
+}
 
+fn register_asset_and_command_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "resolve_block_id",
@@ -3292,7 +3311,12 @@ fn register_ecs_host_functions(
             0
         },
     )?;
+    Ok(())
+}
 
+fn register_voxel_and_fluid_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "voxel_get_block",
@@ -3362,13 +3386,7 @@ fn register_ecs_host_functions(
             let Some(dst) = memory.data_mut(&mut caller).get_mut(start..end) else {
                 return 0;
             };
-            let src = unsafe {
-                std::slice::from_raw_parts(
-                    &abi as *const vox_mod_abi::AbiFluidSample as *const u8,
-                    std::mem::size_of::<vox_mod_abi::AbiFluidSample>(),
-                )
-            };
-            dst.copy_from_slice(src);
+            dst.copy_from_slice(bytemuck::bytes_of(&abi));
             1
         },
     )?;
@@ -3494,7 +3512,12 @@ fn register_ecs_host_functions(
                 .unwrap_or(INVALID_SURFACE_Y)
         },
     )?;
+    Ok(())
+}
 
+fn register_entity_and_block_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "voxel_get_entity",
@@ -3553,7 +3576,12 @@ fn register_ecs_host_functions(
             u32::from(has_tag)
         },
     )?;
+    Ok(())
+}
 
+fn register_spatial_voxel_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "voxel_find_nearest_with_tag",
@@ -3872,7 +3900,12 @@ fn register_ecs_host_functions(
             visited.len() as u32
         },
     )?;
+    Ok(())
+}
 
+fn register_spatial_entity_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "spatial_query_entities_in_sphere",
@@ -4062,7 +4095,12 @@ fn register_ecs_host_functions(
             accepted
         },
     )?;
+    Ok(())
+}
 
+fn register_nav_and_world_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "nav_request_path",
@@ -4256,7 +4294,12 @@ fn register_ecs_host_functions(
             u32::from(catalog.evaluate(condition_id, [x, y, z], &guard, &caller.data().block_tags))
         },
     )?;
+    Ok(())
+}
 
+fn register_guard_and_sampler_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
     linker.func_wrap(
         "engine",
         "register_edit_guard",
@@ -4573,6 +4616,42 @@ const fn align_up(value: usize, align: usize) -> usize {
     (value + (align - 1)) & !(align - 1)
 }
 
+fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(u32::from_le_bytes(array))
+}
+
+fn read_i32_le(bytes: &[u8], offset: usize) -> Option<i32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(i32::from_le_bytes(array))
+}
+
+fn read_u64_le(bytes: &[u8], offset: usize) -> Option<u64> {
+    let end = offset.checked_add(8)?;
+    let array: [u8; 8] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(u64::from_le_bytes(array))
+}
+
+fn read_i64_le(bytes: &[u8], offset: usize) -> Option<i64> {
+    let end = offset.checked_add(8)?;
+    let array: [u8; 8] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(i64::from_le_bytes(array))
+}
+
+fn read_f32_le(bytes: &[u8], offset: usize) -> Option<f32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(f32::from_le_bytes(array))
+}
+
+fn read_f64_le(bytes: &[u8], offset: usize) -> Option<f64> {
+    let end = offset.checked_add(8)?;
+    let array: [u8; 8] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(f64::from_le_bytes(array))
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
@@ -4677,7 +4756,7 @@ mod tests {
 
         let comp_id = world
             .resource::<ComponentRegistry>()
-            .get_by_name("test:counter")
+            .by_name("test:counter")
             .unwrap()
             .component_id;
         let layout = Layout::from_size_align(4, 4).unwrap();
@@ -4965,7 +5044,7 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
 
         let torch_comp_id = world
             .resource::<ComponentRegistry>()
-            .get_by_name("core:torch_fuel")
+            .by_name("core:torch_fuel")
             .unwrap()
             .component_id;
         let remaining_after_30 =
@@ -5262,7 +5341,7 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         let registry = ComponentRegistry::with_native_components(&mut world);
         let target_entity = world.spawn(Transform::default()).id();
         let other_entity = world.spawn_empty().id();
-        let transform_reg = registry.get_by_name(COMPONENT_TRANSFORM).unwrap().clone();
+        let transform_reg = registry.by_name(COMPONENT_TRANSFORM).unwrap().clone();
 
         let mut bus = DynamicMessageBus::default();
         let custom_msg = bus.register_or_resolve("test:entity_hit", 8, 8).unwrap();
@@ -5710,5 +5789,16 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         let natural_mask = u32::from_le_bytes(mem[16388..16392].try_into().unwrap());
         assert_eq!(player_mask, vox_mod_abi::VOXEL_PROVENANCE_PLAYER_BUILT);
         assert_eq!(natural_mask, 0);
+    }
+
+    #[test]
+    fn read_le_helpers_truncated_return_none() {
+        assert_eq!(read_u32_le(&[1, 2, 3], 0), None);
+        assert_eq!(read_i32_le(&[1, 2], 0), None);
+        assert_eq!(read_f32_le(&[1, 2, 3], 0), None);
+        assert_eq!(read_u64_le(&[1, 2, 3, 4, 5, 6, 7], 0), None);
+        assert_eq!(read_i64_le(&[0; 4], 0), None);
+        assert_eq!(read_f64_le(&[0; 7], 0), None);
+        assert_eq!(read_u32_le(&[1, 0, 0, 0], usize::MAX), None);
     }
 }

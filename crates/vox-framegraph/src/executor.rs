@@ -126,7 +126,7 @@ fn begin_dynamic_rendering(
     for (attachment_index, slot) in color_attachments.iter_mut().take(color_count).enumerate() {
         let desc = pass.color_attachments[attachment_index];
         *slot = vk::RenderingAttachmentInfo::default()
-            .image_view(frame_graph.get_vk_image_view(desc.handle))
+            .image_view(frame_graph.vk_image_view(desc.handle))
             .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
             .load_op(desc.load_op)
             .store_op(desc.store_op)
@@ -141,7 +141,7 @@ fn begin_dynamic_rendering(
         };
         Some(
             vk::RenderingAttachmentInfo::default()
-                .image_view(frame_graph.get_vk_image_view(pass.depth_attachment.handle))
+                .image_view(frame_graph.vk_image_view(pass.depth_attachment.handle))
                 .image_layout(depth_layout)
                 .load_op(pass.depth_attachment.load_op)
                 .store_op(pass.depth_attachment.store_op)

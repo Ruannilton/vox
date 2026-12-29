@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
@@ -126,14 +126,14 @@ struct VoxelColliderBuildResult {
 }
 
 struct VoxelColliderBuilderWorker {
-    request_sender: Option<Sender<VoxelColliderBuildRequest>>,
+    request_sender: Option<SyncSender<VoxelColliderBuildRequest>>,
     result_receiver: Mutex<Receiver<VoxelColliderBuildResult>>,
     thread_handle: Option<JoinHandle<()>>,
 }
 
 impl VoxelColliderBuilderWorker {
     fn spawn() -> Self {
-        let (request_sender, request_receiver) = mpsc::channel::<VoxelColliderBuildRequest>();
+        let (request_sender, request_receiver) = mpsc::sync_channel::<VoxelColliderBuildRequest>(64);
         let (result_sender, result_receiver) = mpsc::channel::<VoxelColliderBuildResult>();
         let thread_handle = thread::Builder::new()
             .name("vox-rapier-build".to_owned())
@@ -258,7 +258,7 @@ impl SubvoxelColliderCache {
         }
 
         self.shared_exact_shapes
-            .retain(|&shape_id, _| pool.get_grid(shape_id).is_some());
+            .retain(|&shape_id, _| pool.grid(shape_id).is_some());
 
         let limit = rebuild_budget.max(1);
         let mut rebuilt = 0usize;
@@ -301,7 +301,7 @@ impl SubvoxelColliderCache {
             }
 
             let collider_handle = match mode {
-                SubvoxelCollisionMode::TightAabb => pool.get_header(shape_id).and_then(|header| {
+                SubvoxelCollisionMode::TightAabb => pool.header(shape_id).and_then(|header| {
                     if header.occupied_count == 0 {
                         return None;
                     }
@@ -328,7 +328,7 @@ impl SubvoxelColliderCache {
                 SubvoxelCollisionMode::Exact => {
                     let shared = if let Some(existing) = self.shared_exact_shapes.get(&shape_id) {
                         Some(existing.clone())
-                    } else if let Some(grid) = pool.get_grid(shape_id) {
+                    } else if let Some(grid) = pool.grid(shape_id) {
                         let surface = extract_surface_subvoxels_16(&grid.occupancy);
                         if surface.is_empty() {
                             None
@@ -886,7 +886,7 @@ impl VoxelColliderCache {
                 .as_ref()
                 .and_then(|worker| worker.request_sender.as_ref())
                 && sender
-                    .send(VoxelColliderBuildRequest {
+                    .try_send(VoxelColliderBuildRequest {
                         coord,
                         edit_seq,
                         solid_bits: page.solid.clone(),

@@ -537,7 +537,7 @@ impl EcsWorld {
             position: camera.position,
             rotation: camera.rotation,
             direction: camera.direction,
-            view_projection: camera.get_view_projection(),
+            view_projection: camera.view_projection(),
             selected_block: self
                 .world
                 .resource::<GameplayState>()
@@ -605,7 +605,7 @@ impl EcsWorld {
         render_pose.position = position;
         render_pose.rotation = camera.rotation;
         render_pose.direction = camera.direction;
-        render_pose.view_projection = camera.get_view_projection();
+        render_pose.view_projection = camera.view_projection();
         self.world.insert_resource(RestoredPlayerUnstuck);
     }
 
@@ -939,12 +939,7 @@ impl EcsWorld {
         let _ = self.world.remove_resource::<StructureNameLookup>();
     }
 
-    pub fn step_and_update(
-        &mut self,
-        frame_delta_seconds: f32,
-        voxel_engine: &VoxelEngine,
-        assets: &VoxelAssets,
-    ) {
+    fn ensure_world_handles(&mut self, voxel_engine: &VoxelEngine) {
         if !self.world.contains_resource::<MirrorHandle>() {
             self.world
                 .insert_resource(MirrorHandle(Arc::clone(voxel_engine.mirror())));
@@ -979,6 +974,13 @@ impl EcsWorld {
             self.world
                 .insert_resource(FluidHandle(voxel_engine.fluid_bridge()));
         }
+    }
+
+    fn sync_physics_colliders_for_step(
+        &mut self,
+        voxel_engine: &VoxelEngine,
+        assets: &VoxelAssets,
+    ) -> usize {
         let camera_chunk = chunk_coordinate_from_world(self.render_pose().position.to_array());
         let mut focus_chunks = vec![camera_chunk];
         for transform in self
@@ -1042,6 +1044,17 @@ impl EcsWorld {
                 },
             );
         }
+        rebuilt_chunks
+    }
+
+    pub fn step_and_update(
+        &mut self,
+        frame_delta_seconds: f32,
+        voxel_engine: &VoxelEngine,
+        assets: &VoxelAssets,
+    ) {
+        self.ensure_world_handles(voxel_engine);
+        let rebuilt_chunks = self.sync_physics_colliders_for_step(voxel_engine, assets);
 
         {
             let _sync_zone = vox_tracy::zone_span("ecs_stateful_sync");
@@ -1584,7 +1597,7 @@ impl EcsWorld {
                         let state = self
                             .world
                             .get::<crate::subvoxel_render::SubvoxelInstanceState>(entity)?;
-                        let grid = pool.get_grid(state.shape_id)?;
+                        let grid = pool.grid(state.shape_id)?;
                         Some((
                             grid,
                             state.rotation_yaw,
@@ -1612,7 +1625,7 @@ impl EcsWorld {
             && let Some(mut camera_rig) = self.world.get_mut::<CameraRig>(entity)
         {
             camera_rig.camera.resize(width, height, config);
-            let view_projection = camera_rig.camera.get_view_projection();
+            let view_projection = camera_rig.camera.view_projection();
             self.world
                 .resource_mut::<InterpolatedRenderPose>()
                 .view_projection = view_projection;
@@ -2637,7 +2650,7 @@ fn extract_render_pose_system(
     render_pose.position = camera_rig.camera.position;
     render_pose.rotation = camera_rig.camera.rotation;
     render_pose.direction = camera_rig.camera.direction;
-    render_pose.view_projection = camera_rig.camera.get_view_projection();
+    render_pose.view_projection = camera_rig.camera.view_projection();
     render_pose.selected_block = gameplay.manager.selected_block;
 }
 

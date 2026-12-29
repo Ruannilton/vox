@@ -2,14 +2,14 @@ mod engine_state;
 mod events;
 mod tracy_capture;
 mod utils;
-pub mod vox_app_config;
+pub(crate) mod vox_app_config;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ash::vk::{self};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use vox_engine::atmosphere::AtmosphereInput;
 use vox_engine::camera_chunk_tracker::CameraChunkTracker;
 use vox_engine::cli::CliOptions;
@@ -64,7 +64,7 @@ use crate::voxapp::engine_state::{EngineState, recreate_render_resources, resolv
 use crate::voxapp::tracy_capture::TracyCaptureSession;
 use crate::voxapp::vox_app_config::VoxAppConfig;
 
-pub struct VoxApp {
+pub(crate) struct VoxApp {
     cli: CliOptions,
     config: Config,
     config_path: PathBuf,
@@ -110,7 +110,7 @@ pub struct VoxApp {
 }
 
 impl VoxApp {
-    pub fn new(config: VoxAppConfig, loaded_world: Option<LoadedWorld>) -> Self {
+    pub(crate) fn new(config: VoxAppConfig, loaded_world: Option<LoadedWorld>) -> Self {
         let cursor_capture_desired = config.cli.replay_path.is_none();
         let active_feature_signature = config.config.render_features.topology_signature();
         let active_streaming_signature = config.config.streaming_pool_signature();
@@ -171,7 +171,7 @@ impl VoxApp {
         i32::from(self.failed)
     }
 
-    pub fn shutdown(&mut self) {
+    pub(crate) fn shutdown(&mut self) {
         if self.shutting_down {
             return;
         }
@@ -253,14 +253,18 @@ impl VoxApp {
         #[cfg(debug_assertions)]
         {
             if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
-                let _ = gpu.wait_idle();
+                if let Err(err) = gpu.wait_idle() {
+                    warn!("Falha em gpu.wait_idle() antes do vram_capture: {}", err);
+                }
                 vram_capture.collect_all(gpu, self.frame_index);
             }
             vox_engine::debug::journal::finish();
         }
 
         if self.cli.full_teardown {
-            let _ = gpu.wait_idle();
+            if let Err(err) = gpu.wait_idle() {
+                warn!("Falha em gpu.wait_idle() no teardown: {}", err);
+            }
             #[cfg(debug_assertions)]
             if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
                 vram_capture.destroy(gpu);
@@ -337,7 +341,12 @@ impl VoxApp {
 
         let preserved_edits = engine_state.voxel_engine.capture_for_reload();
         engine_state.voxel_engine.stop_workers();
-        let _ = engine_state.gpu.wait_idle();
+        if let Err(err) = engine_state.gpu.wait_idle() {
+            warn!(
+                "Falha em gpu.wait_idle() ao recarregar streaming: {}",
+                err
+            );
+        }
         self.ecs.prepare_for_streaming_reload();
         {
             let allocator_guard = engine_state.gpu.allocator.lock();
@@ -403,7 +412,7 @@ impl VoxApp {
         );
     }
 
-    pub fn render_frame(&mut self, delta_seconds: f32) {
+    pub(crate) fn render_frame(&mut self, delta_seconds: f32) {
         let frame_zone = vox_tracy::zone_span("frame");
 
         if self.pending_streaming_reconfig {
@@ -670,16 +679,20 @@ impl VoxApp {
         if let Some(allocator) = allocator_guard.as_ref() {
             let ui_hud = &mut self.ui_hud;
             let config = &mut self.config;
-            let _ = ui_system.begin_and_build(window, allocator, self.cursor_captured, |ctx| {
-                menu_actions = ui_hud.build_menu_window(ctx, config, day_fraction);
-                selector_actions = ui_hud.build_selector_modal(
-                    ctx,
-                    &selector_blocks,
-                    &selector_mobs,
-                    selected_block,
-                    selected_mob_species,
-                );
-            });
+            if let Err(err) =
+                ui_system.begin_and_build(window, allocator, self.cursor_captured, |ctx| {
+                    menu_actions = ui_hud.build_menu_window(ctx, config, day_fraction);
+                    selector_actions = ui_hud.build_selector_modal(
+                        ctx,
+                        &selector_blocks,
+                        &selector_mobs,
+                        selected_block,
+                        selected_mob_species,
+                    );
+                })
+            {
+                warn!("Falha ao construir UI do quadro: {}", err);
+            }
         }
         drop(allocator_guard);
 
@@ -780,7 +793,9 @@ impl VoxApp {
         }
 
         if swapchain.render_extent(self.config.render_scale_percent) != render_targets.extent {
-            let _ = gpu.wait_idle();
+            if let Err(err) = gpu.wait_idle() {
+                warn!("Falha em gpu.wait_idle() ao redimensionar: {}", err);
+            }
             {
                 let allocator_guard = gpu.allocator.lock();
                 if let Some(allocator) = allocator_guard.as_ref() {
@@ -800,36 +815,46 @@ impl VoxApp {
 
         let new_signature = self.config.render_features.topology_signature();
         if new_signature != self.active_feature_signature {
-            let _ = gpu.wait_idle();
+            if let Err(err) = gpu.wait_idle() {
+                warn!("Falha em gpu.wait_idle() ao trocar features: {}", err);
+            }
             {
                 let allocator_guard = gpu.allocator.lock();
                 if let Some(allocator) = allocator_guard.as_ref() {
                     transient_pool.destroy_vulkan(&gpu.device, allocator);
                 }
             }
-            let _ = entity_light.ensure_buffers(
+            if let Err(err) = entity_light.ensure_buffers(
                 gpu,
                 &self.config,
                 gpu.frames[0].command_buffer,
                 render_extent,
-            );
-            let _ = voxel_rt.ensure_gi_buffers(
+            ) {
+                error!("Falha ao ajustar buffers de luz: {}", err);
+            }
+            if let Err(err) = voxel_rt.ensure_gi_buffers(
                 gpu,
                 gpu.frames[0].command_buffer,
                 render_extent,
                 self.config.render_features.gi_wavefront_restir_active(),
-            );
-            let _ = engine_state.voxel_surface_cache.ensure_buffers(
+            ) {
+                error!("Falha ao ajustar buffers de GI: {}", err);
+            }
+            if let Err(err) = engine_state.voxel_surface_cache.ensure_buffers(
                 gpu,
                 gpu.frames[0].command_buffer,
                 self.config.frames_in_flight,
                 self.config.render_features.gi_surface_cache_active(),
-            );
-            let _ = engine_state.voxel_sky_exposure.ensure_volume(
+            ) {
+                error!("Falha ao ajustar surface cache: {}", err);
+            }
+            if let Err(err) = engine_state.voxel_sky_exposure.ensure_volume(
                 gpu,
                 gpu.frames[0].command_buffer,
                 self.config.render_features.sky_exposure_active(),
-            );
+            ) {
+                error!("Falha ao ajustar sky exposure: {}", err);
+            }
             if let Err(err) = engine_state.atmosphere.ensure_features(gpu, &self.config) {
                 error!("Falha ao ajustar nuvens e particulas: {}", err);
             }
@@ -840,10 +865,17 @@ impl VoxApp {
         }
 
         unsafe {
-            let _ = gpu.device.reset_fences(&[frame.in_flight_fence]);
-            let _ = gpu
+            if let Err(err) = gpu.device.reset_fences(&[frame.in_flight_fence]) {
+                error!("Erro em reset_fences: {}", err);
+                return;
+            }
+            if let Err(err) = gpu
                 .device
-                .reset_command_buffer(frame.command_buffer, vk::CommandBufferResetFlags::empty());
+                .reset_command_buffer(frame.command_buffer, vk::CommandBufferResetFlags::empty())
+            {
+                error!("Erro em reset_command_buffer: {}", err);
+                return;
+            }
             let begin_info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
             if let Err(err) = gpu
@@ -880,527 +912,24 @@ impl VoxApp {
 
         let mut on_pass_begin =
             move |cmd: vk::CommandBuffer, pass: &vox_framegraph::RenderPassNode| -> u64 {
+                // SAFETY: `gpu_ptr` e `telemetry_ptr` permanecem validos durante todo `record_world_and_ui_frame`.
                 let gpu_ref = unsafe { &*(gpu_ptr as *const GpuContext) };
+                // SAFETY: Acesso exclusivo a `telemetry` dentro dos hooks sequenciais do executor.
                 let tel = unsafe { &mut *(telemetry_ptr as *mut Telemetry) };
-                let marker = match pass.telemetry_tag {
-                    TELEMETRY_TAG_APPLY_EDITS => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            2,
-                            3,
-                            "ApplyEdits",
-                        );
-                        BREADCRUMB_APPLY_EDITS
-                    }
-                    TELEMETRY_TAG_BUILD_WORK_QUEUE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            4,
-                            5,
-                            "BuildWorkQueue",
-                        );
-                        BREADCRUMB_BUILD_WORK_QUEUE
-                    }
-                    TELEMETRY_TAG_FINALIZE_WORK_QUEUE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            6,
-                            7,
-                            "FinalizeWorkQueue",
-                        );
-                        BREADCRUMB_FINALIZE_WORK_QUEUE
-                    }
-                    TELEMETRY_TAG_DRAW_MESH_P1 => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            8,
-                            9,
-                            "DrawMeshP1",
-                        );
-                        BREADCRUMB_MESH_DRAW
-                    }
-                    TELEMETRY_TAG_LOD_WQ_BEGIN => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            10,
-                            11,
-                            "LodWorkQueue",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_HEAVY_WQ_BEGIN => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            12,
-                            13,
-                            "HeavyWorkQueue",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_HIZ_BUILD_P1 => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            14,
-                            15,
-                            "HiZBuildP1",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_DRAW_MESH_P2 => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            16,
-                            17,
-                            "DrawMeshP2",
-                        );
-                        BREADCRUMB_MESH_DRAW
-                    }
-                    TELEMETRY_TAG_HIZ_BUILD_P2 => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            20,
-                            21,
-                            "HiZBuildP2",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_ENTITY_LIGHT_CLEAR => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            22,
-                            23,
-                            "EntityLightClear",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            24,
-                            25,
-                            "LightCollectEmitters",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_LIGHT_GRID_COUNT => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            26,
-                            27,
-                            "LightGridCount",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_LIGHT_GRID_ALLOCATE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            28,
-                            29,
-                            "LightGridAllocate",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_LIGHT_GRID_SCATTER => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            30,
-                            31,
-                            "LightGridScatter",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            32,
-                            33,
-                            "DirectInitialTemporal",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_DIRECT_SPATIAL => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            34,
-                            35,
-                            "DirectSpatial",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_DIRECT_ATROUS_BEGIN => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            36,
-                            37,
-                            "DirectAtrous",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_WF_RAYGEN => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            38,
-                            39,
-                            "WfRayGen",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_WF_INTERSECT => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            40,
-                            41,
-                            "WfIntersect",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_WF_HIT_SHADE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            48,
-                            49,
-                            "WfHitShade",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_WF_SHADOW_TRAVERSE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            50,
-                            51,
-                            "WfShadowTraverse",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_GI_RESTIR_TEMPORAL => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            52,
-                            53,
-                            "GiRestirTemporal",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_GI_RESTIR_SPATIAL => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            54,
-                            55,
-                            "GiRestirSpatial",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_RT_DENOISE_BEGIN => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            42,
-                            43,
-                            "RtDenoise",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SC_MARK => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            56,
-                            57,
-                            "ScMarkVisible",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SC_SCHEDULE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            58,
-                            59,
-                            "ScBuildSchedule",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SC_RAYGEN => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            60,
-                            61,
-                            "ScWfRayGen",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SC_INTERSECT => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            62,
-                            63,
-                            "ScWfIntersect",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SC_HIT_SHADE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            64,
-                            65,
-                            "ScWfHitShade",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SC_SHADOW => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            66,
-                            67,
-                            "ScWfShadow",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SC_INTEGRATE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            68,
-                            69,
-                            "ScLuxelIntegrate",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SC_DENOISE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            70,
-                            71,
-                            "ScDenoiseCoplanar",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_FLUID_BUILD_WQ => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            72,
-                            73,
-                            "FluidBuildWq",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_DRAW_TRANSLUCENT => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            74,
-                            75,
-                            "DrawTranslucent",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_DRAW_FLUID => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            76,
-                            77,
-                            "DrawFluid",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_COMPOSITE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            44,
-                            45,
-                            "Composite",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SKY_EXPOSURE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            80,
-                            81,
-                            "SkyExposure",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_UPSCALE_SCENE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            78,
-                            79,
-                            "UpscaleScene",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SUBVOXEL_CULL => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            82,
-                            83,
-                            "SubvoxelCull",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            84,
-                            85,
-                            "SubvoxelDrawOpaque",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SUBVOXEL_DRAW_TRANSLUCENT => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            86,
-                            87,
-                            "SubvoxelDrawTranslucent",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_SUBVOXEL_HASH_BUILD => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            88,
-                            89,
-                            "SubvoxelHashBuild",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_GI_SPATIAL_VISIBILITY => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            90,
-                            91,
-                            "GiSpatialVisibility",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_CLOUD_LAYER => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            92,
-                            93,
-                            "CloudLayer",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_PARTICLES_UPDATE => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            94,
-                            95,
-                            "ParticlesUpdate",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_DRAW_PARTICLES => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            96,
-                            97,
-                            "DrawParticles",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    TELEMETRY_TAG_UI_PASS => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            46,
-                            47,
-                            "UiPass",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    _ => BREADCRUMB_FRAME_GRAPH_PASS,
+                let marker = if let Some((begin_slot, end_slot, label, breadcrumb)) =
+                    pass_telemetry_begin_spec(pass.telemetry_tag)
+                {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        begin_slot,
+                        end_slot,
+                        label,
+                    );
+                    breadcrumb
+                } else {
+                    BREADCRUMB_FRAME_GRAPH_PASS
                 };
 
                 gpu_crash_dump.set_checkpoint(gpu_ref, cmd, marker);
@@ -1409,151 +938,12 @@ impl VoxApp {
             };
         let mut on_pass_end =
             move |cmd: vk::CommandBuffer, pass: &vox_framegraph::RenderPassNode, _token: u64| {
+                // SAFETY: `gpu_ptr` e `telemetry_ptr` permanecem validos durante todo `record_world_and_ui_frame`.
                 let gpu_ref = unsafe { &*(gpu_ptr as *const GpuContext) };
+                // SAFETY: Acesso exclusivo a `telemetry` dentro dos hooks sequenciais do executor.
                 let tel = unsafe { &mut *(telemetry_ptr as *mut Telemetry) };
-                match pass.telemetry_tag {
-                    TELEMETRY_TAG_APPLY_EDITS => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 3)
-                    }
-                    TELEMETRY_TAG_BUILD_WORK_QUEUE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 5)
-                    }
-                    TELEMETRY_TAG_FINALIZE_WORK_QUEUE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 7)
-                    }
-                    TELEMETRY_TAG_DRAW_MESH_P1 => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 9)
-                    }
-                    TELEMETRY_TAG_LOD_WQ_END => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 11)
-                    }
-                    TELEMETRY_TAG_HEAVY_WQ_END => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 13)
-                    }
-                    TELEMETRY_TAG_HIZ_BUILD_P1 => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 15)
-                    }
-                    TELEMETRY_TAG_DRAW_MESH_P2 => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 17)
-                    }
-                    TELEMETRY_TAG_HIZ_BUILD_P2 => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 21)
-                    }
-                    TELEMETRY_TAG_ENTITY_LIGHT_CLEAR => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 23)
-                    }
-                    TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 25)
-                    }
-                    TELEMETRY_TAG_LIGHT_GRID_COUNT => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 27)
-                    }
-                    TELEMETRY_TAG_LIGHT_GRID_ALLOCATE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 29)
-                    }
-                    TELEMETRY_TAG_LIGHT_GRID_SCATTER => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 31)
-                    }
-                    TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 33)
-                    }
-                    TELEMETRY_TAG_DIRECT_SPATIAL => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 35)
-                    }
-                    TELEMETRY_TAG_DIRECT_ATROUS_END => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 37)
-                    }
-                    TELEMETRY_TAG_WF_RAYGEN => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 39)
-                    }
-                    TELEMETRY_TAG_WF_INTERSECT => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 41)
-                    }
-                    TELEMETRY_TAG_WF_HIT_SHADE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 49)
-                    }
-                    TELEMETRY_TAG_WF_SHADOW_TRAVERSE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 51)
-                    }
-                    TELEMETRY_TAG_GI_RESTIR_TEMPORAL => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 53)
-                    }
-                    TELEMETRY_TAG_GI_RESTIR_SPATIAL => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 55)
-                    }
-                    TELEMETRY_TAG_RT_DENOISE_END => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 43)
-                    }
-                    TELEMETRY_TAG_SC_MARK => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 57)
-                    }
-                    TELEMETRY_TAG_SC_SCHEDULE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 59)
-                    }
-                    TELEMETRY_TAG_SC_RAYGEN => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 61)
-                    }
-                    TELEMETRY_TAG_SC_INTERSECT => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 63)
-                    }
-                    TELEMETRY_TAG_SC_HIT_SHADE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 65)
-                    }
-                    TELEMETRY_TAG_SC_SHADOW => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 67)
-                    }
-                    TELEMETRY_TAG_SC_INTEGRATE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 69)
-                    }
-                    TELEMETRY_TAG_SC_DENOISE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 71)
-                    }
-                    TELEMETRY_TAG_FLUID_BUILD_WQ => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 73)
-                    }
-                    TELEMETRY_TAG_DRAW_TRANSLUCENT => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 75)
-                    }
-                    TELEMETRY_TAG_DRAW_FLUID => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 77)
-                    }
-                    TELEMETRY_TAG_COMPOSITE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 45)
-                    }
-                    TELEMETRY_TAG_SKY_EXPOSURE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 81)
-                    }
-                    TELEMETRY_TAG_UPSCALE_SCENE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 79)
-                    }
-                    TELEMETRY_TAG_SUBVOXEL_CULL => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 83)
-                    }
-                    TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 85)
-                    }
-                    TELEMETRY_TAG_SUBVOXEL_DRAW_TRANSLUCENT => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 87)
-                    }
-                    TELEMETRY_TAG_SUBVOXEL_HASH_BUILD => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 89)
-                    }
-                    TELEMETRY_TAG_GI_SPATIAL_VISIBILITY => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 91)
-                    }
-                    TELEMETRY_TAG_CLOUD_LAYER => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 93)
-                    }
-                    TELEMETRY_TAG_PARTICLES_UPDATE => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 95)
-                    }
-                    TELEMETRY_TAG_DRAW_PARTICLES => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 97)
-                    }
-                    TELEMETRY_TAG_UI_PASS => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 47)
-                    }
-                    _ => {}
+                if let Some(end_slot) = pass_telemetry_end_slot(pass.telemetry_tag) {
+                    tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, end_slot);
                 }
             };
         let mut hooks = ExecutorHooks {
@@ -1826,4 +1216,134 @@ fn hotbar_slot_index_at_point(ui_system: &UiSystem, logical_point: [f32; 2]) -> 
     } else {
         None
     }
+}
+
+fn pass_telemetry_begin_spec(tag: u32) -> Option<(u32, u32, &'static str, u64)> {
+    let spec = match tag {
+        TELEMETRY_TAG_APPLY_EDITS => (2, 3, "ApplyEdits", BREADCRUMB_APPLY_EDITS),
+        TELEMETRY_TAG_BUILD_WORK_QUEUE => (4, 5, "BuildWorkQueue", BREADCRUMB_BUILD_WORK_QUEUE),
+        TELEMETRY_TAG_FINALIZE_WORK_QUEUE => {
+            (6, 7, "FinalizeWorkQueue", BREADCRUMB_FINALIZE_WORK_QUEUE)
+        }
+        TELEMETRY_TAG_DRAW_MESH_P1 => (8, 9, "DrawMeshP1", BREADCRUMB_MESH_DRAW),
+        TELEMETRY_TAG_LOD_WQ_BEGIN => (10, 11, "LodWorkQueue", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_HEAVY_WQ_BEGIN => (12, 13, "HeavyWorkQueue", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_HIZ_BUILD_P1 => (14, 15, "HiZBuildP1", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_DRAW_MESH_P2 => (16, 17, "DrawMeshP2", BREADCRUMB_MESH_DRAW),
+        TELEMETRY_TAG_HIZ_BUILD_P2 => (20, 21, "HiZBuildP2", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_ENTITY_LIGHT_CLEAR => (22, 23, "EntityLightClear", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS => {
+            (24, 25, "LightCollectEmitters", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_LIGHT_GRID_COUNT => (26, 27, "LightGridCount", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_LIGHT_GRID_ALLOCATE => {
+            (28, 29, "LightGridAllocate", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_LIGHT_GRID_SCATTER => {
+            (30, 31, "LightGridScatter", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL => {
+            (32, 33, "DirectInitialTemporal", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_DIRECT_SPATIAL => (34, 35, "DirectSpatial", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_DIRECT_ATROUS_BEGIN => (36, 37, "DirectAtrous", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_WF_RAYGEN => (38, 39, "WfRayGen", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_WF_INTERSECT => (40, 41, "WfIntersect", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_RT_DENOISE_BEGIN => (42, 43, "RtDenoise", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_COMPOSITE => (44, 45, "Composite", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_UI_PASS => (46, 47, "UiPass", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_WF_HIT_SHADE => (48, 49, "WfHitShade", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_WF_SHADOW_TRAVERSE => {
+            (50, 51, "WfShadowTraverse", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_GI_RESTIR_TEMPORAL => {
+            (52, 53, "GiRestirTemporal", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_GI_RESTIR_SPATIAL => (54, 55, "GiRestirSpatial", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SC_MARK => (56, 57, "ScMarkVisible", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SC_SCHEDULE => (58, 59, "ScBuildSchedule", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SC_RAYGEN => (60, 61, "ScWfRayGen", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SC_INTERSECT => (62, 63, "ScWfIntersect", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SC_HIT_SHADE => (64, 65, "ScWfHitShade", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SC_SHADOW => (66, 67, "ScWfShadow", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SC_INTEGRATE => (68, 69, "ScLuxelIntegrate", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SC_DENOISE => (70, 71, "ScDenoiseCoplanar", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_FLUID_BUILD_WQ => (72, 73, "FluidBuildWq", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_DRAW_TRANSLUCENT => (74, 75, "DrawTranslucent", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_DRAW_FLUID => (76, 77, "DrawFluid", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_UPSCALE_SCENE => (78, 79, "UpscaleScene", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SKY_EXPOSURE => (80, 81, "SkyExposure", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SUBVOXEL_CULL => (82, 83, "SubvoxelCull", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE => {
+            (84, 85, "SubvoxelDrawOpaque", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_SUBVOXEL_DRAW_TRANSLUCENT => {
+            (86, 87, "SubvoxelDrawTranslucent", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_SUBVOXEL_HASH_BUILD => {
+            (88, 89, "SubvoxelHashBuild", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_GI_SPATIAL_VISIBILITY => {
+            (90, 91, "GiSpatialVisibility", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_CLOUD_LAYER => (92, 93, "CloudLayer", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_PARTICLES_UPDATE => (94, 95, "ParticlesUpdate", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_DRAW_PARTICLES => (96, 97, "DrawParticles", BREADCRUMB_FRAME_GRAPH_PASS),
+        _ => return None,
+    };
+    Some(spec)
+}
+
+fn pass_telemetry_end_slot(tag: u32) -> Option<u32> {
+    let slot = match tag {
+        TELEMETRY_TAG_APPLY_EDITS => 3,
+        TELEMETRY_TAG_BUILD_WORK_QUEUE => 5,
+        TELEMETRY_TAG_FINALIZE_WORK_QUEUE => 7,
+        TELEMETRY_TAG_DRAW_MESH_P1 => 9,
+        TELEMETRY_TAG_LOD_WQ_END => 11,
+        TELEMETRY_TAG_HEAVY_WQ_END => 13,
+        TELEMETRY_TAG_HIZ_BUILD_P1 => 15,
+        TELEMETRY_TAG_DRAW_MESH_P2 => 17,
+        TELEMETRY_TAG_HIZ_BUILD_P2 => 21,
+        TELEMETRY_TAG_ENTITY_LIGHT_CLEAR => 23,
+        TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS => 25,
+        TELEMETRY_TAG_LIGHT_GRID_COUNT => 27,
+        TELEMETRY_TAG_LIGHT_GRID_ALLOCATE => 29,
+        TELEMETRY_TAG_LIGHT_GRID_SCATTER => 31,
+        TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL => 33,
+        TELEMETRY_TAG_DIRECT_SPATIAL => 35,
+        TELEMETRY_TAG_DIRECT_ATROUS_END => 37,
+        TELEMETRY_TAG_WF_RAYGEN => 39,
+        TELEMETRY_TAG_WF_INTERSECT => 41,
+        TELEMETRY_TAG_RT_DENOISE_END => 43,
+        TELEMETRY_TAG_COMPOSITE => 45,
+        TELEMETRY_TAG_UI_PASS => 47,
+        TELEMETRY_TAG_WF_HIT_SHADE => 49,
+        TELEMETRY_TAG_WF_SHADOW_TRAVERSE => 51,
+        TELEMETRY_TAG_GI_RESTIR_TEMPORAL => 53,
+        TELEMETRY_TAG_GI_RESTIR_SPATIAL => 55,
+        TELEMETRY_TAG_SC_MARK => 57,
+        TELEMETRY_TAG_SC_SCHEDULE => 59,
+        TELEMETRY_TAG_SC_RAYGEN => 61,
+        TELEMETRY_TAG_SC_INTERSECT => 63,
+        TELEMETRY_TAG_SC_HIT_SHADE => 65,
+        TELEMETRY_TAG_SC_SHADOW => 67,
+        TELEMETRY_TAG_SC_INTEGRATE => 69,
+        TELEMETRY_TAG_SC_DENOISE => 71,
+        TELEMETRY_TAG_FLUID_BUILD_WQ => 73,
+        TELEMETRY_TAG_DRAW_TRANSLUCENT => 75,
+        TELEMETRY_TAG_DRAW_FLUID => 77,
+        TELEMETRY_TAG_UPSCALE_SCENE => 79,
+        TELEMETRY_TAG_SKY_EXPOSURE => 81,
+        TELEMETRY_TAG_SUBVOXEL_CULL => 83,
+        TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE => 85,
+        TELEMETRY_TAG_SUBVOXEL_DRAW_TRANSLUCENT => 87,
+        TELEMETRY_TAG_SUBVOXEL_HASH_BUILD => 89,
+        TELEMETRY_TAG_GI_SPATIAL_VISIBILITY => 91,
+        TELEMETRY_TAG_CLOUD_LAYER => 93,
+        TELEMETRY_TAG_PARTICLES_UPDATE => 95,
+        TELEMETRY_TAG_DRAW_PARTICLES => 97,
+        _ => return None,
+    };
+    Some(slot)
 }

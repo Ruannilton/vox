@@ -42,6 +42,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-120 | **Migrar sistemas CPU restantes para o `JobSystem`** | Evoluções futuras após `cpu-job-system`: solver de fluidos (`step_simulation_with_seeder`) em 2 fases (*map* → *reduce* ordenado), `audit_sleeping_frontiers`, `solid_sources.snapshot`, `chunk_ticker`, `flora_tickers`, `voxel_wind`/`wind_field`, `voxel_sky_exposure`/`voxel_light`, `voxel_entity_light` e unificação de `voxel_hydrology_stream` na fila `Background` |
+| BLK-121 | **Padronização PT→EN cross-layer de `BiomeGlobals`, `BiomeDefinition` e `BiomeNoiseLayer`** | Renomear campos em português (`semente`, `num_biomas`, `forca_distorcao`, etc.) em `crates/vox-vpack/src/types.rs` em conjunto com shaders Slang (`mods/core/worldgen/*.slang`), ferramentas Odin (`tools/vpack/*.odin`) e simuladores Python (`tools/sim/*.py`) |
+| BLK-122 | **Endurecimento incremental pós-`rust-code-quality`** | Aprofundar a subdivisão de passes de `record_world_and_ui_frame` em `crates/vox-engine/src/render_graph_bridge/`, agrupar parâmetros restantes com `#[allow(clippy::too_many_arguments)]` (incluindo `render_graph_bridge/commands.rs`), formatar o workspace completo e endurecer `cargo fmt --check` e `cargo clippy -- -D warnings` no CI |
 
 ### Feature
 

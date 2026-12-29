@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 
 use parking_lot::Mutex;
@@ -21,7 +21,7 @@ pub(super) struct RegionCatalog {
 }
 
 pub(super) struct RegionReader {
-    requests: Option<Sender<RegionCoordinate>>,
+    requests: Option<SyncSender<RegionCoordinate>>,
     results: Receiver<(RegionCoordinate, Result<WorldContent, SaveError>)>,
     thread: Option<JoinHandle<()>>,
 }
@@ -137,7 +137,7 @@ impl RegionCatalog {
 
 impl RegionReader {
     pub(super) fn start(catalog: Arc<RegionCatalog>) -> io::Result<Self> {
-        let (request_sender, request_receiver) = mpsc::channel::<RegionCoordinate>();
+        let (request_sender, request_receiver) = mpsc::sync_channel::<RegionCoordinate>(64);
         let (result_sender, result_receiver) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("world_save_read".to_owned())
@@ -158,7 +158,7 @@ impl RegionReader {
 
     pub(super) fn request(&self, region: RegionCoordinate) {
         if let Some(requests) = &self.requests {
-            let _ = requests.send(region);
+            let _ = requests.try_send(region);
         }
     }
 

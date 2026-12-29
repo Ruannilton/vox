@@ -209,7 +209,7 @@ pub(crate) fn sync_subvoxel_render_instances_system(
         }
 
         if state.shape_id.is_valid()
-            && let Some(header) = pool.get_header(state.shape_id)
+            && let Some(header) = pool.header(state.shape_id)
             && header.occupied_count > 0
         {
             pool.touch_used(state.shape_id, next_timeline);
@@ -400,7 +400,7 @@ mod tests {
 
         world.despawn(e1);
         assert_eq!(world.resource::<SubvoxelWorldIndex>().len(), 2);
-        assert!(world.resource::<SubvoxelShapePool>().get_grid(slot_2).is_some());
+        assert!(world.resource::<SubvoxelShapePool>().grid(slot_2).is_some());
     }
 
     #[test]
@@ -449,7 +449,7 @@ mod tests {
         assert!(
             world
                 .resource::<SubvoxelShapePool>()
-                .get_header(original_slot)
+                .header(original_slot)
                 .unwrap()
                 .occupied_count
                 > 5

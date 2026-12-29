@@ -896,133 +896,17 @@ impl FluidManager {
         H: FnMut(&mut Self, ChunkCoordinate),
     {
         let _zone = vox_tracy::zone_span("fluid_sim_step");
-        let active_coords: Vec<ChunkCoordinate> = self
-            .chunks
-            .iter()
-            .filter_map(|(&coord, storage)| match storage {
-                FluidChunkStorage::Dense(idx)
-                    if self.pages[*idx].active_bricks.iter().any(|&w| w != 0) =>
-                {
-                    Some(coord)
-                }
-                _ => None,
-            })
-            .collect();
-
-        if active_coords.is_empty() {
-            return 0;
-        }
-
-        let budget = (self.active_brick_budget as usize).max(1);
-        let start_chunk = self.brick_cursor % active_coords.len();
-        let mut scheduled_list: Vec<(ChunkCoordinate, usize, usize)> =
-            Vec::with_capacity(budget.min(512));
-        let mut scheduled_masks: HashMap<usize, [u32; 32]> = HashMap::new();
-
-        let mut chunks_scanned = 0usize;
-        while chunks_scanned < active_coords.len() && scheduled_list.len() < budget {
-            let coord = active_coords[(start_chunk + chunks_scanned) % active_coords.len()];
-            chunks_scanned += 1;
-            let Some(FluidChunkStorage::Dense(page_index)) = self.chunks.get(&coord).copied() else {
-                continue;
-            };
-            let active_words = self.pages[page_index].active_bricks;
-            for (word_idx, mut word) in active_words.into_iter().enumerate() {
-                while word != 0 && scheduled_list.len() < budget {
-                    let bit = word.trailing_zeros() as usize;
-                    word &= word - 1;
-                    let brick = word_idx * 32 + bit;
-                    scheduled_list.push((coord, page_index, brick));
-                    scheduled_masks.entry(page_index).or_insert([0u32; 32])[word_idx] |=
-                        1u32 << bit;
-                }
-                if scheduled_list.len() >= budget {
-                    break;
-                }
-            }
-        }
-        self.brick_cursor = (start_chunk + 1) % active_coords.len();
-
+        let (scheduled_list, scheduled_masks) = self.schedule_active_bricks();
         if scheduled_list.is_empty() {
             return 0;
         }
 
-        let mut needed_neighbors: Vec<ChunkCoordinate> = Vec::new();
-        for &(coord, page_index, brick) in &scheduled_list {
-            let bx = (brick & 7) * 4;
-            let bz = ((brick >> 3) & 7) * 4;
-            let by = (brick >> 6) * 2;
-            if bx != 0 && bx != 28 && bz != 0 && bz != 28 && by != 0 && by != 30 {
-                continue;
-            }
-            let origin = [
-                coord[0] * CHUNK_SIZE,
-                coord[1] * CHUNK_SIZE,
-                coord[2] * CHUNK_SIZE,
-            ];
-            let page = &self.pages[page_index];
-            for dy in 0..2usize {
-                for dz in 0..4usize {
-                    for dx in 0..4usize {
-                        let lx = bx + dx;
-                        let ly = by + dy;
-                        let lz = bz + dz;
-                        if lx != 0 && lx != 31 && ly != 0 && ly != 31 && lz != 0 && lz != 31 {
-                            continue;
-                        }
-                        let idx = fluid_local_index(lx, ly, lz);
-                        if page.mass[idx] == 0 {
-                            continue;
-                        }
-                        let world = [
-                            origin[0] + lx as i32,
-                            origin[1] + ly as i32,
-                            origin[2] + lz as i32,
-                        ];
-                        for offset in CARDINAL_NEIGHBORS_6 {
-                            let nb_world = [
-                                world[0] + offset[0],
-                                world[1] + offset[1],
-                                world[2] + offset[2],
-                            ];
-                            let (nb_coord, _) = fluid_chunk_and_local(nb_world);
-                            if nb_coord != coord
-                                && !matches!(
-                                    self.chunks.get(&nb_coord),
-                                    Some(FluidChunkStorage::Dense(_))
-                                )
-                                && !is_solid(nb_world)
-                                && !needed_neighbors.contains(&nb_coord)
-                            {
-                                needed_neighbors.push(nb_coord);
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let needed_neighbors = self.collect_needed_boundary_neighbors(&scheduled_list, &is_solid);
         for nb_coord in needed_neighbors {
             ensure_neighbor(self, nb_coord);
         }
 
-        let total_cells = self.pages.len() * CHUNK_VOXEL_COUNT;
-        if self.outgoing_flat.len() < total_cells {
-            self.outgoing_flat.resize(total_cells, 0);
-            self.incoming_vert_flat.resize(total_cells, 0);
-            self.incoming_lat_flat.resize(total_cells, 0);
-            self.max_lat_src_flat.resize(total_cells, 0);
-            self.snapshot_mass_flat.resize(total_cells, 0);
-            self.snapshot_stamp_flat.resize(total_cells, 0);
-        }
-        self.tick_stamp = self.tick_stamp.wrapping_add(1);
-        if self.tick_stamp == 0 {
-            self.snapshot_stamp_flat.fill(0);
-            self.tick_stamp = 1;
-        }
-        let stamp = self.tick_stamp;
-        self.dirty_outgoing.clear();
-        self.dirty_incoming.clear();
-        self.fluxes_scratch.clear();
+        let stamp = self.prepare_simulation_scratch();
 
         let mut drain_updates: Vec<(usize, usize, u8)> = Vec::new();
         for &(coord, page_index, brick) in &scheduled_list {
@@ -1682,6 +1566,150 @@ impl FluidManager {
             }
         }
 
+        self.settle_and_cleanup_bricks(&scheduled_list, &touched_pages, &flow_touched_pages)
+    }
+
+    fn schedule_active_bricks(
+        &mut self,
+    ) -> (Vec<(ChunkCoordinate, usize, usize)>, HashMap<usize, [u32; 32]>) {
+        let active_coords: Vec<ChunkCoordinate> = self
+            .chunks
+            .iter()
+            .filter_map(|(&coord, storage)| match storage {
+                FluidChunkStorage::Dense(idx)
+                    if self.pages[*idx].active_bricks.iter().any(|&w| w != 0) =>
+                {
+                    Some(coord)
+                }
+                _ => None,
+            })
+            .collect();
+
+        if active_coords.is_empty() {
+            return (Vec::new(), HashMap::new());
+        }
+
+        let budget = (self.active_brick_budget as usize).max(1);
+        let start_chunk = self.brick_cursor % active_coords.len();
+        let mut scheduled_list: Vec<(ChunkCoordinate, usize, usize)> =
+            Vec::with_capacity(budget.min(512));
+        let mut scheduled_masks: HashMap<usize, [u32; 32]> = HashMap::new();
+
+        let mut chunks_scanned = 0usize;
+        while chunks_scanned < active_coords.len() && scheduled_list.len() < budget {
+            let coord = active_coords[(start_chunk + chunks_scanned) % active_coords.len()];
+            chunks_scanned += 1;
+            let Some(FluidChunkStorage::Dense(page_index)) = self.chunks.get(&coord).copied() else {
+                continue;
+            };
+            let active_words = self.pages[page_index].active_bricks;
+            for (word_idx, mut word) in active_words.into_iter().enumerate() {
+                while word != 0 && scheduled_list.len() < budget {
+                    let bit = word.trailing_zeros() as usize;
+                    word &= word - 1;
+                    let brick = word_idx * 32 + bit;
+                    scheduled_list.push((coord, page_index, brick));
+                    scheduled_masks.entry(page_index).or_insert([0u32; 32])[word_idx] |=
+                        1u32 << bit;
+                }
+                if scheduled_list.len() >= budget {
+                    break;
+                }
+            }
+        }
+        self.brick_cursor = (start_chunk + 1) % active_coords.len();
+        (scheduled_list, scheduled_masks)
+    }
+
+    fn collect_needed_boundary_neighbors<F: Fn([i32; 3]) -> bool>(
+        &self,
+        scheduled_list: &[(ChunkCoordinate, usize, usize)],
+        is_solid: &F,
+    ) -> Vec<ChunkCoordinate> {
+        let mut needed_neighbors: Vec<ChunkCoordinate> = Vec::new();
+        for &(coord, page_index, brick) in scheduled_list {
+            let bx = (brick & 7) * 4;
+            let bz = ((brick >> 3) & 7) * 4;
+            let by = (brick >> 6) * 2;
+            if bx != 0 && bx != 28 && bz != 0 && bz != 28 && by != 0 && by != 30 {
+                continue;
+            }
+            let origin = [
+                coord[0] * CHUNK_SIZE,
+                coord[1] * CHUNK_SIZE,
+                coord[2] * CHUNK_SIZE,
+            ];
+            let page = &self.pages[page_index];
+            for dy in 0..2usize {
+                for dz in 0..4usize {
+                    for dx in 0..4usize {
+                        let lx = bx + dx;
+                        let ly = by + dy;
+                        let lz = bz + dz;
+                        if lx != 0 && lx != 31 && ly != 0 && ly != 31 && lz != 0 && lz != 31 {
+                            continue;
+                        }
+                        let idx = fluid_local_index(lx, ly, lz);
+                        if page.mass[idx] == 0 {
+                            continue;
+                        }
+                        let world = [
+                            origin[0] + lx as i32,
+                            origin[1] + ly as i32,
+                            origin[2] + lz as i32,
+                        ];
+                        for offset in CARDINAL_NEIGHBORS_6 {
+                            let nb_world = [
+                                world[0] + offset[0],
+                                world[1] + offset[1],
+                                world[2] + offset[2],
+                            ];
+                            let (nb_coord, _) = fluid_chunk_and_local(nb_world);
+                            if nb_coord != coord
+                                && !matches!(
+                                    self.chunks.get(&nb_coord),
+                                    Some(FluidChunkStorage::Dense(_))
+                                )
+                                && !is_solid(nb_world)
+                                && !needed_neighbors.contains(&nb_coord)
+                            {
+                                needed_neighbors.push(nb_coord);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        needed_neighbors
+    }
+
+    fn prepare_simulation_scratch(&mut self) -> u32 {
+        let total_cells = self.pages.len() * CHUNK_VOXEL_COUNT;
+        if self.outgoing_flat.len() < total_cells {
+            self.outgoing_flat.resize(total_cells, 0);
+            self.incoming_vert_flat.resize(total_cells, 0);
+            self.incoming_lat_flat.resize(total_cells, 0);
+            self.max_lat_src_flat.resize(total_cells, 0);
+            self.snapshot_mass_flat.resize(total_cells, 0);
+            self.snapshot_stamp_flat.resize(total_cells, 0);
+        }
+        self.tick_stamp = self.tick_stamp.wrapping_add(1);
+        if self.tick_stamp == 0 {
+            self.snapshot_stamp_flat.fill(0);
+            self.tick_stamp = 1;
+        }
+        self.dirty_outgoing.clear();
+        self.dirty_incoming.clear();
+        self.fluxes_scratch.clear();
+        self.tick_stamp
+    }
+
+    fn settle_and_cleanup_bricks(
+        &mut self,
+        scheduled_list: &[(ChunkCoordinate, usize, usize)],
+        touched_pages: &HashMap<usize, [bool; 1024]>,
+        flow_touched_pages: &HashMap<usize, [bool; 1024]>,
+    ) -> u32 {
         for &flat in &self.dirty_outgoing {
             self.outgoing_flat[flat] = 0;
         }
@@ -1694,7 +1722,7 @@ impl FluidManager {
         self.dirty_incoming.clear();
 
         let mut updated_pages: HashSet<usize> = HashSet::new();
-        for &(_, page_index, brick) in &scheduled_list {
+        for &(_, page_index, brick) in scheduled_list {
             let touched = touched_pages.get(&page_index).is_some_and(|t| t[brick])
                 || flow_touched_pages.get(&page_index).is_some_and(|t| t[brick]);
             let page_mut = &mut self.pages[page_index];
@@ -1711,7 +1739,7 @@ impl FluidManager {
                 }
             }
         }
-        for (&page_index, touched) in &touched_pages {
+        for (&page_index, touched) in touched_pages {
             let page_mut = &mut self.pages[page_index];
             for brick in 0..1024usize {
                 if touched[brick] {

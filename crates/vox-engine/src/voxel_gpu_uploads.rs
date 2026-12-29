@@ -3,9 +3,7 @@ use std::ptr;
 use ash::vk;
 use bytemuck::cast_slice;
 use tracing::{info, warn};
-use vox_vpack::{
-    TEXTURE_MIP_LEVELS_CAP, TextureMipChain, TextureMipLevelInfo,
-};
+use vox_vpack::{TEXTURE_MIP_LEVELS_CAP, TextureMipLevelInfo};
 
 use crate::config::{Config, TextureFilterMode};
 use crate::texture_mips::{
@@ -709,6 +707,3 @@ fn create_block_texture_sampler(
     let sampler = unsafe { gpu.device.create_sampler(&sampler_info, None)? };
     Ok(sampler)
 }
-
-#[allow(dead_code)]
-fn _keep_chain_import(_chain: &TextureMipChain) {}

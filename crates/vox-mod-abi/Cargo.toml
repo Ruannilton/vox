@@ -6,3 +6,6 @@ rust-version.workspace = true
 
 [dependencies]
 bytemuck = { workspace = true, default-features = false, features = ["derive", "min_const_generics"] }
+
+[lints]
+workspace = true

@@ -11,7 +11,7 @@ pub use barriers::usage_to_sync_state;
 pub use reflect::{ReflectedBinding, ReflectionError, SpirvReflectionSummary, reflect_spirv};
 pub use transient_pool::{find_compatible_block, plan_aliasing_cpu};
 pub use types::*;
-pub use vulkan14::{get_buffer_address, push_descriptors};
+pub use vulkan14::{buffer_address, push_descriptors};
 
 #[cfg(test)]
 mod tests {

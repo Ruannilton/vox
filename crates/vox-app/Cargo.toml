@@ -22,6 +22,7 @@ glsl-runtime = ["vox-engine/glsl-runtime"]
 ash.workspace = true
 egui.workspace = true
 glam.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 vox-engine.workspace = true
 vox-framegraph.workspace = true
@@ -29,3 +30,6 @@ vox-tracy.workspace = true
 vox-ui.workspace = true
 vox-vpack.workspace = true
 winit.workspace = true
+
+[lints]
+workspace = true

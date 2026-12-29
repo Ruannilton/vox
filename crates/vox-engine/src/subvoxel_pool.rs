@@ -258,14 +258,14 @@ impl SubvoxelShapePool {
         output
     }
 
-    pub fn get_grid(&self, shape_id: SubvoxelShapeId) -> Option<&SubvoxelSlotGpu> {
+    pub fn grid(&self, shape_id: SubvoxelShapeId) -> Option<&SubvoxelSlotGpu> {
         if !self.is_valid_resident(shape_id) {
             return None;
         }
         self.slots[shape_id.slot as usize].grid.as_deref()
     }
 
-    pub fn get_slot_grid_raw(&self, slot: u32) -> Option<&SubvoxelSlotGpu> {
+    pub fn slot_grid_raw(&self, slot: u32) -> Option<&SubvoxelSlotGpu> {
         let entry = self.slots.get(slot as usize)?;
         if entry.state != SlotState::Resident {
             return None;
@@ -273,8 +273,8 @@ impl SubvoxelShapePool {
         entry.grid.as_deref()
     }
 
-    pub fn get_header(&self, shape_id: SubvoxelShapeId) -> Option<SubvoxelGridHeader> {
-        self.get_grid(shape_id).map(|grid| grid.header)
+    pub fn header(&self, shape_id: SubvoxelShapeId) -> Option<SubvoxelGridHeader> {
+        self.grid(shape_id).map(|grid| grid.header)
     }
 
     fn is_valid_resident(&self, shape_id: SubvoxelShapeId) -> bool {
@@ -450,7 +450,7 @@ impl SubvoxelGpu {
             if shape_slot >= self.max_shapes {
                 continue;
             }
-            let Some(grid) = pool.get_slot_grid_raw(shape_slot) else {
+            let Some(grid) = pool.slot_grid_raw(shape_slot) else {
                 continue;
             };
             let src_offset = staging_base_offset + upload_index * slot_bytes;
@@ -596,7 +596,7 @@ mod tests {
         assert_eq!(pool.active_shape_count(), 1);
         pool.release(first, 2);
         assert_eq!(pool.active_shape_count(), 1);
-        assert!(pool.get_grid(second).is_some());
+        assert!(pool.grid(second).is_some());
         pool.release(second, 3);
         assert_eq!(pool.active_shape_count(), 1);
         assert!(pool.acquire_cached(key).is_some());
@@ -637,10 +637,10 @@ mod tests {
             .unwrap();
         assert_eq!(first.slot, second.slot);
         assert_ne!(first.generation, second.generation);
-        assert!(pool.get_grid(first).is_none());
-        assert!(pool.get_grid(second).is_some());
+        assert!(pool.grid(first).is_none());
+        assert!(pool.grid(second).is_some());
         pool.release(first, 4);
-        assert!(pool.get_grid(second).is_some());
+        assert!(pool.grid(second).is_some());
     }
 
     #[test]

@@ -196,7 +196,46 @@ impl GpuBuffer {
             return 0;
         }
         let address_info = vk::BufferDeviceAddressInfo::default().buffer(self.handle);
+        // SAFETY: `self.handle` e um buffer valido com suporte a BDA ativo no dispositivo.
         unsafe { context.device.get_buffer_device_address(&address_info) }
+    }
+
+    pub fn write_bytes(&self, offset: usize, data: &[u8]) -> bool {
+        if self.mapped_ptr.is_null() {
+            return false;
+        }
+        let Some(end) = offset.checked_add(data.len()) else {
+            return false;
+        };
+        if end as vk::DeviceSize > self.size {
+            return false;
+        }
+        // SAFETY: `mapped_ptr` e valido para `self.size` bytes e `offset..end` esta dentro dos limites.
+        unsafe {
+            ptr::copy_nonoverlapping(data.as_ptr(), self.mapped_ptr.add(offset), data.len());
+        }
+        true
+    }
+
+    pub fn write_pod<T: bytemuck::Pod>(&self, offset: usize, value: &T) -> bool {
+        self.write_bytes(offset, bytemuck::bytes_of(value))
+    }
+
+    pub fn zero_bytes(&self, offset: usize, len: usize) -> bool {
+        if self.mapped_ptr.is_null() {
+            return false;
+        }
+        let Some(end) = offset.checked_add(len) else {
+            return false;
+        };
+        if end as vk::DeviceSize > self.size {
+            return false;
+        }
+        // SAFETY: `mapped_ptr` e valido para `self.size` bytes e `offset..end` esta dentro dos limites.
+        unsafe {
+            ptr::write_bytes(self.mapped_ptr.add(offset), 0, len);
+        }
+        true
     }
 }
 
@@ -342,26 +381,7 @@ pub fn submit_one_time_graphics<F>(
 where
     F: FnOnce(&ash::Device, vk::CommandBuffer),
 {
-    unsafe {
-        context
-            .device
-            .reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty())?;
-        let begin_info = vk::CommandBufferBeginInfo::default()
-            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-        context
-            .device
-            .begin_command_buffer(command_buffer, &begin_info)?;
-    }
-    record(&context.device, command_buffer);
-    unsafe {
-        context.device.end_command_buffer(command_buffer)?;
-    }
-    let command_info = [vk::CommandBufferSubmitInfo::default().command_buffer(command_buffer)];
-    let submit_info = [vk::SubmitInfo2::default().command_buffer_infos(&command_info)];
-    context
-        .queues
-        .submit_graphics(&context.device, &submit_info, vk::Fence::null())?;
-    context.wait_idle()
+    submit_one_time_on_queue(context, command_buffer, true, record)
 }
 
 pub fn submit_one_time_compute<F>(
@@ -372,6 +392,19 @@ pub fn submit_one_time_compute<F>(
 where
     F: FnOnce(&ash::Device, vk::CommandBuffer),
 {
+    submit_one_time_on_queue(context, command_buffer, false, record)
+}
+
+fn submit_one_time_on_queue<F>(
+    context: &GpuContext,
+    command_buffer: vk::CommandBuffer,
+    use_graphics_queue: bool,
+    record: F,
+) -> ash::prelude::VkResult<()>
+where
+    F: FnOnce(&ash::Device, vk::CommandBuffer),
+{
+    // SAFETY: O chamador garante que `command_buffer` pertence ao pool da fila selecionada e nao esta em uso.
     unsafe {
         context
             .device
@@ -383,14 +416,21 @@ where
             .begin_command_buffer(command_buffer, &begin_info)?;
     }
     record(&context.device, command_buffer);
+    // SAFETY: `command_buffer` foi iniciado acima e ainda esta em gravacao.
     unsafe {
         context.device.end_command_buffer(command_buffer)?;
     }
     let command_info = [vk::CommandBufferSubmitInfo::default().command_buffer(command_buffer)];
     let submit_info = [vk::SubmitInfo2::default().command_buffer_infos(&command_info)];
-    context
-        .queues
-        .submit_compute(&context.device, &submit_info, vk::Fence::null())?;
+    if use_graphics_queue {
+        context
+            .queues
+            .submit_graphics(&context.device, &submit_info, vk::Fence::null())?;
+    } else {
+        context
+            .queues
+            .submit_compute(&context.device, &submit_info, vk::Fence::null())?;
+    }
     context.wait_idle()
 }
 

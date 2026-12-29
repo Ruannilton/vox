@@ -1,4 +1,4 @@
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 use std::sync::Arc;
 
 use ash::vk;
@@ -118,7 +118,7 @@ impl GpuContext {
         let validation_enabled = validation
             && !validation_disabled_env
             && available_layers.iter().any(|layer| {
-                let name = unsafe { CStr::from_ptr(layer.layer_name.as_ptr()) };
+                let name = cstr_from_vulkan_name(&layer.layer_name);
                 name == VALIDATION_LAYER_NAME
             });
 
@@ -138,7 +138,7 @@ impl GpuContext {
             unsafe { entry.enumerate_instance_extension_properties(None)? };
         let has_instance_extension = |target: &CStr| -> bool {
             available_instance_extensions.iter().any(|ext| {
-                let name = unsafe { CStr::from_ptr(ext.extension_name.as_ptr()) };
+                let name = cstr_from_vulkan_name(&ext.extension_name);
                 name == target
             })
         };
@@ -157,11 +157,9 @@ impl GpuContext {
             instance_extensions.push(ash::ext::validation_features::NAME.as_ptr());
         }
 
-        let app_name = CString::new("Vox Engine").unwrap();
-        let engine_name = CString::new("Vox Engine").unwrap();
         let application_info = vk::ApplicationInfo::default()
-            .application_name(&app_name)
-            .engine_name(&engine_name)
+            .application_name(c"Vox Engine")
+            .engine_name(c"Vox Engine")
             .api_version(vk::make_api_version(0, 1, 4, 0));
 
         let mut debug_messenger_info = vk::DebugUtilsMessengerCreateInfoEXT::default()
@@ -255,7 +253,7 @@ impl GpuContext {
             unsafe { instance.enumerate_device_extension_properties(physical_device)? };
         let has_extension = |target: &CStr| -> bool {
             available_device_extensions.iter().any(|ext| {
-                let name = unsafe { CStr::from_ptr(ext.extension_name.as_ptr()) };
+                let name = cstr_from_vulkan_name(&ext.extension_name);
                 name == target
             })
         };
@@ -871,7 +869,7 @@ fn select_physical_device(
         };
         let has_extension = |required: &CStr| {
             extensions.iter().any(|ext| {
-                let name = unsafe { CStr::from_ptr(ext.extension_name.as_ptr()) };
+                let name = cstr_from_vulkan_name(&ext.extension_name);
                 name == required
             })
         };
@@ -973,9 +971,11 @@ fn query_memory_priority_feature(
     instance: &ash::Instance,
     physical_device: vk::PhysicalDevice,
 ) -> bool {
-    let mut memory_priority = vk::PhysicalDeviceMemoryPriorityFeaturesEXT::default();
-    let mut features2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut memory_priority);
-    unsafe { instance.get_physical_device_features2(physical_device, &mut features2) };
+    let memory_priority = query_physical_device_features2(
+        instance,
+        physical_device,
+        vk::PhysicalDeviceMemoryPriorityFeaturesEXT::default(),
+    );
     memory_priority.memory_priority == vk::TRUE
 }
 
@@ -983,10 +983,30 @@ fn query_pageable_device_local_memory_feature(
     instance: &ash::Instance,
     physical_device: vk::PhysicalDevice,
 ) -> bool {
-    let mut pageable_memory = vk::PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT::default();
-    let mut features2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut pageable_memory);
-    unsafe { instance.get_physical_device_features2(physical_device, &mut features2) };
+    let pageable_memory = query_physical_device_features2(
+        instance,
+        physical_device,
+        vk::PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT::default(),
+    );
     pageable_memory.pageable_device_local_memory == vk::TRUE
+}
+
+fn cstr_from_vulkan_name(raw: &[core::ffi::c_char]) -> &CStr {
+    // SAFETY: A especificacao Vulkan garante strings terminadas em NUL nos arrays de nomes retornados por propriedades/extensoes.
+    unsafe { CStr::from_ptr(raw.as_ptr()) }
+}
+
+fn query_physical_device_features2<T: vk::ExtendsPhysicalDeviceFeatures2>(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    mut extension: T,
+) -> T {
+    let mut features2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut extension);
+    // SAFETY: `physical_device` pertence a `instance` e `features2` encadeia `extension` valido nesta stack frame.
+    unsafe {
+        instance.get_physical_device_features2(physical_device, &mut features2);
+    }
+    extension
 }
 
 fn has_required_features(instance: &ash::Instance, physical_device: vk::PhysicalDevice) -> bool {
