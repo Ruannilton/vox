@@ -113,23 +113,39 @@ type UtilityAiMobQuery<'w, 's> = Query<
     Without<MobDying>,
 >;
 
-#[allow(clippy::too_many_arguments)]
+#[derive(bevy_ecs::system::SystemParam)]
+struct UtilityAiResources<'w> {
+    clock: Res<'w, SimulationClock>,
+    world_clock: Option<Res<'w, WorldClock>>,
+    catalog: Res<'w, MobSpeciesCatalog>,
+    mirror_handle: Option<Res<'w, MirrorHandle>>,
+    fluid_handle: Option<Res<'w, FluidHandle>>,
+    block_tags: Option<Res<'w, BlockTagLookup>>,
+    reservations: ResMut<'w, VoxelReservationTable>,
+    path_queue: ResMut<'w, MobPathfinderQueue>,
+    pending_world: ResMut<'w, PendingWorldCommands>,
+    attacks: ResMut<'w, MobAttackQueue>,
+}
+
 pub(crate) fn mob_utility_ai_system(
     mut budget_cursor: Local<usize>,
-    clock: Res<SimulationClock>,
-    world_clock: Option<Res<WorldClock>>,
-    catalog: Res<MobSpeciesCatalog>,
-    mirror_handle: Option<Res<MirrorHandle>>,
-    fluid_handle: Option<Res<FluidHandle>>,
-    block_tags: Option<Res<BlockTagLookup>>,
-    mut reservations: ResMut<VoxelReservationTable>,
-    mut path_queue: ResMut<MobPathfinderQueue>,
-    mut pending_world: ResMut<PendingWorldCommands>,
-    mut attacks: ResMut<MobAttackQueue>,
+    resources: UtilityAiResources<'_>,
     player_query: Query<(Entity, &Transform), With<PlayerTag>>,
     position_query: Query<(&Transform, Has<MobDying>)>,
     mut mob_query: UtilityAiMobQuery<'_, '_>,
 ) {
+    let UtilityAiResources {
+        clock,
+        world_clock,
+        catalog,
+        mirror_handle,
+        fluid_handle,
+        block_tags,
+        mut reservations,
+        mut path_queue,
+        mut pending_world,
+        mut attacks,
+    } = resources;
     let _zone = vox_tracy::zone_span("mob_utility_ai");
     reservations.prune_expired(clock.tick);
     let Some(mirror_handle) = mirror_handle else {

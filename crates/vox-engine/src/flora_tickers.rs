@@ -716,25 +716,42 @@ impl NativeTickerCatalog {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(SystemParam)]
+struct FloraTickerResources<'w> {
+    clock: Res<'w, SimulationClock>,
+    catalog: ResMut<'w, NativeTickerCatalog>,
+    conditions: Res<'w, WorldConditionCatalog>,
+    frame_ctx: Option<Res<'w, WasmFrameContext>>,
+    mirror_handle: Option<Res<'w, MirrorHandle>>,
+    fluid_handle: Option<Res<'w, FluidHandle>>,
+    block_tags: Option<Res<'w, BlockTagLookup>>,
+    mob_tags: Option<Res<'w, MobTagLookup>>,
+    structure_tags: Option<Res<'w, StructureTagLookup>>,
+    bfs_queue: ResMut<'w, BudgetedBfsQueue>,
+    pending_world: ResMut<'w, PendingWorldCommands>,
+}
+
 pub(crate) fn flora_ticker_apply_system(
     mut commands: Commands,
-    clock: Res<SimulationClock>,
-    mut catalog: ResMut<NativeTickerCatalog>,
-    conditions: Res<WorldConditionCatalog>,
-    frame_ctx: Option<Res<WasmFrameContext>>,
-    mirror_handle: Option<Res<MirrorHandle>>,
-    fluid_handle: Option<Res<FluidHandle>>,
-    block_tags: Option<Res<BlockTagLookup>>,
-    mob_tags: Option<Res<MobTagLookup>>,
-    structure_tags: Option<Res<StructureTagLookup>>,
-    mut bfs_queue: ResMut<BudgetedBfsQueue>,
-    mut pending_world: ResMut<PendingWorldCommands>,
+    resources: FloraTickerResources<'_>,
     players: Query<&Transform, With<PlayerTag>>,
     structure_query: Query<(Entity, &StructureInstance)>,
     mob_population: MobPopulation,
     mut mob_query: ActiveMobQuery,
 ) {
+    let FloraTickerResources {
+        clock,
+        mut catalog,
+        conditions,
+        frame_ctx,
+        mirror_handle,
+        fluid_handle,
+        block_tags,
+        mob_tags,
+        structure_tags,
+        mut bfs_queue,
+        mut pending_world,
+    } = resources;
     let _zone = vox_tracy::zone_span("flora_ticker_apply");
     let Some(mirror_handle) = mirror_handle else {
         return;
