@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Condvar, Mutex, RwLock};
 use vox_save::region_of_chunk;
 
+use crate::job_system::{JobPriority, JobSystem};
 use crate::voxel_fluid::{
     DormantFluidRun, FLUID_MASS_UNIT, FluidChunkStorage, FluidDensePage, FluidManager, FluidSample,
     FluidSolidChunkCache, GENERATED_WATER_FLUID_ID, fluid_chunk_and_local, fluid_local_index,
@@ -29,10 +30,17 @@ const FLUID_SUBSTEPS_PER_TICK: usize = 4;
 
 const FLUID_PACK_TIME_SHARE_DIVISOR: u32 = 4;
 const FLUID_RESERVED_PAGE_DIVISOR: usize = 4;
+const PACK_PARALLEL_THRESHOLD: usize = 3;
+const PACK_PARALLEL_MIN_BATCH: usize = 1;
 
 const GENERATED_STATE_MASS_TOLERANCE: u16 = FLUID_MASS_UNIT / 64;
 
 type EditedSolids = Vec<(ChunkCoordinate, Vec<(u16, bool)>)>;
+type PackedFluidDelta = (
+    ChunkCoordinate,
+    Box<[u32; FLUID_OCCUPANCY_WORDS_PER_SLOT]>,
+    Box<[u32; CHUNK_VOXEL_COUNT]>,
+);
 pub(crate) type FluidCapture = BTreeMap<ChunkCoordinate, Vec<DormantFluidRun>>;
 
 struct FluidSolidSources {
@@ -358,6 +366,7 @@ pub(crate) fn spawn_fluid_worker(
     active_brick_budget: u32,
     sim_hz: u32,
     region_gate: RegionGate,
+    job_system: Arc<JobSystem>,
 ) -> JoinHandle<()> {
     if hydrology.is_some() {
         bridge.mark_water_streamed();
@@ -699,15 +708,25 @@ pub(crate) fn spawn_fluid_worker(
                 if !dirty.is_empty() {
                     let _zone = vox_tracy::zone_span("fluid_pack_delta");
                     last_publish = Instant::now();
+                    let dense_entries: Vec<(ChunkCoordinate, usize)> = dirty
+                        .iter()
+                        .filter_map(|&coord| match fluid.chunks.get(&coord).copied() {
+                            Some(FluidChunkStorage::Dense(page_index)) => Some((coord, page_index)),
+                            _ => None,
+                        })
+                        .collect();
+                    let mut packed_pages =
+                        pack_dense_fluid_pages(&fluid.pages, &dense_entries, &job_system)
+                            .into_iter();
                     let mut deltas = bridge.gpu_deltas.lock();
                     for coord in dirty {
                         match fluid.chunks.get(&coord).copied() {
                             Some(FluidChunkStorage::Dense(page_index)) => {
                                 let page = &fluid.pages[page_index];
-                                let mut occupancy =
-                                    Box::new([0u32; FLUID_OCCUPANCY_WORDS_PER_SLOT]);
-                                let mut cells = Box::new([0u32; CHUNK_VOXEL_COUNT]);
-                                pack_fluid_page_y_to_x(page, &mut occupancy, &mut cells);
+                                let (packed_coord, occupancy, cells) = packed_pages
+                                    .next()
+                                    .expect("packed dense fluid page missing");
+                                debug_assert_eq!(packed_coord, coord);
                                 deltas.insert(
                                     coord,
                                     FluidGpuDelta::Upsert {
@@ -1128,6 +1147,33 @@ impl FluidStepPacer {
     }
 }
 
+fn pack_dense_fluid_pages(
+    pages: &[FluidDensePage],
+    dense_entries: &[(ChunkCoordinate, usize)],
+    job_system: &JobSystem,
+) -> Vec<PackedFluidDelta> {
+    if dense_entries.len() < PACK_PARALLEL_THRESHOLD {
+        return dense_entries
+            .iter()
+            .map(|&(coord, page_index)| pack_single_fluid_page(coord, &pages[page_index]))
+            .collect();
+    }
+    job_system.parallel_map(
+        JobPriority::Simulation,
+        dense_entries,
+        PACK_PARALLEL_MIN_BATCH,
+        |&(coord, page_index)| pack_single_fluid_page(coord, &pages[page_index]),
+    )
+}
+
+fn pack_single_fluid_page(coord: ChunkCoordinate, page: &FluidDensePage) -> PackedFluidDelta {
+    let _zone = vox_tracy::zone_span("job_pack_fluid_page");
+    let mut occupancy = Box::new([0u32; FLUID_OCCUPANCY_WORDS_PER_SLOT]);
+    let mut cells = Box::new([0u32; CHUNK_VOXEL_COUNT]);
+    pack_fluid_page_y_to_x(page, &mut occupancy, &mut cells);
+    (coord, occupancy, cells)
+}
+
 fn chunk_region(coord: ChunkCoordinate) -> [i32; 2] {
     hydrology_region_coord(coord[0] * CHUNK_SIZE, coord[2] * CHUNK_SIZE)
 }
@@ -1545,6 +1591,7 @@ mod tests {
         let stream = Arc::new(HydrologyStream::new());
         stream.publish_settled(GeneratedWater::uniform([0, 0], 10, 20));
         let bridge = Arc::new(FluidBridge::new());
+        let job_system = Arc::new(JobSystem::new(2));
         let worker = spawn_fluid_worker(
             Arc::clone(&bridge),
             Arc::new(RwLock::new(MirrorManager::new(4, 2))),
@@ -1554,6 +1601,7 @@ mod tests {
             64,
             20,
             RegionGate::default(),
+            Arc::clone(&job_system),
         );
         let captured_chunks = || {
             let capture = bridge.request_capture();
@@ -1565,5 +1613,54 @@ mod tests {
         assert!(captured_chunks().contains_key(&[1, 0, 1]));
         bridge.request_stop();
         worker.join().unwrap();
+        job_system.shutdown();
+    }
+
+    #[test]
+    fn parallel_fluid_page_packing_matches_sequential_output() {
+        let mut fluid = FluidManager::new(8, 64);
+        let coords: Vec<ChunkCoordinate> = (0..6).map(|index| [index, 0, index * 2]).collect();
+        let mut dense_entries = Vec::with_capacity(coords.len());
+        for (page_order, &coord) in coords.iter().enumerate() {
+            let page_index = fluid.ensure_dense_page(coord).expect("pagina densa");
+            let page = &mut fluid.pages[page_index];
+            for local_x in (0..CHUNK_SIZE as usize).step_by(4) {
+                for local_z in (0..CHUNK_SIZE as usize).step_by(4) {
+                    let local_y = (local_x + local_z + page_order) % CHUNK_SIZE as usize;
+                    let voxel_index = fluid_local_index(local_x, local_y, local_z);
+                    let mass = ((page_order * 137 + voxel_index) % (FLUID_MASS_UNIT as usize + 1))
+                        as u16;
+                    page.fluid_id[voxel_index] = ((page_order % 2) + 1) as u8;
+                    page.mass[voxel_index] = mass;
+                    page.flow_xz[voxel_index] = [
+                        ((voxel_index % 127) as i8).wrapping_sub(63),
+                        ((page_order * 17 + local_z) as i8).wrapping_sub(40),
+                    ];
+                }
+            }
+            dense_entries.push((coord, page_index));
+        }
+
+        let job_system = JobSystem::new(4);
+        for count in [0usize, 2, 3, 6] {
+            let subset = &dense_entries[..count];
+            let expected: Vec<PackedFluidDelta> = subset
+                .iter()
+                .map(|&(coord, page_index)| {
+                    let mut occupancy = Box::new([0u32; FLUID_OCCUPANCY_WORDS_PER_SLOT]);
+                    let mut cells = Box::new([0u32; CHUNK_VOXEL_COUNT]);
+                    pack_fluid_page_y_to_x(&fluid.pages[page_index], &mut occupancy, &mut cells);
+                    (coord, occupancy, cells)
+                })
+                .collect();
+            let actual = pack_dense_fluid_pages(&fluid.pages, subset, &job_system);
+            assert_eq!(actual.len(), expected.len());
+            for (actual_item, expected_item) in actual.iter().zip(expected.iter()) {
+                assert_eq!(actual_item.0, expected_item.0);
+                assert_eq!(actual_item.1, expected_item.1);
+                assert_eq!(actual_item.2, expected_item.2);
+            }
+        }
+        job_system.shutdown();
     }
 }
