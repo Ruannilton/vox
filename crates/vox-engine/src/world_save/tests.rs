@@ -895,7 +895,7 @@ fn insert_mod_component(ecs: &mut EcsWorld, entity: bevy_ecs::prelude::Entity, b
     let registered = ecs
         .world
         .resource::<ComponentRegistry>()
-        .get_by_name(MOD_COMPONENT)
+        .by_name(MOD_COMPONENT)
         .unwrap()
         .clone();
     let aligned = AlignedRawBytes::new(registered.layout, bytes);
@@ -977,7 +977,7 @@ fn save_voxel_entities_round_trip_native_mod_and_resized_components() {
     let registered = resized
         .world
         .resource::<ComponentRegistry>()
-        .get_by_name(MOD_COMPONENT)
+        .by_name(MOD_COMPONENT)
         .unwrap()
         .component_id;
     assert!(resized.world.entity(entity).get_by_id(registered).is_err());
@@ -1113,7 +1113,7 @@ fn save_structures_keep_broken_generated_and_spawned_blocks() {
     registry.on_external_voxel_edit([5, 21, 5], 2);
     record_block(&mut edits, [5, 22, 5], 0);
     registry.on_external_voxel_edit([5, 22, 5], 0);
-    assert_eq!(registry.get_voxel(handle, [5, 21, 5]), Some(2));
+    assert_eq!(registry.voxel(handle, [5, 21, 5]), Some(2));
     let expected = structure_blocks(&registry);
     assert!(!expected.contains_key(&generated));
 

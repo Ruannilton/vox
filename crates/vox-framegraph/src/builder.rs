@@ -457,25 +457,25 @@ impl FrameGraph {
         self.backbuffer_target = resource_handle;
     }
 
-    pub fn get_vk_buffer(&self, resource_handle: ResourceHandle) -> vk::Buffer {
-        self.get_physical_resource(resource_handle)
+    pub fn vk_buffer(&self, resource_handle: ResourceHandle) -> vk::Buffer {
+        self.physical_resource(resource_handle)
             .map(|resource| resource.vk_buffer)
             .unwrap_or(vk::Buffer::null())
     }
 
-    pub fn get_vk_image(&self, resource_handle: ResourceHandle) -> vk::Image {
-        self.get_physical_resource(resource_handle)
+    pub fn vk_image(&self, resource_handle: ResourceHandle) -> vk::Image {
+        self.physical_resource(resource_handle)
             .map(|resource| resource.vk_image)
             .unwrap_or(vk::Image::null())
     }
 
-    pub fn get_vk_image_view(&self, resource_handle: ResourceHandle) -> vk::ImageView {
-        self.get_physical_resource(resource_handle)
+    pub fn vk_image_view(&self, resource_handle: ResourceHandle) -> vk::ImageView {
+        self.physical_resource(resource_handle)
             .map(|resource| resource.vk_image_view)
             .unwrap_or(vk::ImageView::null())
     }
 
-    pub fn get_physical_resource(
+    pub fn physical_resource(
         &self,
         resource_handle: ResourceHandle,
     ) -> Option<&PhysicalResource> {

@@ -1089,7 +1089,7 @@ impl MultiblockRegistry {
         self.set_voxel(handle, world_voxel, 0)
     }
 
-    pub fn get_voxel(&self, handle: MultiblockHandle, world_voxel: [i32; 3]) -> Option<u16> {
+    pub fn voxel(&self, handle: MultiblockHandle, world_voxel: [i32; 3]) -> Option<u16> {
         if !self.is_handle_valid(handle) {
             return None;
         }
@@ -3434,7 +3434,7 @@ mod tests {
         ));
         assert!(registry.voxel_to_mb.is_empty());
         assert!(registry.chunk_to_mbs.is_empty());
-        assert!(registry.get_voxel(handle, [31, 5, 5]).is_none());
+        assert!(registry.voxel(handle, [31, 5, 5]).is_none());
     }
 
     #[test]
@@ -3608,7 +3608,7 @@ mod tests {
         assert_eq!(header.bounds.max_point, [0, 30, 0]);
 
         for coord in coords {
-            assert_eq!(registry.get_voxel(handle, coord), Some(3));
+            assert_eq!(registry.voxel(handle, coord), Some(3));
         }
 
         let (ok1, _) = registry.set_voxel(handle, [-33, 30, -33], 16);
@@ -3657,8 +3657,8 @@ mod tests {
         let (handle, immediate) = registry.spawn(0, [5, 10, 5], 0, 99, STRUCTURE_HANDLER_INVALID);
         assert_ne!(handle, MULTIBLOCK_HANDLE_INVALID);
         assert_eq!(immediate.len(), 2);
-        assert_eq!(registry.get_voxel(handle, [5, 10, 5]), Some(4));
-        assert_eq!(registry.get_voxel(handle, [5, 11, 5]), Some(4));
+        assert_eq!(registry.voxel(handle, [5, 10, 5]), Some(4));
+        assert_eq!(registry.voxel(handle, [5, 11, 5]), Some(4));
 
         registry.on_external_voxel_edit([5, 10, 5], 0);
         let mut events = Vec::new();
@@ -3805,7 +3805,7 @@ mod tests {
         registry.on_chunk_activated([0, 0, 0]);
         let (handle, _) = registry.spawn(0, [10, 5, 10], 0, 1, STRUCTURE_HANDLER_INVALID);
         assert_ne!(handle, MULTIBLOCK_HANDLE_INVALID);
-        assert_eq!(registry.get_voxel(handle, [10, 8, 10]), Some(2));
+        assert_eq!(registry.voxel(handle, [10, 8, 10]), Some(2));
 
         registry.on_external_voxel_edit([10, 6, 10], 0);
         let mut events = Vec::new();
@@ -3820,8 +3820,8 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(registry.get_voxel(handle, [10, 6, 10]), None);
-        assert_eq!(registry.get_voxel(handle, [10, 7, 10]), Some(1));
+        assert_eq!(registry.voxel(handle, [10, 6, 10]), None);
+        assert_eq!(registry.voxel(handle, [10, 7, 10]), Some(1));
     }
 
     #[test]

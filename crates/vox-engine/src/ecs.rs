@@ -537,7 +537,7 @@ impl EcsWorld {
             position: camera.position,
             rotation: camera.rotation,
             direction: camera.direction,
-            view_projection: camera.get_view_projection(),
+            view_projection: camera.view_projection(),
             selected_block: self
                 .world
                 .resource::<GameplayState>()
@@ -605,7 +605,7 @@ impl EcsWorld {
         render_pose.position = position;
         render_pose.rotation = camera.rotation;
         render_pose.direction = camera.direction;
-        render_pose.view_projection = camera.get_view_projection();
+        render_pose.view_projection = camera.view_projection();
         self.world.insert_resource(RestoredPlayerUnstuck);
     }
 
@@ -1584,7 +1584,7 @@ impl EcsWorld {
                         let state = self
                             .world
                             .get::<crate::subvoxel_render::SubvoxelInstanceState>(entity)?;
-                        let grid = pool.get_grid(state.shape_id)?;
+                        let grid = pool.grid(state.shape_id)?;
                         Some((
                             grid,
                             state.rotation_yaw,
@@ -1612,7 +1612,7 @@ impl EcsWorld {
             && let Some(mut camera_rig) = self.world.get_mut::<CameraRig>(entity)
         {
             camera_rig.camera.resize(width, height, config);
-            let view_projection = camera_rig.camera.get_view_projection();
+            let view_projection = camera_rig.camera.view_projection();
             self.world
                 .resource_mut::<InterpolatedRenderPose>()
                 .view_projection = view_projection;
@@ -2637,7 +2637,7 @@ fn extract_render_pose_system(
     render_pose.position = camera_rig.camera.position;
     render_pose.rotation = camera_rig.camera.rotation;
     render_pose.direction = camera_rig.camera.direction;
-    render_pose.view_projection = camera_rig.camera.get_view_projection();
+    render_pose.view_projection = camera_rig.camera.view_projection();
     render_pose.selected_block = gameplay.manager.selected_block;
 }
 

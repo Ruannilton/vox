@@ -163,7 +163,7 @@ impl UiDataStore {
         self.values.get(path)
     }
 
-    pub fn get_list(&self, key: &str) -> Option<&[UiRow]> {
+    pub fn list(&self, key: &str) -> Option<&[UiRow]> {
         self.lists.get(key).map(Vec::as_slice)
     }
 

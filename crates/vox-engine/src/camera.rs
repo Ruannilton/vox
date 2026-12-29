@@ -82,7 +82,7 @@ impl Camera {
         Mat4::look_at_rh(self.position, self.target, self.up)
     }
 
-    pub fn get_view_projection(&self) -> Mat4 {
+    pub fn view_projection(&self) -> Mat4 {
         self.projection * self.view()
     }
 

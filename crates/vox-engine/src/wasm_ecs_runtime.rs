@@ -227,7 +227,7 @@ pub fn read_reflected_component_field(
     use vox_vpack::wasm_reflect::ReflectFieldKind;
 
     let registry = world.get_resource::<ComponentRegistry>()?;
-    let registered = registry.get_by_name(component_name)?;
+    let registered = registry.by_name(component_name)?;
     let catalog = world.get_resource::<ComponentReflectionCatalog>()?;
     let schema = catalog.get(component_name)?;
 
@@ -473,11 +473,11 @@ impl ComponentRegistry {
         registry
     }
 
-    pub fn get_by_name(&self, name: &str) -> Option<&RegisteredComponent> {
+    pub fn by_name(&self, name: &str) -> Option<&RegisteredComponent> {
         self.by_name.get(name)
     }
 
-    pub fn get_by_id(&self, component_id: ComponentId) -> Option<&RegisteredComponent> {
+    pub fn by_id(&self, component_id: ComponentId) -> Option<&RegisteredComponent> {
         self.by_id.get(&component_id)
     }
 
@@ -577,7 +577,7 @@ pub fn apply_prefab_components(
             prefabs
                 .iter()
                 .filter_map(|prefab| {
-                    let registered = registry.get_by_name(&prefab.component_name)?;
+                    let registered = registry.by_name(&prefab.component_name)?;
                     if registered.is_zst {
                         Some((registered.component_id, registered.layout, Vec::new()))
                     } else if prefab.raw_bytes.len() == registered.layout.size() {
@@ -2720,7 +2720,7 @@ fn drain_guest_commands(
             CMD_OP_INSERT => {
                 if let Some(reg) = local_components.get(&header.component_or_message_handle)
                     && payload.len() == reg.layout.size()
-                    && registry.get_by_id(reg.component_id).is_some()
+                    && registry.by_id(reg.component_id).is_some()
                 {
                     parsed_ops.push(ParsedCommand::Insert {
                         target_kind: header.target_kind,
@@ -4707,7 +4707,7 @@ mod tests {
 
         let comp_id = world
             .resource::<ComponentRegistry>()
-            .get_by_name("test:counter")
+            .by_name("test:counter")
             .unwrap()
             .component_id;
         let layout = Layout::from_size_align(4, 4).unwrap();
@@ -4995,7 +4995,7 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
 
         let torch_comp_id = world
             .resource::<ComponentRegistry>()
-            .get_by_name("core:torch_fuel")
+            .by_name("core:torch_fuel")
             .unwrap()
             .component_id;
         let remaining_after_30 =
@@ -5292,7 +5292,7 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         let registry = ComponentRegistry::with_native_components(&mut world);
         let target_entity = world.spawn(Transform::default()).id();
         let other_entity = world.spawn_empty().id();
-        let transform_reg = registry.get_by_name(COMPONENT_TRANSFORM).unwrap().clone();
+        let transform_reg = registry.by_name(COMPONENT_TRANSFORM).unwrap().clone();
 
         let mut bus = DynamicMessageBus::default();
         let custom_msg = bus.register_or_resolve("test:entity_hit", 8, 8).unwrap();

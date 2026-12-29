@@ -5,7 +5,7 @@ use glam::Mat4;
 use tracing::{error, info};
 use vox_framegraph::{
     BufferDesc, CompileError, ExecutorHooks, FrameGraph, ImageDesc, QueueType, ResourceUsage,
-    TransientResourcePool, get_buffer_address, push_descriptors,
+    TransientResourcePool, buffer_address, push_descriptors,
 };
 
 use crate::atmosphere::AtmosphereFrame;
@@ -3183,8 +3183,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(dr_handle),
-                        fg.get_vk_image_view(df_handle),
+                        fg.vk_image_view(dr_handle),
+                        fg.vk_image_view(df_handle),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -3279,8 +3279,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(dr_handle_spatial),
-                        fg.get_vk_image_view(df_handle_spatial),
+                        fg.vk_image_view(dr_handle_spatial),
+                        fg.vk_image_view(df_handle_spatial),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -3343,8 +3343,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(dr_handle_a1),
-                        fg.get_vk_image_view(df_handle_a1),
+                        fg.vk_image_view(dr_handle_a1),
+                        fg.vk_image_view(df_handle_a1),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -3380,8 +3380,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(dr_handle_a2),
-                        fg.get_vk_image_view(df_handle_a2),
+                        fg.vk_image_view(dr_handle_a2),
+                        fg.vk_image_view(df_handle_a2),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -3417,8 +3417,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(dr_handle_a3),
-                        fg.get_vk_image_view(df_handle_a3),
+                        fg.vk_image_view(dr_handle_a3),
+                        fg.vk_image_view(df_handle_a3),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -3448,7 +3448,7 @@ where
                 "wf_clear_counters",
                 QueueType::Graphics,
                 Some(Box::new(move |device, cmd, fg| {
-                    let buf = fg.get_vk_buffer(wf_cnt_clear);
+                    let buf = fg.vk_buffer(wf_cnt_clear);
                     unsafe { device.cmd_fill_buffer(cmd, buf, 0, WF_COUNTERS_BYTES, 0) };
                 })),
                 false,
@@ -3473,9 +3473,9 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(rt_rad_rg),
-                        fg.get_vk_image_view(rt_scr_rg),
-                        fg.get_vk_image_view(rt_flt_rg),
+                        fg.vk_image_view(rt_rad_rg),
+                        fg.vk_image_view(rt_scr_rg),
+                        fg.vk_image_view(rt_flt_rg),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -3539,16 +3539,16 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(rt_rad_is),
-                        fg.get_vk_image_view(rt_scr_is),
-                        fg.get_vk_image_view(rt_flt_is),
+                        fg.vk_image_view(rt_rad_is),
+                        fg.vk_image_view(rt_scr_is),
+                        fg.vk_image_view(rt_flt_is),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
                         rt.wf_intersect_pipeline,
-                        fg.get_vk_buffer(wf_cnt_is),
+                        fg.vk_buffer(wf_cnt_is),
                         WF_RAY_DISPATCH_OFFSET,
                     );
                 })),
@@ -3616,16 +3616,16 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(rt_rad_hs),
-                        fg.get_vk_image_view(rt_scr_hs),
-                        fg.get_vk_image_view(rt_flt_hs),
+                        fg.vk_image_view(rt_rad_hs),
+                        fg.vk_image_view(rt_scr_hs),
+                        fg.vk_image_view(rt_flt_hs),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
                         rt.wf_hit_shade_pipeline,
-                        fg.get_vk_buffer(wf_cnt_hs),
+                        fg.vk_buffer(wf_cnt_hs),
                         WF_HIT_DISPATCH_OFFSET,
                     );
                 })),
@@ -3704,16 +3704,16 @@ where
                             gpu,
                             voxel_gpu,
                             targets,
-                            fg.get_vk_image_view(rt_rad_sh),
-                            fg.get_vk_image_view(rt_scr_sh),
-                            fg.get_vk_image_view(rt_flt_sh),
+                            fg.vk_image_view(rt_rad_sh),
+                            fg.vk_image_view(rt_scr_sh),
+                            fg.vk_image_view(rt_flt_sh),
                             gbuffer_current,
                             gbuffer_previous,
                             dynamic_offsets,
                             rt_globals_offset,
                             &push_constants,
                             rt.wf_shadow_traverse_pipeline,
-                            fg.get_vk_buffer(wf_cnt_sh),
+                            fg.vk_buffer(wf_cnt_sh),
                             WF_SHADOW_DISPATCH_OFFSET,
                         );
                     })),
@@ -3766,9 +3766,9 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(rt_rad_gt),
-                        fg.get_vk_image_view(rt_scr_gt),
-                        fg.get_vk_image_view(rt_flt_gt),
+                        fg.vk_image_view(rt_rad_gt),
+                        fg.vk_image_view(rt_scr_gt),
+                        fg.vk_image_view(rt_flt_gt),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -3813,9 +3813,9 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(rt_rad_gs),
-                        fg.get_vk_image_view(rt_scr_gs),
-                        fg.get_vk_image_view(rt_flt_gs),
+                        fg.vk_image_view(rt_rad_gs),
+                        fg.vk_image_view(rt_scr_gs),
+                        fg.vk_image_view(rt_flt_gs),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -3887,16 +3887,16 @@ where
                             gpu,
                             voxel_gpu,
                             targets,
-                            fg.get_vk_image_view(rt_rad_gv),
-                            fg.get_vk_image_view(rt_scr_gv),
-                            fg.get_vk_image_view(rt_flt_gv),
+                            fg.vk_image_view(rt_rad_gv),
+                            fg.vk_image_view(rt_scr_gv),
+                            fg.vk_image_view(rt_flt_gv),
                             gbuffer_current,
                             gbuffer_previous,
                             dynamic_offsets,
                             rt_globals_offset,
                             &push_constants,
                             rt.gi_spatial_visibility_pipeline,
-                            fg.get_vk_buffer(wf_cnt_gv),
+                            fg.vk_buffer(wf_cnt_gv),
                             WF_SHADOW_DISPATCH_OFFSET,
                         );
                     })),
@@ -3937,9 +3937,9 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(rt_rad_d0),
-                        fg.get_vk_image_view(rt_scr_d0),
-                        fg.get_vk_image_view(rt_flt_d0),
+                        fg.vk_image_view(rt_rad_d0),
+                        fg.vk_image_view(rt_scr_d0),
+                        fg.vk_image_view(rt_flt_d0),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -3976,9 +3976,9 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(rt_rad_d1),
-                        fg.get_vk_image_view(rt_scr_d1),
-                        fg.get_vk_image_view(rt_flt_d1),
+                        fg.vk_image_view(rt_rad_d1),
+                        fg.vk_image_view(rt_scr_d1),
+                        fg.vk_image_view(rt_flt_d1),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -4015,9 +4015,9 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
-                        fg.get_vk_image_view(rt_rad_d2),
-                        fg.get_vk_image_view(rt_scr_d2),
-                        fg.get_vk_image_view(rt_flt_d2),
+                        fg.vk_image_view(rt_rad_d2),
+                        fg.vk_image_view(rt_scr_d2),
+                        fg.vk_image_view(rt_flt_d2),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -4073,7 +4073,7 @@ where
                 "sc_clear_counters",
                 QueueType::Graphics,
                 Some(Box::new(move |device, cmd, fg| {
-                    let buf = fg.get_vk_buffer(sc_cnt_clear);
+                    let buf = fg.vk_buffer(sc_cnt_clear);
                     unsafe { device.cmd_fill_buffer(cmd, buf, 0, SC_COUNTERS_BYTES, 0) };
                 })),
                 false,
@@ -4219,7 +4219,7 @@ where
                         rt_globals_offset,
                         &push_constants,
                         sc.wf_intersect_pipeline,
-                        fg.get_vk_buffer(sc_cnt_is),
+                        fg.vk_buffer(sc_cnt_is),
                         SC_RAY_DISPATCH_OFFSET,
                     );
                 })),
@@ -4279,7 +4279,7 @@ where
                         rt_globals_offset,
                         &push_constants,
                         sc.wf_hit_shade_pipeline,
-                        fg.get_vk_buffer(sc_cnt_hs),
+                        fg.vk_buffer(sc_cnt_hs),
                         SC_HIT_DISPATCH_OFFSET,
                     );
                 })),
@@ -4358,7 +4358,7 @@ where
                             rt_globals_offset,
                             &push_constants,
                             sc.wf_shadow_traverse_pipeline,
-                            fg.get_vk_buffer(sc_cnt_sh),
+                            fg.vk_buffer(sc_cnt_sh),
                             SC_SHADOW_DISPATCH_OFFSET,
                         );
                     })),
@@ -4389,7 +4389,7 @@ where
                         rt_globals_offset,
                         &push_constants,
                         sc.luxel_integrate_pipeline,
-                        fg.get_vk_buffer(sc_cnt_int),
+                        fg.vk_buffer(sc_cnt_int),
                         SC_RAY_DISPATCH_OFFSET,
                     );
                 })),
@@ -4420,7 +4420,7 @@ where
                         rt_globals_offset,
                         &push_constants,
                         sc.denoise_coplanar_pipeline,
-                        fg.get_vk_buffer(sc_cnt_dn),
+                        fg.vk_buffer(sc_cnt_dn),
                         SC_ACTIVE_DISPATCH_OFFSET,
                     );
                 })),
@@ -4683,7 +4683,7 @@ where
                 Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                    let depth_view = fg.get_vk_image_view(depth_for_subvoxel);
+                    let depth_view = fg.vk_image_view(depth_for_subvoxel);
                     let viewports = [vk::Viewport::default()
                         .width(extent.width as f32)
                         .height(extent.height as f32)
@@ -4811,7 +4811,7 @@ where
                 Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                    let fluid_depth_view = fg.get_vk_image_view(fluid_depth_handle);
+                    let fluid_depth_view = fg.vk_image_view(fluid_depth_handle);
                     record_fluid_pass(
                         device,
                         cmd,
@@ -4921,7 +4921,7 @@ where
                         gpu,
                         voxel_gpu,
                         extent,
-                        fg.get_vk_image_view(particle_depth_handle),
+                        fg.vk_image_view(particle_depth_handle),
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
@@ -4996,7 +4996,7 @@ where
                         gpu,
                         voxel_gpu,
                         targets.depth_buffer[gbuffer_current].view,
-                        fg.get_vk_image_view(cloud_target),
+                        fg.vk_image_view(cloud_target),
                         cloud_extent,
                         dynamic_offsets,
                         rt_globals_offset,
@@ -5026,12 +5026,12 @@ where
                 let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                 let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
                 let rt_filtered_view = if gi_wavefront_active {
-                    fg.get_vk_image_view(comp_rt_filtered_handle)
+                    fg.vk_image_view(comp_rt_filtered_handle)
                 } else {
                     targets.inactive_lighting.view
                 };
                 let direct_filtered_view = if lighting_direct_restir {
-                    fg.get_vk_image_view(comp_direct_filtered_handle)
+                    fg.vk_image_view(comp_direct_filtered_handle)
                 } else {
                     targets.inactive_lighting.view
                 };
@@ -5043,10 +5043,10 @@ where
                     targets,
                     rt_filtered_view,
                     direct_filtered_view,
-                    fg.get_vk_image_view(comp_oit_accum_handle),
-                    fg.get_vk_image_view(comp_oit_reveal_handle),
+                    fg.vk_image_view(comp_oit_accum_handle),
+                    fg.vk_image_view(comp_oit_reveal_handle),
                     cloud_layer_image.map_or(targets.albedo_roughness.view, |cloud_image| {
-                        fg.get_vk_image_view(cloud_image)
+                        fg.vk_image_view(cloud_image)
                     }),
                     gbuffer_current,
                     extent,
@@ -5149,9 +5149,9 @@ where
                 record_upscale_blit(
                     device,
                     cmd,
-                    fg.get_vk_image(scene_color),
+                    fg.vk_image(scene_color),
                     extent,
-                    fg.get_vk_image(swapchain_target),
+                    fg.vk_image(swapchain_target),
                     swapchain_extent,
                 );
             })),
@@ -5206,34 +5206,34 @@ where
 
     let (wf_addresses, gi_reservoirs_temp_address, sc_globals_addr) =
         if has_world && gi_wavefront_active {
-            let ray_addr = get_buffer_address(&input.gpu.device, graph, wf_ray_handle_bda);
-            let hit_addr = get_buffer_address(&input.gpu.device, graph, wf_hit_handle_bda);
+            let ray_addr = buffer_address(&input.gpu.device, graph, wf_ray_handle_bda);
+            let hit_addr = buffer_address(&input.gpu.device, graph, wf_hit_handle_bda);
             let shadow_addr =
-                get_buffer_address(&input.gpu.device, graph, wf_shadow_handle_bda);
+                buffer_address(&input.gpu.device, graph, wf_shadow_handle_bda);
             let counters_addr =
-                get_buffer_address(&input.gpu.device, graph, wf_counters_handle_bda);
-            let temp_addr = get_buffer_address(&input.gpu.device, graph, gi_temp_handle_bda);
+                buffer_address(&input.gpu.device, graph, wf_counters_handle_bda);
+            let temp_addr = buffer_address(&input.gpu.device, graph, gi_temp_handle_bda);
             (
                 [ray_addr, hit_addr, shadow_addr, counters_addr],
                 temp_addr,
                 0u64,
             )
         } else if has_world && sc_stage_ready {
-            let ray_addr = get_buffer_address(&input.gpu.device, graph, wf_ray_handle_bda);
-            let hit_addr = get_buffer_address(&input.gpu.device, graph, wf_hit_handle_bda);
+            let ray_addr = buffer_address(&input.gpu.device, graph, wf_ray_handle_bda);
+            let hit_addr = buffer_address(&input.gpu.device, graph, wf_hit_handle_bda);
             let shadow_addr = if gi_bounce_shadows_active {
-                get_buffer_address(&input.gpu.device, graph, wf_shadow_handle_bda)
+                buffer_address(&input.gpu.device, graph, wf_shadow_handle_bda)
             } else {
                 0u64
             };
             let sc_active_addr =
-                get_buffer_address(&input.gpu.device, graph, sc_active_handle_bda);
+                buffer_address(&input.gpu.device, graph, sc_active_handle_bda);
             let sc_counters_addr =
-                get_buffer_address(&input.gpu.device, graph, sc_counters_handle_bda);
+                buffer_address(&input.gpu.device, graph, sc_counters_handle_bda);
             let sc_targets_addr =
-                get_buffer_address(&input.gpu.device, graph, sc_targets_handle_bda);
+                buffer_address(&input.gpu.device, graph, sc_targets_handle_bda);
             let sc_radiance_addr =
-                get_buffer_address(&input.gpu.device, graph, sc_radiance_handle_bda);
+                buffer_address(&input.gpu.device, graph, sc_radiance_handle_bda);
             let globals_addr = input.surface_cache.update_globals(
                 input.gpu,
                 frame_slot,
@@ -5251,7 +5251,7 @@ where
             ([0u64; 4], 0u64, 0u64)
         };
     let di_tile_activity_address = if has_world && lighting_direct_restir {
-        get_buffer_address(&input.gpu.device, graph, di_tile_activity_handle_bda)
+        buffer_address(&input.gpu.device, graph, di_tile_activity_handle_bda)
     } else {
         0
     };

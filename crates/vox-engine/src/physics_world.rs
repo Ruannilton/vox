@@ -258,7 +258,7 @@ impl SubvoxelColliderCache {
         }
 
         self.shared_exact_shapes
-            .retain(|&shape_id, _| pool.get_grid(shape_id).is_some());
+            .retain(|&shape_id, _| pool.grid(shape_id).is_some());
 
         let limit = rebuild_budget.max(1);
         let mut rebuilt = 0usize;
@@ -301,7 +301,7 @@ impl SubvoxelColliderCache {
             }
 
             let collider_handle = match mode {
-                SubvoxelCollisionMode::TightAabb => pool.get_header(shape_id).and_then(|header| {
+                SubvoxelCollisionMode::TightAabb => pool.header(shape_id).and_then(|header| {
                     if header.occupied_count == 0 {
                         return None;
                     }
@@ -328,7 +328,7 @@ impl SubvoxelColliderCache {
                 SubvoxelCollisionMode::Exact => {
                     let shared = if let Some(existing) = self.shared_exact_shapes.get(&shape_id) {
                         Some(existing.clone())
-                    } else if let Some(grid) = pool.get_grid(shape_id) {
+                    } else if let Some(grid) = pool.grid(shape_id) {
                         let surface = extract_surface_subvoxels_16(&grid.occupancy);
                         if surface.is_empty() {
                             None

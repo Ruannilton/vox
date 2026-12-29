@@ -541,7 +541,7 @@ fn build_taffy_tree<'a>(
         source, item_alias, ..
     } = &node.def.kind
         && let Some(template) = &node.list_template
-        && let Some(rows) = store.get_list(source)
+        && let Some(rows) = store.list(source)
     {
         for row in rows {
             if let Some(child_id) = build_taffy_tree(
