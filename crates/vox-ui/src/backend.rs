@@ -292,8 +292,10 @@ impl UiBackend {
 
         let spirv_words: Vec<u32> = setup
             .spirv
-            .chunks_exact(4)
-            .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| u32::from_le_bytes(*chunk))
             .collect();
         let shader_module_info = vk::ShaderModuleCreateInfo::default().code(&spirv_words);
         let shader_module = unsafe {

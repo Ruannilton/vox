@@ -281,6 +281,10 @@ impl FrameGraph {
         resource_handle: ResourceHandle,
         usage: ResourceUsage,
     ) -> ResourceHandle {
+        debug_assert!(
+            self.is_valid_pass(pass_handle) && self.is_valid_resource(resource_handle),
+            "FrameGraph::read chamado com handle invalido"
+        );
         if !self.is_valid_pass(pass_handle) || !self.is_valid_resource(resource_handle) {
             return INVALID_RESOURCE;
         }
@@ -294,12 +298,17 @@ impl FrameGraph {
         resource_handle
     }
 
+    #[must_use]
     pub fn write(
         &mut self,
         pass_handle: PassHandle,
         resource_handle: ResourceHandle,
         usage: ResourceUsage,
     ) -> ResourceHandle {
+        debug_assert!(
+            self.is_valid_pass(pass_handle) && self.is_valid_resource(resource_handle),
+            "FrameGraph::write chamado com handle invalido"
+        );
         if !self.is_valid_pass(pass_handle) || !self.is_valid_resource(resource_handle) {
             return INVALID_RESOURCE;
         }
@@ -324,18 +333,24 @@ impl FrameGraph {
         next_handle
     }
 
+    #[must_use]
     pub fn read_write(
         &mut self,
         pass_handle: PassHandle,
         resource_handle: ResourceHandle,
         usage: ResourceUsage,
     ) -> ResourceHandle {
+        debug_assert!(
+            self.is_valid_pass(pass_handle) && self.is_valid_resource(resource_handle),
+            "FrameGraph::read_write chamado com handle invalido"
+        );
         if self.read(pass_handle, resource_handle, usage) == INVALID_RESOURCE {
             return INVALID_RESOURCE;
         }
         self.write(pass_handle, resource_handle, usage)
     }
 
+    #[must_use]
     pub fn attach_color(
         &mut self,
         pass_handle: PassHandle,
@@ -345,6 +360,10 @@ impl FrameGraph {
         clear_value: vk::ClearValue,
         infer_load_op: bool,
     ) -> ResourceHandle {
+        debug_assert!(
+            self.is_valid_pass(pass_handle) && self.is_valid_resource(resource_handle),
+            "FrameGraph::attach_color chamado com handle invalido"
+        );
         if !self.is_valid_pass(pass_handle) || !self.is_valid_resource(resource_handle) {
             return INVALID_RESOURCE;
         }
@@ -383,6 +402,7 @@ impl FrameGraph {
         output_handle
     }
 
+    #[must_use]
     pub fn attach_depth(
         &mut self,
         pass_handle: PassHandle,
@@ -392,6 +412,10 @@ impl FrameGraph {
         clear_value: vk::ClearValue,
         read_only: bool,
     ) -> ResourceHandle {
+        debug_assert!(
+            self.is_valid_pass(pass_handle) && self.is_valid_resource(resource_handle),
+            "FrameGraph::attach_depth chamado com handle invalido"
+        );
         if !self.is_valid_pass(pass_handle) || !self.is_valid_resource(resource_handle) {
             return INVALID_RESOURCE;
         }

@@ -473,7 +473,9 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         });
     }
 
-    let declared_version = u32::from_le_bytes(raw_bytes[4..8].try_into().unwrap());
+    let declared_version = read_u32_le_at(raw_bytes, 4).ok_or(VpackError::TruncatedHeader {
+        expected: VPACK_HEADER_BYTES,
+    })?;
     let (
         header_bytes,
         section_count,
@@ -1750,11 +1752,8 @@ fn decode_binary_entries(
     let mut entries = Vec::with_capacity(count);
     let mut offset = 0usize;
     for _ in 0..count {
-        if offset + 4 > raw_bytes.len() {
-            return Err(VpackError::MalformedStringTable);
-        }
-        let name_len =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let name_len = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedStringTable)? as usize;
         offset += 4;
         if offset + name_len + 4 > raw_bytes.len() {
             return Err(VpackError::MalformedStringTable);
@@ -1762,8 +1761,8 @@ fn decode_binary_entries(
         let name = String::from_utf8(raw_bytes[offset..offset + name_len].to_vec())
             .map_err(|_| VpackError::InvalidUtf8)?;
         offset += name_len;
-        let data_len =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let data_len = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedStringTable)? as usize;
         offset += 4;
         if offset + data_len > raw_bytes.len() {
             return Err(VpackError::MalformedStringTable);
@@ -1789,9 +1788,10 @@ fn decode_entity_prefabs_section(
             return Err(VpackError::MalformedEntityPrefabTable);
         }
         let target_kind = raw_bytes[offset];
-        let target_id = u32::from_le_bytes(raw_bytes[offset + 4..offset + 8].try_into().unwrap());
-        let name_len =
-            u32::from_le_bytes(raw_bytes[offset + 8..offset + 12].try_into().unwrap()) as usize;
+        let target_id = read_u32_le_at(raw_bytes, offset + 4)
+            .ok_or(VpackError::MalformedEntityPrefabTable)?;
+        let name_len = read_u32_le_at(raw_bytes, offset + 8)
+            .ok_or(VpackError::MalformedEntityPrefabTable)? as usize;
         offset += 12;
         if offset + name_len + 4 > raw_bytes.len() {
             return Err(VpackError::MalformedEntityPrefabTable);
@@ -1800,8 +1800,8 @@ fn decode_entity_prefabs_section(
             .map_err(|_| VpackError::InvalidUtf8)?
             .to_owned();
         offset += name_len;
-        let data_len =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let data_len = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedEntityPrefabTable)? as usize;
         offset += 4;
         if offset + data_len > raw_bytes.len() {
             return Err(VpackError::MalformedEntityPrefabTable);
@@ -1829,20 +1829,38 @@ fn decode_legacy_biome_globals_96(raw_bytes: &[u8]) -> BiomeGlobals {
 
 fn decode_legacy_biome_globals_48(raw_bytes: &[u8]) -> BiomeGlobals {
     let mut globals = BiomeGlobals::default();
-    if raw_bytes.len() < 36 {
+    let (
+        Some(offset_x),
+        Some(offset_y),
+        Some(semente),
+        Some(num_biomas),
+        Some(num_camadas_total),
+        Some(forca_distorcao),
+        Some(limiar_transicao),
+        Some(frequencia_temperatura),
+        Some(frequencia_umidade),
+    ) = (
+        read_f32_le_at(raw_bytes, 0),
+        read_f32_le_at(raw_bytes, 4),
+        read_u32_le_at(raw_bytes, 8),
+        read_u32_le_at(raw_bytes, 12),
+        read_u32_le_at(raw_bytes, 16),
+        read_f32_le_at(raw_bytes, 20),
+        read_f32_le_at(raw_bytes, 24),
+        read_f32_le_at(raw_bytes, 28),
+        read_f32_le_at(raw_bytes, 32),
+    )
+    else {
         return globals;
-    }
-    globals.offset_mundial = [
-        f32::from_le_bytes(raw_bytes[0..4].try_into().unwrap()),
-        f32::from_le_bytes(raw_bytes[4..8].try_into().unwrap()),
-    ];
-    globals.semente = u32::from_le_bytes(raw_bytes[8..12].try_into().unwrap());
-    globals.num_biomas = u32::from_le_bytes(raw_bytes[12..16].try_into().unwrap());
-    globals.num_camadas_total = u32::from_le_bytes(raw_bytes[16..20].try_into().unwrap());
-    globals.forca_distorcao = f32::from_le_bytes(raw_bytes[20..24].try_into().unwrap());
-    globals.limiar_transicao = f32::from_le_bytes(raw_bytes[24..28].try_into().unwrap());
-    globals.frequencia_temperatura = f32::from_le_bytes(raw_bytes[28..32].try_into().unwrap());
-    globals.frequencia_umidade = f32::from_le_bytes(raw_bytes[32..36].try_into().unwrap());
+    };
+    globals.offset_mundial = [offset_x, offset_y];
+    globals.semente = semente;
+    globals.num_biomas = num_biomas;
+    globals.num_camadas_total = num_camadas_total;
+    globals.forca_distorcao = forca_distorcao;
+    globals.limiar_transicao = limiar_transicao;
+    globals.frequencia_temperatura = frequencia_temperatura;
+    globals.frequencia_umidade = frequencia_umidade;
     globals
 }
 
@@ -1940,15 +1958,24 @@ fn clone_typed_section<T: Pod>(raw_bytes: &[u8], count: usize) -> Vec<T> {
     output
 }
 
+fn read_u32_le_at(bytes: &[u8], offset: usize) -> Option<u32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(u32::from_le_bytes(array))
+}
+
+fn read_f32_le_at(bytes: &[u8], offset: usize) -> Option<f32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(f32::from_le_bytes(array))
+}
+
 fn decode_string_table(raw_bytes: &[u8], expected_count: usize) -> Result<Vec<String>, VpackError> {
     let mut output = Vec::with_capacity(expected_count);
     let mut offset = 0usize;
     for _ in 0..expected_count {
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedStringTable);
-        }
-        let length_value =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let length_value = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedStringTable)? as usize;
         offset += size_of::<u32>();
         if offset + length_value > raw_bytes.len() {
             return Err(VpackError::MalformedStringTable);
@@ -1983,11 +2010,8 @@ fn decode_wasm_modules_section(
     let mut output = Vec::with_capacity(expected_count);
     let mut offset = 0usize;
     for _ in 0..expected_count {
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedWasmTable);
-        }
-        let name_length =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let name_length = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedWasmTable)? as usize;
         offset += size_of::<u32>();
         if offset + name_length > raw_bytes.len() {
             return Err(VpackError::MalformedWasmTable);
@@ -1997,11 +2021,8 @@ fn decode_wasm_modules_section(
             .to_owned();
         offset += name_length;
 
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedWasmTable);
-        }
-        let wasm_length =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let wasm_length = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedWasmTable)? as usize;
         offset += size_of::<u32>();
         if offset + wasm_length > raw_bytes.len() {
             return Err(VpackError::MalformedWasmTable);
@@ -2026,11 +2047,8 @@ fn decode_ecs_wasm_modules_section(
     let mut output = Vec::with_capacity(expected_count);
     let mut offset = 0usize;
     for _ in 0..expected_count {
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedWasmTable);
-        }
-        let mod_id_length =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let mod_id_length = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedWasmTable)? as usize;
         offset += size_of::<u32>();
         if offset + mod_id_length > raw_bytes.len() {
             return Err(VpackError::MalformedWasmTable);
@@ -2040,11 +2058,8 @@ fn decode_ecs_wasm_modules_section(
             .to_owned();
         offset += mod_id_length;
 
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedWasmTable);
-        }
-        let module_name_length =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let module_name_length = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedWasmTable)? as usize;
         offset += size_of::<u32>();
         if offset + module_name_length > raw_bytes.len() {
             return Err(VpackError::MalformedWasmTable);
@@ -2054,11 +2069,8 @@ fn decode_ecs_wasm_modules_section(
             .to_owned();
         offset += module_name_length;
 
-        if offset + size_of::<u32>() > raw_bytes.len() {
-            return Err(VpackError::MalformedWasmTable);
-        }
-        let wasm_length =
-            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let wasm_length = read_u32_le_at(raw_bytes, offset)
+            .ok_or(VpackError::MalformedWasmTable)? as usize;
         offset += size_of::<u32>();
         if offset + wasm_length > raw_bytes.len() {
             return Err(VpackError::MalformedWasmTable);

@@ -780,7 +780,9 @@ impl VoxApp {
         }
 
         if swapchain.render_extent(self.config.render_scale_percent) != render_targets.extent {
-            let _ = gpu.wait_idle();
+            if let Err(err) = gpu.wait_idle() {
+                warn!("Falha em gpu.wait_idle() ao redimensionar: {}", err);
+            }
             {
                 let allocator_guard = gpu.allocator.lock();
                 if let Some(allocator) = allocator_guard.as_ref() {
@@ -800,36 +802,46 @@ impl VoxApp {
 
         let new_signature = self.config.render_features.topology_signature();
         if new_signature != self.active_feature_signature {
-            let _ = gpu.wait_idle();
+            if let Err(err) = gpu.wait_idle() {
+                warn!("Falha em gpu.wait_idle() ao trocar features: {}", err);
+            }
             {
                 let allocator_guard = gpu.allocator.lock();
                 if let Some(allocator) = allocator_guard.as_ref() {
                     transient_pool.destroy_vulkan(&gpu.device, allocator);
                 }
             }
-            let _ = entity_light.ensure_buffers(
+            if let Err(err) = entity_light.ensure_buffers(
                 gpu,
                 &self.config,
                 gpu.frames[0].command_buffer,
                 render_extent,
-            );
-            let _ = voxel_rt.ensure_gi_buffers(
+            ) {
+                error!("Falha ao ajustar buffers de luz: {}", err);
+            }
+            if let Err(err) = voxel_rt.ensure_gi_buffers(
                 gpu,
                 gpu.frames[0].command_buffer,
                 render_extent,
                 self.config.render_features.gi_wavefront_restir_active(),
-            );
-            let _ = engine_state.voxel_surface_cache.ensure_buffers(
+            ) {
+                error!("Falha ao ajustar buffers de GI: {}", err);
+            }
+            if let Err(err) = engine_state.voxel_surface_cache.ensure_buffers(
                 gpu,
                 gpu.frames[0].command_buffer,
                 self.config.frames_in_flight,
                 self.config.render_features.gi_surface_cache_active(),
-            );
-            let _ = engine_state.voxel_sky_exposure.ensure_volume(
+            ) {
+                error!("Falha ao ajustar surface cache: {}", err);
+            }
+            if let Err(err) = engine_state.voxel_sky_exposure.ensure_volume(
                 gpu,
                 gpu.frames[0].command_buffer,
                 self.config.render_features.sky_exposure_active(),
-            );
+            ) {
+                error!("Falha ao ajustar sky exposure: {}", err);
+            }
             if let Err(err) = engine_state.atmosphere.ensure_features(gpu, &self.config) {
                 error!("Falha ao ajustar nuvens e particulas: {}", err);
             }
@@ -840,10 +852,17 @@ impl VoxApp {
         }
 
         unsafe {
-            let _ = gpu.device.reset_fences(&[frame.in_flight_fence]);
-            let _ = gpu
+            if let Err(err) = gpu.device.reset_fences(&[frame.in_flight_fence]) {
+                error!("Erro em reset_fences: {}", err);
+                return;
+            }
+            if let Err(err) = gpu
                 .device
-                .reset_command_buffer(frame.command_buffer, vk::CommandBufferResetFlags::empty());
+                .reset_command_buffer(frame.command_buffer, vk::CommandBufferResetFlags::empty())
+            {
+                error!("Erro em reset_command_buffer: {}", err);
+                return;
+            }
             let begin_info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
             if let Err(err) = gpu

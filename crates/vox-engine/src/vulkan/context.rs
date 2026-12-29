@@ -1,4 +1,4 @@
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 use std::sync::Arc;
 
 use ash::vk;
@@ -157,11 +157,9 @@ impl GpuContext {
             instance_extensions.push(ash::ext::validation_features::NAME.as_ptr());
         }
 
-        let app_name = CString::new("Vox Engine").unwrap();
-        let engine_name = CString::new("Vox Engine").unwrap();
         let application_info = vk::ApplicationInfo::default()
-            .application_name(&app_name)
-            .engine_name(&engine_name)
+            .application_name(c"Vox Engine")
+            .engine_name(c"Vox Engine")
             .api_version(vk::make_api_version(0, 1, 4, 0));
 
         let mut debug_messenger_info = vk::DebugUtilsMessengerCreateInfoEXT::default()

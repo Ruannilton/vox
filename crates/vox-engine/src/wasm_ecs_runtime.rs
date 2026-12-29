@@ -264,31 +264,20 @@ pub fn read_reflected_component_field(
         ReflectFieldKind::I32 => slice.get(0..4).map(|b| {
             vox_ui::UiValue::Int(i64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])))
         }),
-        ReflectFieldKind::U64 => slice.get(0..8).map(|b| {
-            let arr: [u8; 8] = b.try_into().unwrap();
-            vox_ui::UiValue::Int(u64::from_le_bytes(arr) as i64)
-        }),
-        ReflectFieldKind::I64 => slice.get(0..8).map(|b| {
-            let arr: [u8; 8] = b.try_into().unwrap();
-            vox_ui::UiValue::Int(i64::from_le_bytes(arr))
-        }),
-        ReflectFieldKind::F32 => slice.get(0..4).map(|b| {
-            let arr: [u8; 4] = b.try_into().unwrap();
-            vox_ui::UiValue::Float(f64::from(f32::from_le_bytes(arr)))
-        }),
-        ReflectFieldKind::F64 => slice.get(0..8).map(|b| {
-            let arr: [u8; 8] = b.try_into().unwrap();
-            vox_ui::UiValue::Float(f64::from_le_bytes(arr))
-        }),
+        ReflectFieldKind::U64 => read_u64_le(slice, 0)
+            .map(|value| vox_ui::UiValue::Int(value as i64)),
+        ReflectFieldKind::I64 => read_i64_le(slice, 0)
+            .map(|value| vox_ui::UiValue::Int(value)),
+        ReflectFieldKind::F32 => read_f32_le(slice, 0)
+            .map(|value| vox_ui::UiValue::Float(f64::from(value))),
+        ReflectFieldKind::F64 => read_f64_le(slice, 0)
+            .map(|value| vox_ui::UiValue::Float(value)),
         ReflectFieldKind::Bool => slice
             .first()
             .map(|&value| vox_ui::UiValue::Bool(value != 0)),
         ReflectFieldKind::Vec2F32 => {
-            if slice.len() < 8 {
-                return None;
-            }
-            let x = f32::from_le_bytes(slice[0..4].try_into().unwrap());
-            let y = f32::from_le_bytes(slice[4..8].try_into().unwrap());
+            let x = read_f32_le(slice, 0)?;
+            let y = read_f32_le(slice, 4)?;
             match sub_component {
                 Some("x") => Some(vox_ui::UiValue::Float(f64::from(x))),
                 Some("y") => Some(vox_ui::UiValue::Float(f64::from(y))),
@@ -296,12 +285,9 @@ pub fn read_reflected_component_field(
             }
         }
         ReflectFieldKind::Vec3F32 => {
-            if slice.len() < 12 {
-                return None;
-            }
-            let x = f32::from_le_bytes(slice[0..4].try_into().unwrap());
-            let y = f32::from_le_bytes(slice[4..8].try_into().unwrap());
-            let z = f32::from_le_bytes(slice[8..12].try_into().unwrap());
+            let x = read_f32_le(slice, 0)?;
+            let y = read_f32_le(slice, 4)?;
+            let z = read_f32_le(slice, 8)?;
             match sub_component {
                 Some("x") => Some(vox_ui::UiValue::Float(f64::from(x))),
                 Some("y") => Some(vox_ui::UiValue::Float(f64::from(y))),
@@ -310,13 +296,10 @@ pub fn read_reflected_component_field(
             }
         }
         ReflectFieldKind::Vec4F32 => {
-            if slice.len() < 16 {
-                return None;
-            }
-            let x = f32::from_le_bytes(slice[0..4].try_into().unwrap());
-            let y = f32::from_le_bytes(slice[4..8].try_into().unwrap());
-            let z = f32::from_le_bytes(slice[8..12].try_into().unwrap());
-            let w = f32::from_le_bytes(slice[12..16].try_into().unwrap());
+            let x = read_f32_le(slice, 0)?;
+            let y = read_f32_le(slice, 4)?;
+            let z = read_f32_le(slice, 8)?;
+            let w = read_f32_le(slice, 12)?;
             match sub_component {
                 Some("x") => Some(vox_ui::UiValue::Float(f64::from(x))),
                 Some("y") => Some(vox_ui::UiValue::Float(f64::from(y))),
@@ -328,12 +311,9 @@ pub fn read_reflected_component_field(
             }
         }
         ReflectFieldKind::Vec3I32 => {
-            if slice.len() < 12 {
-                return None;
-            }
-            let x = i32::from_le_bytes(slice[0..4].try_into().unwrap());
-            let y = i32::from_le_bytes(slice[4..8].try_into().unwrap());
-            let z = i32::from_le_bytes(slice[8..12].try_into().unwrap());
+            let x = read_i32_le(slice, 0)?;
+            let y = read_i32_le(slice, 4)?;
+            let z = read_i32_le(slice, 8)?;
             match sub_component {
                 Some("x") => Some(vox_ui::UiValue::Int(i64::from(x))),
                 Some("y") => Some(vox_ui::UiValue::Int(i64::from(y))),
@@ -695,67 +675,73 @@ impl Default for DynamicMessageBus {
             next_frame_records: EventFrameBuffer::default(),
             generation: 1,
         };
-        let _ = bus.register_or_resolve(MESSAGE_BLOCK_PLACED, 24, 4);
-        let _ = bus.register_or_resolve(MESSAGE_BLOCK_BROKEN, 24, 4);
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(MESSAGE_BLOCK_PLACED, 24, 4);
+        bus.register_builtin(MESSAGE_BLOCK_BROKEN, 24, 4);
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_VOXEL_EDIT_REFUSED,
             size_of::<vox_mod_abi::VoxelEditRefusedMessage>(),
             4,
         );
-        let _ = bus.register_or_resolve(MESSAGE_NEIGHBOR_CHANGED, 32, 4);
-        let _ = bus.register_or_resolve(MESSAGE_CHUNK_LOADED, 16, 4);
-        let _ = bus.register_or_resolve(MESSAGE_CHUNK_UNLOADED, 16, 4);
-        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_SPAWNED, 32, 4);
-        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_UNLOADED, 32, 4);
-        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_VOXEL_BROKEN, 48, 4);
-        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_VOXEL_REPLACED, 48, 4);
-        let _ = bus.register_or_resolve(MESSAGE_RANDOM_VOXEL_TICK, 40, 8);
-        let _ = bus.register_or_resolve(MESSAGE_RANDOM_SURFACE_TICK, 40, 8);
-        let _ = bus.register_or_resolve(MESSAGE_RANDOM_MOB_TICK, 48, 8);
-        let _ = bus.register_or_resolve(MESSAGE_RANDOM_STRUCTURE_TICK, 56, 8);
-        let _ = bus.register_or_resolve(MESSAGE_RANDOM_CHUNK_TICK, 40, 8);
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(MESSAGE_NEIGHBOR_CHANGED, 32, 4);
+        bus.register_builtin(MESSAGE_CHUNK_LOADED, 16, 4);
+        bus.register_builtin(MESSAGE_CHUNK_UNLOADED, 16, 4);
+        bus.register_builtin(MESSAGE_STRUCTURE_SPAWNED, 32, 4);
+        bus.register_builtin(MESSAGE_STRUCTURE_UNLOADED, 32, 4);
+        bus.register_builtin(MESSAGE_STRUCTURE_VOXEL_BROKEN, 48, 4);
+        bus.register_builtin(MESSAGE_STRUCTURE_VOXEL_REPLACED, 48, 4);
+        bus.register_builtin(MESSAGE_RANDOM_VOXEL_TICK, 40, 8);
+        bus.register_builtin(MESSAGE_RANDOM_SURFACE_TICK, 40, 8);
+        bus.register_builtin(MESSAGE_RANDOM_MOB_TICK, 48, 8);
+        bus.register_builtin(MESSAGE_RANDOM_STRUCTURE_TICK, 56, 8);
+        bus.register_builtin(MESSAGE_RANDOM_CHUNK_TICK, 40, 8);
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_SPAWNED,
             size_of::<vox_mod_abi::MobSpawnedMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_SPAWN_REFUSED,
             size_of::<vox_mod_abi::MobSpawnRefusedMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_GREW_UP,
             size_of::<vox_mod_abi::MobGrewUpMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_DIED,
             size_of::<vox_mod_abi::MobDiedMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_ATTACKED,
             size_of::<vox_mod_abi::MobAttackedMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_MOB_ALERTED,
             size_of::<vox_mod_abi::MobAlertedMessage>(),
             8,
         );
-        let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_DAY_PHASE_CHANGED, 16, 8);
-        let _ = bus.register_or_resolve(
+        bus.register_builtin(vox_mod_abi::MESSAGE_DAY_PHASE_CHANGED, 16, 8);
+        bus.register_builtin(
             vox_mod_abi::MESSAGE_UI_ACTION,
             size_of::<vox_mod_abi::UiActionMessage>(),
             align_of::<vox_mod_abi::UiActionMessage>(),
         );
-        let _ = bus.register_or_resolve(vox_mod_abi::MESSAGE_WIND_CHANGED, 16, 4);
+        bus.register_builtin(vox_mod_abi::MESSAGE_WIND_CHANGED, 16, 4);
         bus
     }
 }
 
 impl DynamicMessageBus {
+    fn register_builtin(&mut self, name: &str, size: usize, align: usize) {
+        if let Err(err) = self.register_or_resolve(name, size, align) {
+            tracing::warn!("Falha ao registrar mensagem embutida '{}': {}", name, err);
+        }
+    }
+
     pub fn register_or_resolve(
         &mut self,
         name: &str,
@@ -945,11 +931,9 @@ impl U32FieldRouteIndex {
     }
 
     fn lookup(&self, payload: &[u8]) -> &[u32] {
-        let start = self.field_offset as usize;
-        let Some(slice) = payload.get(start..start + 4) else {
+        let Some(value) = read_u32_le(payload, self.field_offset as usize) else {
             return &[];
         };
-        let value = u32::from_le_bytes(slice.try_into().unwrap());
         if (value as usize) < self.dense.len() {
             return self.dense[value as usize].as_slice();
         }
@@ -973,11 +957,9 @@ impl U64FieldRouteIndex {
     }
 
     fn lookup(&self, payload: &[u8]) -> &[u32] {
-        let start = self.field_offset as usize;
-        let Some(slice) = payload.get(start..start + 8) else {
+        let Some(value) = read_u64_le(payload, self.field_offset as usize) else {
             return &[];
         };
-        let value = u64::from_le_bytes(slice.try_into().unwrap());
         self.by_value.get(&value).map(Vec::as_slice).unwrap_or(&[])
     }
 }
@@ -1005,12 +987,13 @@ impl MessageRouteTable {
         {
             return &mut self.u32_indexes[pos];
         }
+        let new_index = self.u32_indexes.len();
         self.u32_indexes.push(U32FieldRouteIndex {
             field_offset,
             dense: Vec::new(),
             sparse: HashMap::new(),
         });
-        self.u32_indexes.last_mut().unwrap()
+        &mut self.u32_indexes[new_index]
     }
 
     fn u64_index_mut(&mut self, field_offset: u16) -> &mut U64FieldRouteIndex {
@@ -1021,11 +1004,12 @@ impl MessageRouteTable {
         {
             return &mut self.u64_indexes[pos];
         }
+        let new_index = self.u64_indexes.len();
         self.u64_indexes.push(U64FieldRouteIndex {
             field_offset,
             by_value: HashMap::new(),
         });
-        self.u64_indexes.last_mut().unwrap()
+        &mut self.u64_indexes[new_index]
     }
 }
 
@@ -1289,11 +1273,9 @@ impl EventRouter {
             };
             let record_idx_u32 = record_index as u32;
             for rule in &table.entity_component_rules {
-                let start = rule.field_offset as usize;
-                let Some(slice) = payload.get(start..start + 8) else {
+                let Some(entity_bits) = read_u64_le(payload, rule.field_offset as usize) else {
                     continue;
                 };
-                let entity_bits = u64::from_le_bytes(slice.try_into().unwrap());
                 if entity_bits == INVALID_ENTITY_BITS {
                     continue;
                 }
@@ -3177,8 +3159,8 @@ fn register_ecs_host_functions(
                     let start = msg_reads_ptr as usize;
                     let byte_len = (msg_reads_len as usize) * size_of::<u32>();
                     if let Some(slice) = memory.data(&caller).get(start..start + byte_len) {
-                        for chunk in slice.chunks_exact(4) {
-                            msg_reads.push(u32::from_le_bytes(chunk.try_into().unwrap()));
+                        for chunk in slice.as_chunks::<4>().0 {
+                            msg_reads.push(u32::from_le_bytes(*chunk));
                         }
                     }
                 }
@@ -4571,6 +4553,42 @@ fn read_guest_utf8(
 
 const fn align_up(value: usize, align: usize) -> usize {
     (value + (align - 1)) & !(align - 1)
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(u32::from_le_bytes(array))
+}
+
+fn read_i32_le(bytes: &[u8], offset: usize) -> Option<i32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(i32::from_le_bytes(array))
+}
+
+fn read_u64_le(bytes: &[u8], offset: usize) -> Option<u64> {
+    let end = offset.checked_add(8)?;
+    let array: [u8; 8] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(u64::from_le_bytes(array))
+}
+
+fn read_i64_le(bytes: &[u8], offset: usize) -> Option<i64> {
+    let end = offset.checked_add(8)?;
+    let array: [u8; 8] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(i64::from_le_bytes(array))
+}
+
+fn read_f32_le(bytes: &[u8], offset: usize) -> Option<f32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(f32::from_le_bytes(array))
+}
+
+fn read_f64_le(bytes: &[u8], offset: usize) -> Option<f64> {
+    let end = offset.checked_add(8)?;
+    let array: [u8; 8] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(f64::from_le_bytes(array))
 }
 
 #[cfg(test)]

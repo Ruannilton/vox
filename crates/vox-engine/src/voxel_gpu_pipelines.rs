@@ -493,9 +493,21 @@ pub(crate) fn load_shader_module(
     device: &ash::Device,
     path: &Path,
 ) -> ash::prelude::VkResult<vk::ShaderModule> {
-    let bytes = fs::read(path)
-        .unwrap_or_else(|err| panic!("falha ao ler shader SPIR-V '{}': {}", path.display(), err));
-    assert_eq!(bytes.len() % 4, 0, "SPIR-V invalido em {}", path.display());
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            tracing::error!("falha ao ler shader SPIR-V '{}': {}", path.display(), err);
+            return Err(vk::Result::ERROR_INITIALIZATION_FAILED);
+        }
+    };
+    if !bytes.len().is_multiple_of(4) {
+        tracing::error!(
+            "SPIR-V invalido (tamanho {} nao multiplo de 4) em '{}'",
+            bytes.len(),
+            path.display()
+        );
+        return Err(vk::Result::ERROR_INITIALIZATION_FAILED);
+    }
     let words: Vec<u32> = bytes
         .as_chunks::<4>()
         .0

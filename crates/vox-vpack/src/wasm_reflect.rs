@@ -104,8 +104,20 @@ pub fn parse_vxrf_stream(bytes: &[u8], out: &mut Vec<ReflectedComponentSchema>) 
         if bytes[cursor..cursor + 4] != VXRF_MAGIC {
             break;
         }
-        let version = u32::from_le_bytes(bytes[cursor + 4..cursor + 8].try_into().unwrap());
-        let count = u32::from_le_bytes(bytes[cursor + 8..cursor + 12].try_into().unwrap());
+        let Some(version_bytes) = bytes
+            .get(cursor + 4..cursor + 8)
+            .and_then(|slice| <[u8; 4]>::try_from(slice).ok())
+        else {
+            break;
+        };
+        let Some(count_bytes) = bytes
+            .get(cursor + 8..cursor + 12)
+            .and_then(|slice| <[u8; 4]>::try_from(slice).ok())
+        else {
+            break;
+        };
+        let version = u32::from_le_bytes(version_bytes);
+        let count = u32::from_le_bytes(count_bytes);
         cursor += 12;
         if version != VXRF_VERSION {
             break;

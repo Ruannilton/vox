@@ -76,8 +76,10 @@ fn strip_module_level_ext_inst(spirv_bytes: &[u8]) -> Vec<u8> {
         return spirv_bytes.to_vec();
     }
     let words: Vec<u32> = spirv_bytes
-        .chunks_exact(4)
-        .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| u32::from_le_bytes(*chunk))
         .collect();
     let mut output_words: Vec<u32> = Vec::with_capacity(words.len());
     output_words.extend_from_slice(&words[..SPIRV_HEADER_WORDS]);

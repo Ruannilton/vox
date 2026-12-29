@@ -2377,7 +2377,10 @@ fn append_reflect_entry(entry: ReflectComponentEntry) {
             blob.extend_from_slice(&VOX_REFLECT_VERSION.to_le_bytes());
             blob.extend_from_slice(&0u32.to_le_bytes());
         }
-        let current_count = u32::from_le_bytes(blob[8..12].try_into().unwrap());
+        if blob.len() < 12 {
+            return;
+        }
+        let current_count = u32::from_le_bytes([blob[8], blob[9], blob[10], blob[11]]);
         blob[8..12].copy_from_slice(&(current_count + 1).to_le_bytes());
 
         let name_bytes = entry.name.as_bytes();

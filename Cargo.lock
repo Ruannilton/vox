@@ -4190,7 +4190,6 @@ dependencies = [
  "qoi",
  "ravif",
  "rayon",
- "rgb",
  "tiff",
  "zune-core",
  "zune-jpeg",
@@ -9044,11 +9043,12 @@ dependencies = [
 
 [[package]]
 name = "vulkan-engine"
-version = "0.1.205"
+version = "0.1.0"
 dependencies = [
  "ash",
  "egui",
  "glam 0.29.3",
+ "thiserror 2.0.21",
  "tracing",
  "vox-engine",
  "vox-framegraph",

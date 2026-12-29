@@ -560,7 +560,7 @@ where
         input.voxel_gpu.special_voxel_records.size,
         vk::PipelineStageFlags2::COMPUTE_SHADER,
     );
-    let chunk_emitter_masks = graph.import_buffer(
+    let mut chunk_emitter_masks = graph.import_buffer(
         "chunk_emitter_masks",
         input.voxel_gpu.chunk_emitter_masks.handle,
         input.voxel_gpu.chunk_emitter_masks.size,
@@ -1126,7 +1126,7 @@ where
             special_voxel_records,
             ResourceUsage::ComputeReadWrite,
         );
-        let _ = graph.read_write(
+        chunk_emitter_masks = graph.read_write(
             apply_edits,
             chunk_emitter_masks,
             ResourceUsage::ComputeReadWrite,
@@ -2122,7 +2122,7 @@ where
                 TELEMETRY_TAG_HIZ_BUILD_P2,
             );
             let _ = graph.read(hiz_build_p2, depth_buffer, ResourceUsage::DepthSampledRead);
-            let _ = graph.write(hiz_build_p2, hiz_pyramid, ResourceUsage::ComputeWrite);
+            hiz_pyramid = graph.write(hiz_build_p2, hiz_pyramid, ResourceUsage::ComputeWrite);
         }
 
         if visible_count > 0 {
@@ -2677,6 +2677,7 @@ where
                 graph.write(subvoxel_cull, subvoxel_inside_buf, ResourceUsage::ComputeWrite);
             let subvoxel_translucent_buf =
                 graph.write(subvoxel_cull, subvoxel_translucent_buf, ResourceUsage::ComputeWrite);
+            let _ = graph.read(subvoxel_cull, hiz_pyramid, ResourceUsage::SampledRead);
 
             let hash_clear_groups =
                 (crate::voxel_types::SUBVOXEL_HASH_CAPACITY as u32).div_ceil(64);
@@ -2746,7 +2747,7 @@ where
                         device.cmd_dispatch(cmd, subvoxel_instance_count.div_ceil(64), 1, 1);
                     }
                 })),
-                false,
+                true,
                 TELEMETRY_TAG_SUBVOXEL_HASH_BUILD,
             );
             let _ = graph.write(subvoxel_hash_build, subvoxel_hash_buf, ResourceUsage::ComputeWrite);

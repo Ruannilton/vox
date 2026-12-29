@@ -33,6 +33,14 @@ use crate::voxel_underground_gpu::UndergroundGpu;
 use crate::voxel_vegetation_gpu::{VegetationGpu, create_vegetation_gpu};
 use crate::vulkan::{GpuBuffer, GpuContext, GpuImage, fill_buffer_zero};
 
+#[derive(Debug, thiserror::Error)]
+pub enum VoxelGpuError {
+    #[error("erro Vulkan ao inicializar VoxelGpu: {0}")]
+    Vulkan(#[from] vk::Result),
+    #[error("falha ao linkar shaders worldgen Slang: {0}")]
+    WorldgenLink(#[from] crate::slang_linker::SlangLinkError),
+}
+
 pub struct VoxelGpu {
     pub scratch: GpuBuffer,
     pub generation_jobs: GpuBuffer,
@@ -216,7 +224,7 @@ impl VoxelGpu {
         assets: &VoxelAssets,
         swapchain_format: vk::Format,
         shader_dir: &Path,
-    ) -> ash::prelude::VkResult<Self> {
+    ) -> Result<Self, VoxelGpuError> {
         info!("Inicializando recursos GPU do voxel engine");
 
         let pool_info = vk::CommandPoolCreateInfo::default()
@@ -1088,10 +1096,7 @@ impl VoxelGpu {
             underground: UndergroundGpu::create(gpu, assets)?,
         };
 
-        let linked_worldgen = crate::slang_linker::link_worldgen_shaders(shader_dir, assets)
-            .unwrap_or_else(|error| {
-                panic!("falha ao linkar shaders worldgen Slang: {}", error);
-            });
+        let linked_worldgen = crate::slang_linker::link_worldgen_shaders(shader_dir, assets)?;
 
         upload_initial_assets(
             gpu,

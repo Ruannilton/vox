@@ -525,11 +525,14 @@ impl CoarseLodManager {
             if !self.submitted_batches.is_empty() {
                 handles.invalidate_coarse_generation_jobs();
             }
-            while let Some(front) = self.submitted_batches.front() {
-                if front.compute_timeline_value > completed {
+            while self
+                .submitted_batches
+                .front()
+                .is_some_and(|front| front.compute_timeline_value <= completed)
+            {
+                let Some(batch) = self.submitted_batches.pop_front() else {
                     break;
-                }
-                let batch = self.submitted_batches.pop_front().unwrap();
+                };
                 for (task_index, task) in batch.tasks.iter().enumerate() {
                     let result_flags = unsafe {
                         (*handles
@@ -1497,12 +1500,12 @@ impl CoarseLodManager {
             return;
         };
         self.mark_border_faces_dirty(coordinate, true);
-        let moved_entry = self.visible_cache.pop().unwrap();
-        let moved_coordinate = self.visible_cache_coordinates.pop().unwrap();
-        if index < self.visible_cache.len() {
-            self.visible_cache[index] = moved_entry;
-            self.visible_cache_coordinates[index] = moved_coordinate;
-            self.visible_cache_index.insert(moved_coordinate, index);
+        if index < self.visible_cache.len() && index < self.visible_cache_coordinates.len() {
+            self.visible_cache.swap_remove(index);
+            self.visible_cache_coordinates.swap_remove(index);
+            if let Some(&moved_coordinate) = self.visible_cache_coordinates.get(index) {
+                self.visible_cache_index.insert(moved_coordinate, index);
+            }
         }
     }
 
