@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -34,7 +34,7 @@ pub(super) struct SaveWriter {
 }
 
 pub(super) struct SaveService {
-    jobs: Option<Sender<WriterJob>>,
+    jobs: Option<SyncSender<WriterJob>>,
     results: Receiver<Result<(), String>>,
     detached: Receiver<(RegionCoordinate, Result<(), String>)>,
     thread: Option<JoinHandle<()>>,
@@ -167,7 +167,7 @@ impl SaveWriter {
 
 impl SaveService {
     pub(super) fn start(mut writer: SaveWriter) -> io::Result<Self> {
-        let (job_sender, job_receiver) = mpsc::channel::<WriterJob>();
+        let (job_sender, job_receiver) = mpsc::sync_channel::<WriterJob>(32);
         let (result_sender, result_receiver) = mpsc::channel();
         let (detached_sender, detached_receiver) = mpsc::channel();
         let thread = thread::Builder::new()
@@ -227,16 +227,21 @@ impl SaveService {
     }
 
     fn send(&self, job: WriterJob) -> Result<(), String> {
-        self.jobs
-            .as_ref()
-            .and_then(|jobs| jobs.send(job).ok())
-            .ok_or_else(|| "a thread de gravacao parou".to_owned())
+        let Some(jobs) = self.jobs.as_ref() else {
+            return Err("a thread de gravacao parou".to_owned());
+        };
+        jobs.try_send(job).map_err(|error| match error {
+            TrySendError::Full(_) => "a fila de gravacao esta cheia".to_owned(),
+            TrySendError::Disconnected(_) => "a thread de gravacao parou".to_owned(),
+        })
     }
 }
 
 impl Drop for SaveService {
     fn drop(&mut self) {
         self.jobs = None;
+        drop(std::mem::replace(&mut self.results, mpsc::channel().1));
+        drop(std::mem::replace(&mut self.detached, mpsc::channel().1));
         if let Some(thread) = self.thread.take()
             && !self.hung
         {

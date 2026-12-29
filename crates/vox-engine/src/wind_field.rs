@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::f64::consts::TAU;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -103,7 +103,7 @@ struct PendingField {
 }
 
 struct WindFieldSolver {
-    requests: Option<Sender<(u64, WindFieldInput)>>,
+    requests: Option<SyncSender<(u64, WindFieldInput)>>,
     results: Receiver<(u64, WindField)>,
     worker: Option<JoinHandle<()>>,
     next_identifier: u64,
@@ -418,8 +418,8 @@ impl PageRevision {
 
 impl WindFieldSolver {
     fn start() -> std::io::Result<Self> {
-        let (requests, incoming) = channel::<(u64, WindFieldInput)>();
-        let (outgoing, results) = channel();
+        let (requests, incoming) = sync_channel::<(u64, WindFieldInput)>(2);
+        let (outgoing, results) = sync_channel(2);
         let worker = std::thread::Builder::new()
             .name("vox-wind-field".to_owned())
             .spawn(move || {
@@ -441,7 +441,7 @@ impl WindFieldSolver {
     fn submit(&mut self, input: WindFieldInput) -> u64 {
         self.next_identifier += 1;
         if let Some(requests) = self.requests.as_ref() {
-            let _ = requests.send((self.next_identifier, input));
+            let _ = requests.try_send((self.next_identifier, input));
         }
         self.next_identifier
     }
@@ -463,6 +463,7 @@ impl WindFieldSolver {
 impl Drop for WindFieldSolver {
     fn drop(&mut self) {
         self.requests = None;
+        drop(std::mem::replace(&mut self.results, sync_channel(1).1));
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
