@@ -15,6 +15,7 @@ use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
 use crate::physics::{BlockPhysicsTables, PhysicsRayHit, physics_raycast_with_mirror};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::{EditLightingImpact, EditManager, voxel_chunk_and_index};
+use crate::job_system::JobSystem;
 use crate::voxel_fluid_worker::FluidCapture;
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_hydrology::{HYDRO_TILE_TEXELS, HydroTileSample, HydrologyTableSlot};
@@ -407,6 +408,7 @@ pub struct VoxelEngine {
     raycast_pending_count: AtomicI32,
     worker: Option<JoinHandle<()>>,
     fluid_worker: Option<JoinHandle<()>>,
+    job_system: Arc<JobSystem>,
     hydrology_stream: Option<Arc<HydrologyStream>>,
     hydrology_worker: Option<JoinHandle<()>>,
     gpu_ring_publish_id: [u64; MAX_FRAMES_IN_FLIGHT as usize],
@@ -415,6 +417,10 @@ pub struct VoxelEngine {
 }
 
 impl VoxelEngine {
+    pub fn job_system(&self) -> Arc<JobSystem> {
+        Arc::clone(&self.job_system)
+    }
+
     pub fn fluid_bridge(&self) -> Arc<crate::voxel_fluid_worker::FluidBridge> {
         Arc::clone(&self.shared.fluid_bridge)
     }
@@ -654,6 +660,8 @@ impl VoxelEngine {
             config.resident_slots
         );
 
+        let job_system = Arc::new(JobSystem::default_for_machine());
+
         let fluid_worker = if config.fluids_enabled {
             Some(crate::voxel_fluid_worker::spawn_fluid_worker(
                 Arc::clone(&shared.fluid_bridge),
@@ -664,6 +672,7 @@ impl VoxelEngine {
                 config.fluid_active_brick_budget_per_tick,
                 config.fluid_sim_hz,
                 RegionGate::for_saved_world(has_saved_world),
+                Arc::clone(&job_system),
             ))
         } else {
             None
@@ -684,6 +693,7 @@ impl VoxelEngine {
             raycast_pending_count: AtomicI32::new(0),
             worker: Some(worker),
             fluid_worker,
+            job_system,
             hydrology_stream,
             hydrology_worker,
             gpu_ring_publish_id: [0; MAX_FRAMES_IN_FLIGHT as usize],
@@ -1149,6 +1159,7 @@ impl VoxelEngine {
         if let Some(handle) = self.hydrology_worker.take() {
             let _ = handle.join();
         }
+        self.job_system.shutdown();
     }
 
     fn forget_quiet_region(&self, region: RegionCoordinate) {

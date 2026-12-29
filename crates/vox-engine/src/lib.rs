@@ -20,6 +20,7 @@ mod growth_clock;
 pub mod gameplay;
 pub mod gpu_crash_dump;
 pub mod gpu_perf_counters;
+pub mod job_system;
 pub mod logging;
 pub mod mob;
 pub mod mob_aerial;

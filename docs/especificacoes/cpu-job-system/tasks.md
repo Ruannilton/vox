@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
-- **Atualizado em**: 2026-12-29 11:41
-- **Próximo passo**: revisão do plano pelo Ruan; depois, assumir branch e iniciar `JOB-01`
-- **Bloqueios e achados**: planejado a partir da leitura de `crates/vox-engine/src/voxel_fluid_worker.rs`, `voxel_fluid_gpu.rs` e `lib.rs`. Pool próprio usando `std::thread` + `parking_lot` (zero crates novos). Escopo inicial restrito a `pack_fluid_page_y_to_x`; migração de solver de fluidos e demais simulações CPU listada em *Não escopo* no `plan.md`.
+- **Responsável**: Antigravity
+- **Branch**: `antigravity/cpu-job-system`
+- **Atualizado em**: 2026-12-29
+- **Próximo passo**: validar `JOB-01`..`JOB-06` no CI do GitHub Actions (Windows e Linux) e marcar `[x]` após o pipeline verde; quando solicitado localmente, rodar captura Tracy (`vox perf`) para comparar `fluid_pack_delta`
+- **Bloqueios e achados**: código, testes unitários e documentação de `JOB-01`..`JOB-06` implementados na branch `antigravity/cpu-job-system`. Builds e testes locais não foram executados (regra 17 do `AGENTS.md`). Migrações futuras registradas em `docs/tracking/backlog.md` como `BLK-120`.
 
 ## Regras de Execução
 

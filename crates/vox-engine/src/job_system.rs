@@ -1,0 +1,582 @@
+use std::any::Any;
+use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread::{self, JoinHandle};
+
+use parking_lot::{Condvar, Mutex};
+
+const DEFAULT_RESERVED_CORES: usize = 2;
+const DEFAULT_MAX_WORKER_COUNT: usize = 8;
+
+type BoxedJob = Box<dyn FnOnce() + Send + 'static>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum JobPriority {
+    Interactive = 0,
+    Simulation = 1,
+    Background = 2,
+}
+
+pub struct JobSystem {
+    shared_state: Arc<SharedState>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+    worker_count: usize,
+}
+
+struct SharedState {
+    queues: Mutex<JobQueues>,
+    wake_signal: Condvar,
+}
+
+struct JobQueues {
+    interactive: VecDeque<BoxedJob>,
+    simulation: VecDeque<BoxedJob>,
+    background: VecDeque<BoxedJob>,
+    shutdown_requested: bool,
+}
+
+struct ParallelBatchState {
+    next_batch_index: AtomicUsize,
+    panicked: AtomicBool,
+    first_panic: Mutex<Option<Box<dyn Any + Send + 'static>>>,
+    remaining_helpers: Mutex<usize>,
+    completion_signal: Condvar,
+}
+
+struct SendMutPtr<T>(*mut T);
+
+struct HelperCompletionGuard {
+    batch_state: Arc<ParallelBatchState>,
+}
+
+struct ParallelScopeGuard<'system> {
+    job_system: &'system JobSystem,
+    priority: JobPriority,
+    batch_state: Arc<ParallelBatchState>,
+    active: bool,
+}
+
+unsafe impl<T: Send> Send for SendMutPtr<T> {}
+unsafe impl<T: Send> Sync for SendMutPtr<T> {}
+
+impl<T> Clone for SendMutPtr<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for SendMutPtr<T> {}
+
+impl JobQueues {
+    fn new() -> Self {
+        Self {
+            interactive: VecDeque::new(),
+            simulation: VecDeque::new(),
+            background: VecDeque::new(),
+            shutdown_requested: false,
+        }
+    }
+
+    fn push(&mut self, priority: JobPriority, job: BoxedJob) {
+        match priority {
+            JobPriority::Interactive => self.interactive.push_back(job),
+            JobPriority::Simulation => self.simulation.push_back(job),
+            JobPriority::Background => self.background.push_back(job),
+        }
+    }
+
+    fn pop_highest_priority(&mut self) -> Option<BoxedJob> {
+        self.interactive
+            .pop_front()
+            .or_else(|| self.simulation.pop_front())
+            .or_else(|| self.background.pop_front())
+    }
+
+    fn pop_at_least(&mut self, minimum_priority: JobPriority) -> Option<BoxedJob> {
+        if let Some(job) = self.interactive.pop_front() {
+            return Some(job);
+        }
+        if minimum_priority >= JobPriority::Simulation
+            && let Some(job) = self.simulation.pop_front()
+        {
+            return Some(job);
+        }
+        if minimum_priority >= JobPriority::Background
+            && let Some(job) = self.background.pop_front()
+        {
+            return Some(job);
+        }
+        None
+    }
+}
+
+impl ParallelBatchState {
+    fn new(helper_count: usize) -> Self {
+        Self {
+            next_batch_index: AtomicUsize::new(0),
+            panicked: AtomicBool::new(false),
+            first_panic: Mutex::new(None),
+            remaining_helpers: Mutex::new(helper_count),
+            completion_signal: Condvar::new(),
+        }
+    }
+
+    fn record_panic(&self, payload: Box<dyn Any + Send + 'static>) {
+        self.panicked.store(true, Ordering::Release);
+        let mut slot = self.first_panic.lock();
+        if slot.is_none() {
+            *slot = Some(payload);
+        }
+    }
+
+    fn take_panic(&self) -> Option<Box<dyn Any + Send + 'static>> {
+        self.first_panic.lock().take()
+    }
+}
+
+impl Drop for HelperCompletionGuard {
+    fn drop(&mut self) {
+        let mut remaining = self.batch_state.remaining_helpers.lock();
+        *remaining = remaining.saturating_sub(1);
+        if *remaining == 0 {
+            self.batch_state.completion_signal.notify_all();
+        }
+    }
+}
+
+impl ParallelScopeGuard<'_> {
+    fn wait_for_helpers(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        loop {
+            if *self.batch_state.remaining_helpers.lock() == 0 {
+                break;
+            }
+            if self.job_system.try_run_one_queued_job_at_least(self.priority) {
+                continue;
+            }
+            let mut remaining = self.batch_state.remaining_helpers.lock();
+            if *remaining > 0 {
+                self.batch_state.completion_signal.wait(&mut remaining);
+            }
+        }
+    }
+}
+
+impl Drop for ParallelScopeGuard<'_> {
+    fn drop(&mut self) {
+        self.wait_for_helpers();
+    }
+}
+
+impl JobSystem {
+    pub fn new(worker_count: usize) -> Self {
+        let resolved_worker_count = worker_count.max(1);
+        let shared_state = Arc::new(SharedState {
+            queues: Mutex::new(JobQueues::new()),
+            wake_signal: Condvar::new(),
+        });
+        let mut workers = Vec::with_capacity(resolved_worker_count);
+        for worker_index in 0..resolved_worker_count {
+            let thread_name = format!("vox-job-{worker_index}");
+            let worker_shared_state = Arc::clone(&shared_state);
+            let worker_thread_name = thread_name.clone();
+            let handle = thread::Builder::new()
+                .name(thread_name)
+                .spawn(move || {
+                    crate::voxel_hydrology_stream::lower_background_thread_priority();
+                    vox_tracy::set_thread_name(&worker_thread_name);
+                    worker_loop(worker_shared_state);
+                })
+                .expect("Failed to spawn vox-job worker thread");
+            workers.push(handle);
+        }
+        Self {
+            shared_state,
+            workers: Mutex::new(workers),
+            worker_count: resolved_worker_count,
+        }
+    }
+
+    pub fn default_for_machine() -> Self {
+        Self::with_max_workers(DEFAULT_MAX_WORKER_COUNT)
+    }
+
+    pub fn with_max_workers(max_worker_count: usize) -> Self {
+        Self::new(default_worker_count(max_worker_count))
+    }
+
+    pub fn worker_count(&self) -> usize {
+        self.worker_count
+    }
+
+    pub fn submit<F>(&self, priority: JobPriority, job: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let mut queues = self.shared_state.queues.lock();
+        if queues.shutdown_requested {
+            return;
+        }
+        queues.push(priority, Box::new(job));
+        drop(queues);
+        self.shared_state.wake_signal.notify_one();
+    }
+
+    pub fn parallel_map<T, R, F>(
+        &self,
+        priority: JobPriority,
+        items: &[T],
+        minimum_batch_size: usize,
+        map_item: F,
+    ) -> Vec<R>
+    where
+        T: Sync,
+        R: Send,
+        F: Fn(&T) -> R + Sync,
+    {
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let effective_batch_size = minimum_batch_size.max(1);
+        let batch_count = items.len().div_ceil(effective_batch_size);
+        if batch_count <= 1 {
+            return items.iter().map(map_item).collect();
+        }
+        let _zone = vox_tracy::zone_span("job_dispatch");
+        let helper_count = (batch_count - 1).min(self.worker_count);
+        let mut output_slots: Vec<Option<R>> =
+            std::iter::repeat_with(|| None).take(items.len()).collect();
+        let output_ptr = SendMutPtr(output_slots.as_mut_ptr());
+        let map_reference = &map_item;
+        let batch_state = Arc::new(ParallelBatchState::new(helper_count));
+        let mut scope_guard = ParallelScopeGuard {
+            job_system: self,
+            priority,
+            batch_state: Arc::clone(&batch_state),
+            active: false,
+        };
+        let mut prepared_helpers = Vec::with_capacity(helper_count);
+        for _ in 0..helper_count {
+            let helper_batch_state = Arc::clone(&batch_state);
+            let helper_job: Box<dyn FnOnce() + Send + '_> = Box::new(move || {
+                let _completion_guard = HelperCompletionGuard {
+                    batch_state: Arc::clone(&helper_batch_state),
+                };
+                execute_parallel_batches(
+                    &helper_batch_state,
+                    items,
+                    effective_batch_size,
+                    batch_count,
+                    map_reference,
+                    output_ptr,
+                );
+            });
+            prepared_helpers.push(unsafe { erase_job_lifetime(helper_job) });
+        }
+        {
+            let mut queues = self.shared_state.queues.lock();
+            if queues.shutdown_requested {
+                drop(queues);
+                drop(prepared_helpers);
+                return items.iter().map(map_item).collect();
+            }
+            for helper_job in prepared_helpers {
+                queues.push(priority, helper_job);
+            }
+            scope_guard.active = true;
+        }
+        if helper_count == 1 {
+            self.shared_state.wake_signal.notify_one();
+        } else {
+            self.shared_state.wake_signal.notify_all();
+        }
+        execute_parallel_batches(
+            &batch_state,
+            items,
+            effective_batch_size,
+            batch_count,
+            map_reference,
+            output_ptr,
+        );
+        scope_guard.wait_for_helpers();
+        if let Some(payload) = batch_state.take_panic() {
+            resume_unwind(payload);
+        }
+        output_slots
+            .into_iter()
+            .map(|slot| slot.expect("parallel_map output slot missing"))
+            .collect()
+    }
+
+    pub fn shutdown(&self) {
+        {
+            let mut queues = self.shared_state.queues.lock();
+            queues.shutdown_requested = true;
+        }
+        self.shared_state.wake_signal.notify_all();
+        let handles = std::mem::take(&mut *self.workers.lock());
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
+
+    fn try_run_one_queued_job_at_least(&self, minimum_priority: JobPriority) -> bool {
+        let next_job = self
+            .shared_state
+            .queues
+            .lock()
+            .pop_at_least(minimum_priority);
+        let Some(job) = next_job else {
+            return false;
+        };
+        run_boxed_job(job);
+        true
+    }
+}
+
+impl Drop for JobSystem {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn default_worker_count(max_worker_count: usize) -> usize {
+    let parallelism = thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1);
+    parallelism
+        .saturating_sub(DEFAULT_RESERVED_CORES)
+        .max(1)
+        .min(max_worker_count.max(1))
+}
+
+fn worker_loop(shared_state: Arc<SharedState>) {
+    loop {
+        let next_job = {
+            let mut queues = shared_state.queues.lock();
+            loop {
+                if let Some(job) = queues.pop_highest_priority() {
+                    break Some(job);
+                }
+                if queues.shutdown_requested {
+                    break None;
+                }
+                shared_state.wake_signal.wait(&mut queues);
+            }
+        };
+        let Some(job) = next_job else {
+            break;
+        };
+        run_boxed_job(job);
+    }
+}
+
+fn run_boxed_job(job: BoxedJob) {
+    let _zone = vox_tracy::zone_span("job_worker_execute");
+    let _ = catch_unwind(AssertUnwindSafe(job));
+}
+
+unsafe fn erase_job_lifetime<'scope>(job: Box<dyn FnOnce() + Send + 'scope>) -> BoxedJob {
+    unsafe { std::mem::transmute::<Box<dyn FnOnce() + Send + 'scope>, BoxedJob>(job) }
+}
+
+fn execute_parallel_batches<T, R, F>(
+    batch_state: &ParallelBatchState,
+    items: &[T],
+    batch_size: usize,
+    batch_count: usize,
+    map_item: &F,
+    output_ptr: SendMutPtr<Option<R>>,
+) where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync,
+{
+    loop {
+        if batch_state.panicked.load(Ordering::Acquire) {
+            break;
+        }
+        let batch_index = batch_state.next_batch_index.fetch_add(1, Ordering::Relaxed);
+        if batch_index >= batch_count {
+            break;
+        }
+        let start_index = batch_index * batch_size;
+        let end_index = (start_index + batch_size).min(items.len());
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            for item_index in start_index..end_index {
+                let mapped_value = map_item(&items[item_index]);
+                unsafe {
+                    *output_ptr.0.add(item_index) = Some(mapped_value);
+                }
+            }
+        }));
+        if let Err(payload) = outcome {
+            batch_state.record_panic(payload);
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::sync::Barrier;
+
+    use super::*;
+
+    #[test]
+    fn priority_order_runs_interactive_then_simulation_then_background() {
+        let job_system = JobSystem::new(1);
+        let gate_started = Arc::new(Barrier::new(2));
+        let gate_release = Arc::new(Barrier::new(2));
+        let execution_order = Arc::new(Mutex::new(Vec::new()));
+
+        let worker_started = Arc::clone(&gate_started);
+        let worker_release = Arc::clone(&gate_release);
+        job_system.submit(JobPriority::Interactive, move || {
+            worker_started.wait();
+            worker_release.wait();
+        });
+        gate_started.wait();
+
+        for (priority, label) in [
+            (JobPriority::Background, "B1"),
+            (JobPriority::Simulation, "S1"),
+            (JobPriority::Interactive, "I1"),
+            (JobPriority::Background, "B2"),
+            (JobPriority::Simulation, "S2"),
+            (JobPriority::Interactive, "I2"),
+        ] {
+            let order_ref = Arc::clone(&execution_order);
+            job_system.submit(priority, move || {
+                order_ref.lock().push(label);
+            });
+        }
+
+        gate_release.wait();
+        job_system.shutdown();
+
+        assert_eq!(
+            *execution_order.lock(),
+            vec!["I1", "I2", "S1", "S2", "B1", "B2"]
+        );
+    }
+
+    #[test]
+    fn parallel_map_preserves_exact_order_and_values() {
+        let job_system = JobSystem::new(4);
+        let values: Vec<usize> = (0..257).collect();
+        let expected: Vec<usize> = values.iter().map(|value| value * value + 3).collect();
+
+        let mapped_single =
+            job_system.parallel_map(JobPriority::Simulation, &values, 1, |value| {
+                value * value + 3
+            });
+        let mapped_chunked =
+            job_system.parallel_map(JobPriority::Simulation, &values, 7, |value| {
+                value * value + 3
+            });
+
+        assert_eq!(mapped_single, expected);
+        assert_eq!(mapped_chunked, expected);
+    }
+
+    #[test]
+    fn parallel_map_handles_empty_and_small_batches() {
+        let job_system = JobSystem::new(3);
+        let empty: Vec<i32> = Vec::new();
+        assert!(
+            job_system
+                .parallel_map(JobPriority::Background, &empty, 2, |value| value + 1)
+                .is_empty()
+        );
+        assert_eq!(
+            job_system.parallel_map(JobPriority::Interactive, &[42], 1, |value| value * 2),
+            vec![84]
+        );
+        assert_eq!(
+            job_system.parallel_map(JobPriority::Simulation, &[1, 2, 3], 4, |value| value + 10),
+            vec![11, 12, 13]
+        );
+        assert_eq!(
+            job_system.parallel_map(JobPriority::Simulation, &[1, 2, 3], 0, |value| value * 3),
+            vec![3, 6, 9]
+        );
+    }
+
+    #[test]
+    fn parallel_map_executes_concurrently_across_workers() {
+        let job_system = JobSystem::new(2);
+        let barrier = Arc::new(Barrier::new(2));
+        let items = [0usize, 1usize];
+
+        let thread_ids =
+            job_system.parallel_map(JobPriority::Simulation, &items, 1, |_| {
+                barrier.wait();
+                thread::current().id()
+            });
+
+        let unique_threads: HashSet<_> = thread_ids.into_iter().collect();
+        assert_eq!(unique_threads.len(), 2);
+    }
+
+    #[test]
+    fn parallel_map_propagates_panic_and_keeps_pool_healthy() {
+        let job_system = JobSystem::new(2);
+        let items: Vec<usize> = (0..16).collect();
+        let panic_result = catch_unwind(AssertUnwindSafe(|| {
+            job_system.parallel_map(JobPriority::Simulation, &items, 1, |value| {
+                if *value == 3 {
+                    panic!("expected test panic");
+                }
+                *value
+            })
+        }));
+        assert!(panic_result.is_err());
+
+        let recovered =
+            job_system.parallel_map(JobPriority::Simulation, &[1, 2, 3, 4], 1, |value| value + 1);
+        assert_eq!(recovered, vec![2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn nested_parallel_map_completes_without_deadlock() {
+        let job_system = JobSystem::new(1);
+        let rows = [1usize, 2usize, 3usize, 4usize];
+        let nested_sums =
+            job_system.parallel_map(JobPriority::Simulation, &rows, 1, |row| {
+                let columns = [1usize, 2usize, 3usize];
+                job_system
+                    .parallel_map(JobPriority::Simulation, &columns, 1, |column| row * column)
+                    .into_iter()
+                    .sum::<usize>()
+            });
+        assert_eq!(nested_sums, vec![6, 12, 18, 24]);
+    }
+
+    #[test]
+    fn shutdown_is_idempotent_and_safe_for_post_shutdown_calls() {
+        assert_eq!(JobSystem::new(0).worker_count(), 1);
+        assert!(JobSystem::default_for_machine().worker_count() >= 1);
+
+        let job_system = JobSystem::new(2);
+        job_system.shutdown();
+        job_system.shutdown();
+
+        let executed = Arc::new(AtomicBool::new(false));
+        let executed_clone = Arc::clone(&executed);
+        job_system.submit(JobPriority::Interactive, move || {
+            executed_clone.store(true, Ordering::Release);
+        });
+        assert!(!executed.load(Ordering::Acquire));
+
+        let fallback =
+            job_system.parallel_map(JobPriority::Simulation, &[2, 4, 6], 1, |value| value / 2);
+        assert_eq!(fallback, vec![1, 2, 3]);
+    }
+}

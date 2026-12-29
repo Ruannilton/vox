@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-12-28
+ultima_atualizacao: 2026-12-29
 ---
 
 # Backlog consolidado
@@ -36,6 +36,12 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-95 | **Chunks sem gerar por causa das exportações do mirror** | Em `voxel_worker.rs`, as exportações passam na frente da geração; a 51 mil blocos da origem, 9 chunks ficaram em `generating`, com e sem mundo salvo. Só visto na nuvem, com placa simulada; conferir no PC |
+
+### Otimização
+
+| ID | Item | Notas |
+| --- | --- | --- |
+| BLK-120 | **Migrar sistemas CPU restantes para o `JobSystem`** | Evoluções futuras após `cpu-job-system`: solver de fluidos (`step_simulation_with_seeder`) em 2 fases (*map* → *reduce* ordenado), `audit_sleeping_frontiers`, `solid_sources.snapshot`, `chunk_ticker`, `flora_tickers`, `voxel_wind`/`wind_field`, `voxel_sky_exposure`/`voxel_light`, `voxel_entity_light` e unificação de `voxel_hydrology_stream` na fila `Background` |
 
 ### Feature
 

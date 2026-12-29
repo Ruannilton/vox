@@ -190,27 +190,7 @@ impl VegetationMapSource {
                     .to_string(),
             );
         }
-        let selected = params.selected_asset.and_then(|index| project.vegetation.get(index));
-        let biome_index = |name: &str| {
-            let canonical = canonical_name(mod_id, name);
-            compiled.biome_names.iter().position(|biome| *biome == canonical)
-        };
-        let mut wanted_ground = match &params.place {
-            VegetationMapPlace::WorldOrigin => WantedGround::default(),
-            VegetationMapPlace::Biome(name) => WantedGround {
-                biomes: biome_index(name).into_iter().collect(),
-                altitude: [None, None],
-            },
-            VegetationMapPlace::SpeciesBiome => selected
-                .map(|species| WantedGround {
-                    biomes: species.texts("biomes").into_iter().filter_map(biome_index).collect(),
-                    altitude: species.range("altitude").map(|limit| limit.map(|limit| limit as i32)),
-                })
-                .unwrap_or_default(),
-        };
-        if wanted_ground.biomes.iter().any(|&biome| biome < project.biomes.len()) {
-            wanted_ground.biomes.retain(|&biome| biome < project.biomes.len());
-        }
+        let wanted_ground = wanted_ground_for(project, &compiled, &params);
         let mut terrain = TerrainGenerator {
             globals,
             biomes,
@@ -310,6 +290,67 @@ impl VegetationMapSource {
         self.count_plants(&placements, &mut map);
         map.bgra = self.draw(cache, &placements, &map);
         map
+    }
+
+    #[cfg(test)]
+    fn generate_plant_counts(
+        mut self,
+        cache: &mut VegetationTerrainCache,
+    ) -> ([i32; 2], HashMap<usize, usize>, Vec<String>) {
+        cache.prepare(&self.terrain);
+        let center = self.locate_center(cache);
+        let half_side = self.params.side / 2;
+        let origin = [0, 1].map(|axis| center[axis] + self.params.offset[axis] - half_side);
+        let first_tile = origin.map(|coordinate| coordinate.div_euclid(VEGETATION_TILE_SIZE));
+        let last_tile = origin
+            .map(|coordinate| (coordinate + self.params.side - 1).div_euclid(VEGETATION_TILE_SIZE));
+        let mut local_cache;
+        let active_cache = if self.terrain.simulated_biome.is_some() {
+            local_cache = VegetationTerrainCache::default();
+            local_cache.prepare(&self.terrain);
+            &mut local_cache
+        } else {
+            cache
+        };
+        active_cache.build_area(
+            &self.terrain,
+            first_tile.map(|coordinate| coordinate - 2),
+            last_tile.map(|coordinate| coordinate + 2),
+        );
+
+        let rules = &self.compiled.rules;
+        let mut field = VegetationField::new(self.params.seed);
+        let mut counts: HashMap<usize, usize> = HashMap::new();
+        for layer in [VegetationLayer::Blocks, VegetationLayer::Structures] {
+            let ring = i32::from(layer == VegetationLayer::Structures);
+            for tile_z in first_tile[1] - ring..=last_tile[1] + ring {
+                for tile_x in first_tile[0] - ring..=last_tile[0] + ring {
+                    for placement in resolve_tile(
+                        &mut field,
+                        rules,
+                        active_cache,
+                        &self.terrain,
+                        self.params.seed,
+                        [tile_x, tile_z],
+                        layer,
+                    ) {
+                        let local = [
+                            placement.ground[0] - origin[0],
+                            placement.ground[2] - origin[1],
+                        ];
+                        if local
+                            .iter()
+                            .all(|coordinate| (0..self.params.side).contains(coordinate))
+                        {
+                            let asset =
+                                self.compiled.asset_of_species[usize::from(placement.species_index)];
+                            *counts.entry(asset).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        (origin, counts, std::mem::take(&mut self.notes))
     }
 
     fn locate_center(&mut self, cache: &mut VegetationTerrainCache) -> [i32; 2] {
@@ -982,6 +1023,53 @@ fn resolve_tile(
     }
 }
 
+fn wanted_ground_for(
+    project: &ModProject,
+    compiled: &CompiledVegetation,
+    params: &VegetationMapParams,
+) -> WantedGround {
+    let mod_id = &project.manifest.id;
+    let selected = params
+        .selected_asset
+        .and_then(|index| project.vegetation.get(index));
+    let biome_index = |name: &str| {
+        let canonical = canonical_name(mod_id, name);
+        compiled
+            .biome_names
+            .iter()
+            .position(|biome| *biome == canonical)
+    };
+    let mut wanted_ground = match &params.place {
+        VegetationMapPlace::WorldOrigin => WantedGround::default(),
+        VegetationMapPlace::Biome(name) => WantedGround {
+            biomes: biome_index(name).into_iter().collect(),
+            altitude: [None, None],
+        },
+        VegetationMapPlace::SpeciesBiome => selected
+            .map(|species| WantedGround {
+                biomes: species
+                    .texts("biomes")
+                    .into_iter()
+                    .filter_map(biome_index)
+                    .collect(),
+                altitude: species
+                    .range("altitude")
+                    .map(|limit| limit.map(|limit| limit as i32)),
+            })
+            .unwrap_or_default(),
+    };
+    if wanted_ground
+        .biomes
+        .iter()
+        .any(|&biome| biome < project.biomes.len())
+    {
+        wanted_ground
+            .biomes
+            .retain(|&biome| biome < project.biomes.len());
+    }
+    wanted_ground
+}
+
 fn uses_standard_generator(project: &ModProject) -> bool {
     let is_standard = |name: Option<&str>, accepted: &[&str], accepts_empty: bool| {
         let name = name.unwrap_or("").trim();
@@ -1132,26 +1220,26 @@ mod tests {
         let project = core_project();
         let mut cache = VegetationTerrainCache::default();
         let compiled = compile_project_vegetation(&project);
+        let export_directory = std::env::var("VOX_VEGETATION_MAPS").ok();
+        let mut counts_by_ground: HashMap<WantedGround, ([i32; 2], HashMap<usize, usize>, Vec<String>)> =
+            HashMap::new();
         let mut absent = Vec::new();
         for (asset, species) in project.vegetation.iter().enumerate() {
-            let map = VegetationMapSource::collect(
-                &project,
-                VegetationMapParams {
-                    side: 512,
-                    ..params(Some(asset))
-                },
-            )
-            .generate(&mut cache);
-            let stats = map.selected.as_ref().unwrap();
-            println!(
-                "{:24} {:5} plantas, {:6} aceitas, {:?} {:?}",
-                species.name(),
-                map.count_of(asset),
-                stats.accepted_columns,
-                map.origin,
-                map.notes
-            );
-            if let Ok(directory) = std::env::var("VOX_VEGETATION_MAPS") {
+            let species_params = VegetationMapParams {
+                side: 512,
+                ..params(Some(asset))
+            };
+            let grows = if let Some(directory) = export_directory.as_deref() {
+                let map = VegetationMapSource::collect(&project, species_params).generate(&mut cache);
+                let stats = map.selected.as_ref().unwrap();
+                println!(
+                    "{:24} {:5} plantas, {:6} aceitas, {:?} {:?}",
+                    species.name(),
+                    map.count_of(asset),
+                    stats.accepted_columns,
+                    map.origin,
+                    map.notes
+                );
                 let rgba = map
                     .bgra
                     .as_chunks::<4>()
@@ -1161,12 +1249,25 @@ mod tests {
                     .collect();
                 image::RgbaImage::from_raw(VEGETATION_MAP_PIXELS, VEGETATION_MAP_PIXELS, rgba)
                     .unwrap()
-                    .save(Path::new(&directory).join(format!("{}.png", species.name())))
+                    .save(Path::new(directory).join(format!("{}.png", species.name())))
                     .unwrap();
-            }
-            let grows = match cave_place(&compiled, asset) {
-                Some(place) => grows_in_cave(&compiled, asset, place),
-                None => map.count_of(asset) > 0,
+                match cave_place(&compiled, asset) {
+                    Some(place) => grows_in_cave(&compiled, asset, place),
+                    None => map.count_of(asset) > 0,
+                }
+            } else if let Some(place) = cave_place(&compiled, asset) {
+                grows_in_cave(&compiled, asset, place)
+            } else {
+                let wanted_ground = wanted_ground_for(&project, &compiled, &species_params);
+                let (origin, counts, notes) = counts_by_ground
+                    .entry(wanted_ground)
+                    .or_insert_with(|| {
+                        VegetationMapSource::collect(&project, species_params)
+                            .generate_plant_counts(&mut cache)
+                    });
+                let count = counts.get(&asset).copied().unwrap_or(0);
+                println!("{:24} {:5} plantas, {:?} {:?}", species.name(), count, origin, notes);
+                count > 0
             };
             if !grows {
                 absent.push(species.name().to_string());

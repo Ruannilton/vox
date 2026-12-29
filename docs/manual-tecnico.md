@@ -873,3 +873,16 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - Gerar: `python tools/core_content/generate.py`. Conferir: `python tools/core_content/check.py`.
 - Script das árvores: `rustc --edition 2021 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=2 mods/core/scripts/procedural_tree.rs -o mods/core/scripts/procedural_tree.wasm`.
 - Guia: `docs/obsidian/conteudo-do-core.md`. Paleta e origem das texturas: `docs/obsidian/texturas-do-core.md`.
+
+---
+
+## 30. Pool de Jobs CPU (`cpu-job-system`)
+
+- **API (`crates/vox-engine/src/job_system.rs`)**:
+  - `JobPriority`: `Interactive`, `Simulation` e `Background`.
+  - `JobSystem`: `new(worker_count)`, `default_for_machine()`, `with_max_workers(max_worker_count)`, `worker_count()`, `submit(priority, job)`, `parallel_map(priority, items, minimum_batch_size, map_item)` e `shutdown()` (também chamado em `Drop`).
+- **Migração de empacotamento de fluidos (`voxel_fluid_worker.rs`)**:
+  - Constantes `PACK_PARALLEL_THRESHOLD = 3` e `PACK_PARALLEL_MIN_BATCH = 1`.
+  - Cada página densa é empacotada por `pack_single_fluid_page` (zone Tracy `job_pack_fluid_page`) chamando `pack_fluid_page_y_to_x`; o resultado volta ordenado para commit na thread `vox-fluid-sim`.
+- **Medição (Tracy)**: threads nomeadas `vox-job-<n>`, zones `job_dispatch`, `job_worker_execute`, `job_pack_fluid_page` e `fluid_pack_delta`.
+- **Testes unitários**: `job_system::tests` (ordem de prioridade, `parallel_map`, lotes vazios/pequenos, execução concorrente, propagação de pânico, `parallel_map` aninhado e `shutdown` idempotente) e `voxel_fluid_worker::tests::parallel_fluid_page_packing_matches_sequential_output` (paridade bit-exata para `0`, `2`, `3` e `6` páginas).
