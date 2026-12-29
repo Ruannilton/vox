@@ -1164,24 +1164,24 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
                 Vec::new(),
             )
         } else {
-            let wg_pairs = decode_string_table(
+            let wg_modules = decode_string_pairs(
                 section_bytes(raw_bytes, &header, VpackSectionId::WorldgenModules),
-                (header.worldgen_module_count as usize) * 2,
-            )?;
-            let mut wg_modules = Vec::with_capacity(header.worldgen_module_count as usize);
-            for chunk in wg_pairs.as_chunks::<2>().0 {
-                wg_modules.push(VpackWorldgenModule {
-                    module_name: chunk[0].clone(),
-                    slang_source: chunk[1].clone(),
-                });
-            }
-            let wg_cfg_strings = decode_string_table(
+                header.worldgen_module_count as usize,
+            )?
+            .into_iter()
+            .map(|(module_name, slang_source)| VpackWorldgenModule {
+                module_name,
+                slang_source,
+            })
+            .collect();
+            let mut wg_cfg_iter = decode_string_table(
                 section_bytes(raw_bytes, &header, VpackSectionId::WorldgenConfig),
                 2,
-            )?;
+            )?
+            .into_iter();
             let wg_cfg = VpackWorldgenConfig {
-                pipeline_name: wg_cfg_strings[0].clone(),
-                default_biome_generator: wg_cfg_strings[1].clone(),
+                pipeline_name: wg_cfg_iter.next().unwrap_or_default(),
+                default_biome_generator: wg_cfg_iter.next().unwrap_or_default(),
             };
             let generators = decode_string_table(
                 section_bytes(raw_bytes, &header, VpackSectionId::BiomeGenerators),
@@ -1194,18 +1194,16 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let worldgen_graphs = if header.version < VPCK_VERSION_V5 {
         Vec::new()
     } else {
-        let graph_pairs = decode_string_table(
+        decode_string_pairs(
             section_bytes(raw_bytes, &header, VpackSectionId::WorldgenGraphs),
-            (header.worldgen_graph_count as usize) * 2,
-        )?;
-        let mut graphs = Vec::with_capacity(header.worldgen_graph_count as usize);
-        for chunk in graph_pairs.as_chunks::<2>().0 {
-            graphs.push(VpackWorldgenGraph {
-                graph_name: chunk[0].clone(),
-                json_source: chunk[1].clone(),
-            });
-        }
-        graphs
+            header.worldgen_graph_count as usize,
+        )?
+        .into_iter()
+        .map(|(graph_name, json_source)| VpackWorldgenGraph {
+            graph_name,
+            json_source,
+        })
+        .collect()
     };
     let block_behaviors = if header.version < VPCK_VERSION_V6 {
         vec![BlockBehaviorDefinition::default(); header.block_count as usize]
@@ -1988,19 +1986,30 @@ fn decode_string_table(raw_bytes: &[u8], expected_count: usize) -> Result<Vec<St
     Ok(output)
 }
 
+fn decode_string_pairs(
+    raw_bytes: &[u8],
+    pair_count: usize,
+) -> Result<Vec<(String, String)>, VpackError> {
+    let strings = decode_string_table(raw_bytes, pair_count * 2)?;
+    let mut iter = strings.into_iter();
+    let mut pairs = Vec::with_capacity(pair_count);
+    while let (Some(first), Some(second)) = (iter.next(), iter.next()) {
+        pairs.push((first, second));
+    }
+    Ok(pairs)
+}
+
 fn decode_mod_manifests(
     raw_bytes: &[u8],
     mod_count: usize,
 ) -> Result<Vec<VpackModInfo>, VpackError> {
-    let pairs = decode_string_table(raw_bytes, mod_count * 2)?;
-    let mut output = Vec::with_capacity(mod_count);
-    for index in 0..mod_count {
-        output.push(VpackModInfo {
-            mod_id: pairs[index * 2].clone(),
-            mod_version: pairs[index * 2 + 1].clone(),
-        });
-    }
-    Ok(output)
+    Ok(decode_string_pairs(raw_bytes, mod_count)?
+        .into_iter()
+        .map(|(mod_id, mod_version)| VpackModInfo {
+            mod_id,
+            mod_version,
+        })
+        .collect())
 }
 
 fn decode_wasm_modules_section(
