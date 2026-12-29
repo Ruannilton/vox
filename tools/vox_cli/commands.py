@@ -3,7 +3,7 @@ import os
 import sys
 import time
 
-from cleanup import clean_target
+from cleanup import DEFAULT_KEEP_INCREMENTAL_PER_CRATE, auto_prune_target, clean_target
 from content import build_content
 from engine import (
     EngineOptions,
@@ -71,6 +71,12 @@ def create_parser() -> argparse.ArgumentParser:
 
     clean_parser = add_command(commands, "clean", "mostra o que sobra na target e pergunta antes de apagar", handle_clean, False)
     clean_parser.add_argument("--days", type=float, default=DEFAULT_CLEAN_DAYS, help="idade mínima dos caches incrementais")
+    clean_parser.add_argument(
+        "--keep-incremental",
+        type=int,
+        default=DEFAULT_KEEP_INCREMENTAL_PER_CRATE,
+        help="quantas sessões incrementais manter por crate",
+    )
     clean_parser.add_argument("--all", action="store_true", help="apaga a target inteira")
     clean_parser.add_argument("--yes", action="store_true", help="não pergunta")
     return parser
@@ -138,7 +144,7 @@ def handle_test(options: argparse.Namespace, extra_arguments: list[str]) -> int:
 
 
 def handle_clean(options: argparse.Namespace, _: list[str]) -> int:
-    return clean_target(options.days, options.all, options.yes)
+    return clean_target(options.days, options.all, options.yes, options.keep_incremental)
 
 
 def build_all(options: argparse.Namespace, engine_options: EngineOptions) -> None:
@@ -148,4 +154,5 @@ def build_all(options: argparse.Namespace, engine_options: EngineOptions) -> Non
     build_shaders(state, shader_debug)
     build_content(state)
     build_engine(engine_options)
+    auto_prune_target()
     report(f"build pronto em {time.perf_counter() - started_at:.1f} s")

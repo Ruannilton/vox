@@ -11,7 +11,7 @@ mod voxapp;
 static GLOBAL_ALLOCATOR: vox_tracy::TracingGlobalAllocator =
     vox_tracy::TracingGlobalAllocator::new();
 
-const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+const ENGINE_VERSION: &str = env!("VOX_ENGINE_VERSION");
 
 fn main() {
     let cli = parse_cli();

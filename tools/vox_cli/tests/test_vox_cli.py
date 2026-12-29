@@ -9,8 +9,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from cleanup import cargo_locks, old_incremental_caches, superseded_units
+import cleanup
+from cleanup import auto_prune_target, cargo_locks, old_incremental_caches, superseded_incremental_caches, superseded_units
 import commands
+import content
 import engine
 from commands import create_parser
 from incremental import BuildState, BuildStep, parse_dependencies
@@ -92,11 +94,22 @@ class CleanupTests(unittest.TestCase):
         self.addCleanup(self.temporary_directory.cleanup)
         self.root = Path(self.temporary_directory.name)
 
-    def unit(self, package: str, name: str, kind: str, modified_at: int, features: str = "[]") -> Path:
+    def unit(
+        self,
+        package: str,
+        name: str,
+        kind: str,
+        modified_at: int,
+        features: str = "[]",
+        path: int | None = None,
+    ) -> Path:
         directory = self.root / package / name
         (directory / "fingerprint").mkdir(parents=True)
         fingerprint = directory / "fingerprint" / f"{kind}.json"
-        fingerprint.write_text(json.dumps({"target": 1, "profile": 2, "features": features}), encoding="utf-8")
+        payload = {"target": 1, "profile": 2, "features": features}
+        if path is not None:
+            payload["path"] = path
+        fingerprint.write_text(json.dumps(payload), encoding="utf-8")
         os.utime(fingerprint, (modified_at, modified_at))
         return directory
 
@@ -109,6 +122,54 @@ class CleanupTests(unittest.TestCase):
         self.unit("serde", "two", "lib-serde", 200)
         (self.root / "vox-engine" / "unfinished" / "out").mkdir(parents=True)
         self.assertEqual(superseded_units(self.root, {"vox-engine", "missing"}), [old])
+
+    def test_all_packages_superseded_preserves_distinct_paths(self) -> None:
+        old_serde = self.unit("serde", "one", "lib-serde", 100, path=10)
+        self.unit("serde", "two", "lib-serde", 200, path=10)
+        self.unit("read-fonts", "v37", "lib-read_fonts", 100, path=37)
+        self.unit("read-fonts", "v41", "lib-read_fonts", 200, path=41)
+        self.assertEqual(superseded_units(self.root), [old_serde])
+
+    def test_superseded_incremental_caches_keeps_newest_per_crate(self) -> None:
+        oldest = self.root / "vox_engine-aaa111"
+        middle = self.root / "vox_engine-bbb222"
+        newest = self.root / "vox_engine-ccc333"
+        other = self.root / "vox_ui-ddd444"
+        for directory, modified_at in ((oldest, 100), (middle, 200), (newest, 150), (other, 50)):
+            directory.mkdir()
+            os.utime(directory, (modified_at, modified_at))
+        child = newest / "s-latest"
+        child.mkdir()
+        os.utime(child, (300, 300))
+        self.assertEqual(superseded_incremental_caches(self.root, 2), [oldest])
+
+    def test_auto_prune_target_removes_stale_and_respects_lock(self) -> None:
+        profile = self.root / "debug"
+        build_directory = profile / "build"
+        incremental_directory = profile / "incremental"
+        (profile / ".cargo-lock").parent.mkdir(parents=True, exist_ok=True)
+        (profile / ".cargo-lock").write_bytes(b"")
+        old_unit = build_directory / "serde" / "old"
+        new_unit = build_directory / "serde" / "new"
+        for unit, modified_at in ((old_unit, 100), (new_unit, 200)):
+            (unit / "fingerprint").mkdir(parents=True)
+            fp = unit / "fingerprint" / "lib-serde.json"
+            fp.write_text(json.dumps({"path": 1, "target": 1, "profile": 2, "features": "[]"}), encoding="utf-8")
+            os.utime(fp, (modified_at, modified_at))
+        inc_old = incremental_directory / "vox_engine-aaa111"
+        inc_new = incremental_directory / "vox_engine-bbb222"
+        for directory, modified_at in ((inc_old, 100), (inc_new, 200)):
+            directory.mkdir(parents=True)
+            os.utime(directory, (modified_at, modified_at))
+        with mock.patch.object(cleanup, "TARGET_DIRECTORY", self.root), mock.patch.object(cleanup, "report"):
+            with cargo_locks([profile]):
+                self.assertEqual(auto_prune_target(keep_incremental_per_crate=1), 0)
+            self.assertTrue(old_unit.exists())
+            auto_prune_target(keep_incremental_per_crate=1)
+        self.assertFalse(old_unit.exists())
+        self.assertTrue(new_unit.exists())
+        self.assertFalse(inc_old.exists())
+        self.assertTrue(inc_new.exists())
 
     def test_recent_incremental_cache_is_kept(self) -> None:
         old = self.root / "old"
@@ -252,6 +313,63 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(command[0], sys.executable)
         self.assertEqual(Path(command[1]).name, "run_perf_capture.py")
         self.assertEqual(command[2:], ["-OutputName", "base"])
+
+
+class ContentTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary_directory.cleanup)
+        self.root = Path(self.temporary_directory.name).resolve()
+
+    def test_build_pack_tools_uses_workspace_flag(self) -> None:
+        bin_dir = self.root / "bin"
+        debug_dir = self.root / "target" / "debug"
+        bin_dir.mkdir(parents=True)
+        debug_dir.mkdir(parents=True)
+        for name in content.PACK_TOOLS:
+            (debug_dir / f"{name}{content.EXECUTABLE_SUFFIX}").write_text(name, encoding="utf-8")
+        with (
+            mock.patch.object(content, "REPOSITORY_ROOT", self.root),
+            mock.patch.object(content, "BIN_DIRECTORY", bin_dir),
+            mock.patch.object(content, "find_tool", return_value="cargo"),
+            mock.patch.object(content, "report"),
+            mock.patch.object(content, "run_checked") as run_checked,
+        ):
+            content.build_pack_tools()
+        run_checked.assert_called_once_with(
+            ["cargo", "build", "--workspace", "--bin", "vox-mod", "--bin", "vox-pack"]
+        )
+
+    def test_build_core_wasm_skips_when_unchanged_and_rebuilds_on_source_change(self) -> None:
+        ecs_dir = self.root / "mods" / "core" / "ecs"
+        wasm_workspace = self.root / "mods" / "core" / ".vox-projects" / "rust"
+        manifest = wasm_workspace / "unified" / "ecs_core" / "Cargo.toml"
+        built_wasm = wasm_workspace / "target" / content.WASM_TARGET / "release" / "vox_ecs_core.wasm"
+        published_wasm = ecs_dir / "core.wasm"
+        source_rs = ecs_dir / "core.rs"
+        for path in (manifest.parent, built_wasm.parent, ecs_dir):
+            path.mkdir(parents=True, exist_ok=True)
+        manifest.write_text("[package]\nname = \"vox_ecs_core\"\n", encoding="utf-8")
+        source_rs.write_text("pub fn tick() {}\n", encoding="utf-8")
+        built_wasm.write_bytes(b"wasm-v1")
+        state = BuildState(self.root, self.root / "state.json")
+        with (
+            mock.patch.object(content, "REPOSITORY_ROOT", self.root),
+            mock.patch.object(content, "CORE_MOD_DIRECTORY", self.root / "mods" / "core"),
+            mock.patch.object(content, "WASM_WORKSPACE", wasm_workspace),
+            mock.patch.object(content, "WASM_MANIFEST", manifest),
+            mock.patch.object(content, "find_tool", return_value="cargo"),
+            mock.patch.object(content, "report"),
+            mock.patch.object(content, "run_checked") as run_checked,
+        ):
+            content.build_core_wasm(state)
+            self.assertEqual(run_checked.call_count, 1)
+            self.assertEqual(published_wasm.read_bytes(), b"wasm-v1")
+            content.build_core_wasm(state)
+            self.assertEqual(run_checked.call_count, 1)
+            source_rs.write_text("pub fn tick() { let _ = 1; }\n", encoding="utf-8")
+            content.build_core_wasm(state)
+            self.assertEqual(run_checked.call_count, 2)
 
 
 if __name__ == "__main__":
