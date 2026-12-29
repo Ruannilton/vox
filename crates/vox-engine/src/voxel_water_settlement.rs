@@ -23,7 +23,7 @@ pub(crate) struct SettledColumn {
     pub(crate) is_ocean: bool,
 }
 
-pub struct SettledWaterTile {
+pub(crate) struct SettledWaterTile {
     pub(crate) region_coord: [i32; 2],
     pub(crate) terrain_tops: Box<[i16]>,
     // bits 0..14 = nível da superfície em 1/64 de voxel (0 = seco) | bit 15 = oceano

@@ -498,15 +498,6 @@ fn emit_tracy_named_alloc(
     }
 }
 
-#[cfg(not(feature = "tracy"))]
-fn emit_tracy_named_alloc(
-    _current_registry: &MemoryRegistry,
-    _pointer: usize,
-    _size: usize,
-    _is_block_pool: bool,
-) {
-}
-
 #[cfg(feature = "tracy")]
 fn emit_tracy_named_free(current_registry: &MemoryRegistry, pointer: usize, is_block_pool: bool) {
     if !current_registry.profiler_ready.load(Ordering::Acquire) {

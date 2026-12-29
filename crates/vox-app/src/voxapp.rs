@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ash::vk::{self};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use vox_engine::atmosphere::AtmosphereInput;
 use vox_engine::camera_chunk_tracker::CameraChunkTracker;
 use vox_engine::cli::CliOptions;
