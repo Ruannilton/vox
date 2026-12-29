@@ -1570,7 +1570,9 @@ impl WasmEcsManager {
                 }
                 mem[ptr..ptr + payload.len()].copy_from_slice(payload);
             }
-            let _ = instance.store.set_fuel(MAX_GUARD_FUEL_PER_CALL);
+            if let Err(err) = instance.store.set_fuel(MAX_GUARD_FUEL_PER_CALL) {
+                tracing::warn!("Falha ao configurar fuel WASM de guard: {}", err);
+            }
             let event_ptr = instance.event_ptr;
             match eval_fn.call(&mut instance.store, (guard.guard_id, event_ptr, payload.len() as u32)) {
                 Ok(packed) => {
@@ -2218,7 +2220,9 @@ fn schedule_dynamic_system(
                         .map(|wind| wind.sampler().clone())
                         .unwrap_or_default();
 
-                    let _ = instance.store.set_fuel(fuel_per_tick);
+                    if let Err(err) = instance.store.set_fuel(fuel_per_tick) {
+                    tracing::warn!("Falha ao configurar fuel WASM de sistema: {}", err);
+                }
                     let run_result = {
                         let _run_zone = vox_tracy::zone_span("wasm_ecs_run_system");
                         let scratch_ptr = instance.scratch_ptr;
@@ -2349,7 +2353,9 @@ fn schedule_dynamic_system(
                     .map(|wind| wind.sampler().clone())
                     .unwrap_or_default();
 
-                let _ = instance.store.set_fuel(fuel_per_tick);
+                if let Err(err) = instance.store.set_fuel(fuel_per_tick) {
+                    tracing::warn!("Falha ao configurar fuel WASM de sistema: {}", err);
+                }
                 let run_result = {
                     let _run_zone = vox_tracy::zone_span("wasm_ecs_run_system");
                     let scratch_ptr_u32 = instance.scratch_ptr;

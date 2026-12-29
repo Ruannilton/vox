@@ -456,7 +456,7 @@ pub(crate) fn mob_attack_resolution_system(
     clock: Res<SimulationClock>,
     mut attacks: ResMut<MobAttackQueue>,
     mut message_bus: Option<ResMut<DynamicMessageBus>>,
-    mut mob_query: AttackResolutionMobQuery,
+    mut mob_query: AttackResolutionMobQuery<'_, '_>,
 ) {
     if attacks.attacks.is_empty() {
         return;

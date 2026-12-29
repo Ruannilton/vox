@@ -46,7 +46,7 @@ pub(crate) fn mob_herd_alert_system(
     clock: Res<SimulationClock>,
     spatial_grid: Res<SpatialEntityGrid>,
     mut message_bus: Option<ResMut<DynamicMessageBus>>,
-    mut query: HerdAlertMobQuery,
+    mut query: HerdAlertMobQuery<'_, '_>,
 ) {
     let _zone = vox_tracy::zone_span("mob_herd_alert");
     let mut sources = Vec::new();

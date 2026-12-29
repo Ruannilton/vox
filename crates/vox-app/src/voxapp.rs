@@ -253,14 +253,18 @@ impl VoxApp {
         #[cfg(debug_assertions)]
         {
             if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
-                let _ = gpu.wait_idle();
+                if let Err(err) = gpu.wait_idle() {
+                    warn!("Falha em gpu.wait_idle() antes do vram_capture: {}", err);
+                }
                 vram_capture.collect_all(gpu, self.frame_index);
             }
             vox_engine::debug::journal::finish();
         }
 
         if self.cli.full_teardown {
-            let _ = gpu.wait_idle();
+            if let Err(err) = gpu.wait_idle() {
+                warn!("Falha em gpu.wait_idle() no teardown: {}", err);
+            }
             #[cfg(debug_assertions)]
             if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
                 vram_capture.destroy(gpu);
@@ -337,7 +341,12 @@ impl VoxApp {
 
         let preserved_edits = engine_state.voxel_engine.capture_for_reload();
         engine_state.voxel_engine.stop_workers();
-        let _ = engine_state.gpu.wait_idle();
+        if let Err(err) = engine_state.gpu.wait_idle() {
+            warn!(
+                "Falha em gpu.wait_idle() ao recarregar streaming: {}",
+                err
+            );
+        }
         self.ecs.prepare_for_streaming_reload();
         {
             let allocator_guard = engine_state.gpu.allocator.lock();
@@ -670,16 +679,20 @@ impl VoxApp {
         if let Some(allocator) = allocator_guard.as_ref() {
             let ui_hud = &mut self.ui_hud;
             let config = &mut self.config;
-            let _ = ui_system.begin_and_build(window, allocator, self.cursor_captured, |ctx| {
-                menu_actions = ui_hud.build_menu_window(ctx, config, day_fraction);
-                selector_actions = ui_hud.build_selector_modal(
-                    ctx,
-                    &selector_blocks,
-                    &selector_mobs,
-                    selected_block,
-                    selected_mob_species,
-                );
-            });
+            if let Err(err) =
+                ui_system.begin_and_build(window, allocator, self.cursor_captured, |ctx| {
+                    menu_actions = ui_hud.build_menu_window(ctx, config, day_fraction);
+                    selector_actions = ui_hud.build_selector_modal(
+                        ctx,
+                        &selector_blocks,
+                        &selector_mobs,
+                        selected_block,
+                        selected_mob_species,
+                    );
+                })
+            {
+                warn!("Falha ao construir UI do quadro: {}", err);
+            }
         }
         drop(allocator_guard);
 

@@ -1491,26 +1491,29 @@ impl<M: ModMessage> Iterator for MessageIter<M> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let header_size = size_of::<EventRecordHeader>();
-        let buf = EVENT_BUF.with_ref(|event_buf| &event_buf.data);
-        while self.cursor + header_size <= self.end {
-            let header: EventRecordHeader =
-                bytemuck::pod_read_unaligned(&buf[self.cursor..self.cursor + header_size]);
-            let payload_start = self.cursor + header_size;
-            let aligned_len = align_up(header.payload_len as usize, 8);
-            let next_cursor = payload_start.saturating_add(aligned_len);
-            if next_cursor > self.end {
-                self.cursor = self.end;
-                return None;
+        EVENT_BUF.with_ref(|event_buf| {
+            let buf = &event_buf.data;
+            while self.cursor + header_size <= self.end {
+                let header: EventRecordHeader =
+                    bytemuck::pod_read_unaligned(&buf[self.cursor..self.cursor + header_size]);
+                let payload_start = self.cursor + header_size;
+                let aligned_len = align_up(header.payload_len as usize, 8);
+                let next_cursor = payload_start.saturating_add(aligned_len);
+                if next_cursor > self.end {
+                    self.cursor = self.end;
+                    return None;
+                }
+                self.cursor = next_cursor;
+                if header.message_handle == self.handle
+                    && header.payload_len as usize == size_of::<M>()
+                {
+                    return Some(bytemuck::pod_read_unaligned(
+                        &buf[payload_start..payload_start + size_of::<M>()],
+                    ));
+                }
             }
-            self.cursor = next_cursor;
-            if header.message_handle == self.handle && header.payload_len as usize == size_of::<M>()
-            {
-                return Some(bytemuck::pod_read_unaligned(
-                    &buf[payload_start..payload_start + size_of::<M>()],
-                ));
-            }
-        }
-        None
+            None
+        })
     }
 }
 

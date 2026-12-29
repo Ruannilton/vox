@@ -3,9 +3,7 @@ use std::ptr;
 use ash::vk;
 use bytemuck::cast_slice;
 use tracing::{info, warn};
-use vox_vpack::{
-    TEXTURE_MIP_LEVELS_CAP, TextureMipChain, TextureMipLevelInfo,
-};
+use vox_vpack::{TEXTURE_MIP_LEVELS_CAP, TextureMipLevelInfo};
 
 use crate::config::{Config, TextureFilterMode};
 use crate::texture_mips::{

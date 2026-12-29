@@ -112,7 +112,7 @@ pub(crate) fn mob_aquatic_locomotion_system(
     clock: Res<SimulationClock>,
     mirror_handle: Option<Res<MirrorHandle>>,
     fluid_handle: Option<Res<FluidHandle>>,
-    mut query: AquaticMobQuery,
+    mut query: AquaticMobQuery<'_, '_>,
 ) {
     let _zone = vox_tracy::zone_span("mob_aquatic_locomotion");
     let (Some(mirror_handle), Some(fluid_handle)) = (mirror_handle, fluid_handle) else {
@@ -228,7 +228,7 @@ pub(crate) fn mob_shore_seek_system(
     clock: Res<SimulationClock>,
     mirror_handle: Option<Res<MirrorHandle>>,
     fluid_handle: Option<Res<FluidHandle>>,
-    mut query: ShoreSeekMobQuery,
+    mut query: ShoreSeekMobQuery<'_, '_>,
 ) {
     let _zone = vox_tracy::zone_span("mob_shore_seek");
     let (Some(mirror_handle), Some(fluid_handle)) = (mirror_handle, fluid_handle) else {
