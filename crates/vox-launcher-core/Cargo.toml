@@ -17,3 +17,6 @@ trash = { version = "5.4.2", default-features = false, features = ["coinit_apart
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 trash = { version = "5.4.2", default-features = false, features = ["freedesktop", "jiff"] }
+
+[lints]
+workspace = true

@@ -8,3 +8,6 @@ rust-version.workspace = true
 bytemuck.workspace = true
 vox-mod-abi.workspace = true
 vox-mod-macros.workspace = true
+
+[lints]
+workspace = true

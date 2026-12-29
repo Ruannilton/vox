@@ -30,7 +30,7 @@ jobs:
       - name: Instalar Rust
         shell: bash
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown -c rustfmt -c clippy
           rustup default "$RUST_VERSION"
 
       - name: Cache do Cargo
@@ -65,6 +65,13 @@ jobs:
       - name: Build do workspace
         run: cargo build --workspace
 
+      - name: Formatação (cargo fmt --check)
+        continue-on-error: true
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (cargo clippy --workspace --all-targets)
+        run: cargo clippy --workspace --all-targets
+
       - name: Testes Rust
         run: python tools/vox_cli test --no-fail-fast
 
@@ -81,7 +88,7 @@ jobs:
 
       - name: Instalar Rust
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown -c rustfmt -c clippy
           rustup default "$RUST_VERSION"
 
       - name: Cache do Cargo
@@ -131,6 +138,13 @@ jobs:
 
       - name: Build do workspace
         run: cargo build --workspace
+
+      - name: Formatação (cargo fmt --check)
+        continue-on-error: true
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (cargo clippy --workspace --all-targets)
+        run: cargo clippy --workspace --all-targets
 
       - name: Testes Rust
         env:

@@ -23,3 +23,6 @@ png.workspace = true
 vox-tracy.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[lints]
+workspace = true
