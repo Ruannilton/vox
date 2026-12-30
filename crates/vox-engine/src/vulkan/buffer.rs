@@ -57,7 +57,7 @@ impl Default for GpuImage {
 }
 
 impl GpuBuffer {
-    #[cfg_attr(debug_assertions, track_caller)]
+    #[track_caller]
     pub fn create(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -72,7 +72,7 @@ impl GpuBuffer {
         )
     }
 
-    #[cfg_attr(debug_assertions, track_caller)]
+    #[track_caller]
     pub(crate) fn create_screen(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -87,7 +87,7 @@ impl GpuBuffer {
         )
     }
 
-    #[cfg_attr(debug_assertions, track_caller)]
+    #[track_caller]
     pub fn create_host_sequential(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -103,7 +103,7 @@ impl GpuBuffer {
         )
     }
 
-    #[cfg_attr(debug_assertions, track_caller)]
+    #[track_caller]
     pub fn create_host_random(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -241,6 +241,7 @@ impl GpuBuffer {
 }
 
 impl GpuImage {
+    #[track_caller]
     pub(crate) fn create_screen_2d(
         context: &GpuContext,
         width: u32,
@@ -263,6 +264,7 @@ impl GpuImage {
         )
     }
 
+    #[track_caller]
     pub(crate) fn create_screen_2d_mips(
         context: &GpuContext,
         width: u32,
@@ -286,6 +288,7 @@ impl GpuImage {
         )
     }
 
+    #[track_caller]
     pub fn create_2d_array(
         context: &GpuContext,
         width: u32,
@@ -561,11 +564,18 @@ fn create_image_internal(
     residency: MemoryResidency,
 ) -> ash::prelude::VkResult<GpuImage> {
     let caller = std::panic::Location::caller();
-    let category = infer_vram_category(
+    let inferred_category = infer_vram_category(
         caller.file(),
         vk::BufferUsageFlags::empty(),
         vk_mem::AllocationCreateFlags::empty(),
     );
+    let category = if view_type == vk::ImageViewType::TYPE_2D_ARRAY
+        && matches!(inferred_category, VramCategory::ChunksFull | VramCategory::Other)
+    {
+        VramCategory::Textures
+    } else {
+        inferred_category
+    };
     let families = [
         context.queues.graphics.family_index,
         context.queues.compute.family_index,
@@ -673,16 +683,30 @@ fn infer_vram_category(
         VramCategory::Lighting
     } else if lower.contains("voxel_lod") || lower.contains("coarse") {
         VramCategory::ChunksCoarseLod
-    } else if lower.contains("atmosphere") || lower.contains("cloud") || lower.contains("sky") || lower.contains("particle") {
+    } else if lower.contains("atmosphere")
+        || lower.contains("cloud")
+        || lower.contains("sky")
+        || lower.contains("particle")
+        || lower.contains("wind")
+    {
         VramCategory::Atmosphere
-    } else if lower.contains("texture") || lower.contains("assets") {
+    } else if lower.contains("texture")
+        || lower.contains("assets")
+        || lower.contains("render_graph_bridge")
+        || lower.contains("voxel_hiz")
+    {
         VramCategory::Textures
     } else if allocation_flags.contains(vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE)
         && usage.contains(vk::BufferUsageFlags::TRANSFER_SRC)
         && !usage.contains(vk::BufferUsageFlags::STORAGE_BUFFER)
     {
         VramCategory::Staging
-    } else if lower.contains("voxel_gpu") || lower.contains("chunk") {
+    } else if lower.contains("voxel_gpu")
+        || lower.contains("chunk")
+        || lower.contains("vegetation")
+        || lower.contains("biome_map")
+        || lower.contains("underground")
+    {
         VramCategory::ChunksFull
     } else {
         VramCategory::Other

@@ -6,9 +6,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: `antigravity/profiling-suite`
-- **Atualizado em**: 2026-12-30 11:15
-- **Próximo passo**: revisão do plano pelo Ruan; após aprovação, iniciar `PRF-01`
-- **Bloqueios e achados**: planejado sobre `origin/main`; ambiente local possui RTX 3050 Laptop GPU, Nsight Graphics 2026.4.0 (`ngfx-capture.exe` + `ngfx-mcp.exe`), Nsight Systems 2026.6.1 (`nsys.exe`) e `tools/tracy/`; runners do GitHub Actions não possuem GPU Vulkan 1.4, portanto o gate gráfico roda localmente/self-hosted e o CI Linux roda `gungraun`. `mods/core/ecs/core.wasm` permanece intacto e fora dos commits.
+- **Atualizado em**: 2026-12-30 12:00
+- **Próximo passo**: acompanhar CI do GitHub Actions na branch `antigravity/profiling-suite` (Windows, Linux e `bench-linux`) e validar no próximo ciclo o breakdown completo de `VRAM/Stage/*` e boot sem recriações redundantes de swapchain
+- **Bloqueios e achados**: análise local completa executada em `0.1.246` (`RTX 3050 Laptop GPU`, `1600x900`, `release`): Tracy `128.8 FPS` mediana (`7.765 ms`, `0.00% > 33.33 ms`, `4033` frames), `--bench` sem Tracy `359.6 FPS` GPU mediana (`2.781 ms`, CPU `1.511 ms`), `0 VUIDs` (com `SYNCHRONIZATION_VALIDATION`), `untracked_frees` zerado (`ram=0 vram=0 vram_blocks=0`), economia de `41.05 MiB` (`36.4%`) por aliasing no Frame Graph (pico em `wf_clear_counters`: `38.45 MiB`). Melhorias pós-análise aplicadas: `#[track_caller]` nos wrappers públicos de `GpuBuffer`/`GpuImage` + classificação completa em `infer_vram_category`, filtro de `WindowEvent::Resized` redundante no boot, amostragem ativa em `run_perf_capture.py` (elimina falso-positivo de thermal throttling pós-exit) e agrupamento `--args=` em `vox gpu-capture`. `mods/core/ecs/core.wasm` permanece intacto e fora dos commits.
 
 ## Regras de Execução
 

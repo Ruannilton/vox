@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -14,6 +15,8 @@ EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
 DEFAULT_TRACY_PORT = 8086
 THERMAL_THROTTLE_TEMP_C = 82.0
 SM_CLOCK_DROP_THRESHOLD_RATIO = 0.12
+GPU_SAMPLE_INTERVAL_SECONDS = 5.0
+ACTIVE_PSTATES = {"P0", "P1", "P2"}
 KEY_LOG_PATTERN = re.compile(
     r"Vox Engine|Config efetiva|Validation layers|Dispositivo selecionado|Tracy IsConnected|REPLAY SUMMARY|FINAL pose|FINAL edits|untracked_frees"
 )
@@ -167,18 +170,51 @@ def query_nvidia_smi_snapshot() -> dict | None:
     }
 
 
-def detect_thermal_throttle(gpu_before: dict | None, gpu_after: dict | None) -> bool:
-    for sample in (gpu_before, gpu_after):
+def _is_active_pstate(sample: dict | None) -> bool:
+    if not sample:
+        return False
+    return str(sample.get("pstate") or "").strip().upper() in ACTIVE_PSTATES
+
+
+def detect_thermal_throttle(
+    gpu_before: dict | None,
+    gpu_after: dict | None,
+    active_samples: list[dict] | None = None,
+) -> bool:
+    samples = active_samples or []
+    for sample in (gpu_before, gpu_after, *samples):
         if sample and sample.get("temperature_c") is not None:
             if sample["temperature_c"] >= THERMAL_THROTTLE_TEMP_C:
                 return True
-    if gpu_before and gpu_after:
+    active_clocks = [
+        float(sample["sm_clock_mhz"])
+        for sample in samples
+        if _is_active_pstate(sample) and sample.get("sm_clock_mhz") is not None
+    ]
+    if len(active_clocks) >= 2:
+        peak_clock = max(active_clocks)
+        min_clock = min(active_clocks)
+        if peak_clock > 0.0 and (peak_clock - min_clock) / peak_clock > SM_CLOCK_DROP_THRESHOLD_RATIO:
+            return True
+        return False
+    if _is_active_pstate(gpu_before) and _is_active_pstate(gpu_after):
         before_sm = gpu_before.get("sm_clock_mhz")
         after_sm = gpu_after.get("sm_clock_mhz")
         if before_sm and after_sm and before_sm > 0.0:
             if (before_sm - after_sm) / before_sm > SM_CLOCK_DROP_THRESHOLD_RATIO:
                 return True
     return False
+
+
+def _sample_gpu_while_running(
+    stop_event: threading.Event,
+    samples: list[dict],
+    interval_seconds: float = GPU_SAMPLE_INTERVAL_SECONDS,
+) -> None:
+    while not stop_event.wait(interval_seconds):
+        sample = query_nvidia_smi_snapshot()
+        if sample is not None:
+            samples.append(sample)
 
 
 def resolve_trace_path(output_name: str, workspace_root: Path, tracy_output_directory: Path) -> Path:
@@ -313,6 +349,13 @@ def main(raw_arguments: list[str]) -> int:
         print("[PERF] Validation layers desabilitadas (use --with-validation para ativar).", flush=True)
 
     gpu_before = query_nvidia_smi_snapshot()
+    gpu_active_samples: list[dict] = []
+    stop_sampling = threading.Event()
+    sampler_thread = threading.Thread(
+        target=_sample_gpu_while_running,
+        args=(stop_sampling, gpu_active_samples),
+        daemon=True,
+    )
     print(f"[PERF] Iniciando tracy-capture -> {trace_path}", flush=True)
     capture_command = [str(tracy_capture_executable), "-o", str(trace_path), "-f"]
     capture_process = subprocess.Popen(
@@ -348,12 +391,16 @@ def main(raw_arguments: list[str]) -> int:
             flush=True,
         )
         application_process = subprocess.Popen(application_arguments, cwd=bin_directory, env=environment)
+        sampler_thread.start()
         try:
             exit_code = application_process.wait(timeout=options.timeout_seconds)
         except subprocess.TimeoutExpired as error:
             raise TimeoutError(
                 f"Timeout ({options.timeout_seconds}s) aguardando {vox_tracy_executable.name} finalizar o replay."
             ) from error
+        finally:
+            stop_sampling.set()
+            sampler_thread.join(timeout=2.0)
         if exit_code != 0:
             raise RuntimeError(f"{vox_tracy_executable.name} encerrou com codigo de erro {exit_code}.")
 
@@ -372,7 +419,13 @@ def main(raw_arguments: list[str]) -> int:
             capture_output, _ = capture_process.communicate()
 
     gpu_after = query_nvidia_smi_snapshot()
-    thermal_throttle_warning = detect_thermal_throttle(gpu_before, gpu_after)
+    thermal_throttle_warning = detect_thermal_throttle(gpu_before, gpu_after, gpu_active_samples)
+    temps = [
+        float(sample["temperature_c"])
+        for sample in (gpu_before, gpu_after, *gpu_active_samples)
+        if sample and sample.get("temperature_c") is not None
+    ]
+    gpu_peak_temp_c = max(temps) if temps else None
 
     capture_combined_log_path.write_text(capture_output, encoding="utf-8")
     if not trace_path.is_file():
@@ -392,6 +445,8 @@ def main(raw_arguments: list[str]) -> int:
         "captured_at": datetime.datetime.now().isoformat(timespec="seconds"),
         "gpu_before": gpu_before,
         "gpu_after": gpu_after,
+        "gpu_active_samples": gpu_active_samples,
+        "gpu_peak_temp_c": gpu_peak_temp_c,
         "thermal_throttle_warning": thermal_throttle_warning,
     }
     meta_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")

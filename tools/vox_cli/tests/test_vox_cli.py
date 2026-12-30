@@ -328,6 +328,44 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(engine.run_gpu_capture([]), 1)
             self.assertEqual(engine.run_sys_capture([]), 1)
 
+    def test_gpu_capture_bundles_forwarded_args_and_uses_working_dir(self) -> None:
+        completed = mock.Mock(returncode=0)
+        with (
+            mock.patch.object(engine, "find_nsight_executable", return_value=Path("ngfx-capture.exe")),
+            mock.patch.object(engine.subprocess, "run", return_value=completed) as run,
+        ):
+            code = engine.run_gpu_capture(
+                ["--capture-frame", "90", "--args", "--config", "a.ini", "--no-record"]
+            )
+        self.assertEqual(code, 0)
+        command = run.call_args.args[0]
+        self.assertIn("--working-dir", command)
+        self.assertIn("--args=--config a.ini --no-record", command)
+
+    def test_thermal_throttle_detector_ignores_post_exit_idle_drop(self) -> None:
+        scripts_dir = Path(__file__).resolve().parents[3] / ".agents" / "skills" / "vox-performance-analysis" / "scripts"
+        sys.path.insert(0, str(scripts_dir))
+        import run_perf_capture
+
+        before = {"pstate": "P0", "sm_clock_mhz": 1740.0, "temperature_c": 56.0}
+        after_idle = {"pstate": "P3", "sm_clock_mhz": 210.0, "temperature_c": 65.0}
+        self.assertFalse(run_perf_capture.detect_thermal_throttle(before, after_idle, []))
+
+        hot = {"pstate": "P0", "sm_clock_mhz": 1740.0, "temperature_c": 85.0}
+        self.assertTrue(run_perf_capture.detect_thermal_throttle(before, hot, []))
+
+        active_drop = [
+            {"pstate": "P0", "sm_clock_mhz": 1740.0, "temperature_c": 72.0},
+            {"pstate": "P0", "sm_clock_mhz": 1400.0, "temperature_c": 78.0},
+        ]
+        self.assertTrue(run_perf_capture.detect_thermal_throttle(before, after_idle, active_drop))
+
+        active_stable = [
+            {"pstate": "P0", "sm_clock_mhz": 1740.0, "temperature_c": 68.0},
+            {"pstate": "P0", "sm_clock_mhz": 1680.0, "temperature_c": 71.0},
+        ]
+        self.assertFalse(run_perf_capture.detect_thermal_throttle(before, after_idle, active_stable))
+
     def test_perf_scripts_handle_nan_and_compare_regressions(self) -> None:
         scripts_dir = Path(__file__).resolve().parents[3] / ".agents" / "skills" / "vox-performance-analysis" / "scripts"
         sys.path.insert(0, str(scripts_dir))

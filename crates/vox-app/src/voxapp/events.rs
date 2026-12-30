@@ -142,7 +142,15 @@ impl ApplicationHandler for VoxApp {
         match event {
             WindowEvent::CloseRequested => self.handle_close_requested_event(event_loop),
             WindowEvent::Focused(focused) => self.handle_window_focus_change_event(focused),
-            WindowEvent::Resized(new_size) => self.recreate_swapchain_for_size(new_size),
+            WindowEvent::Resized(new_size) => {
+                let unchanged = self.engine_state.as_ref().is_some_and(|state| {
+                    state.swapchain.extent.width == new_size.width
+                        && state.swapchain.extent.height == new_size.height
+                });
+                if !unchanged {
+                    self.recreate_swapchain_for_size(new_size);
+                }
+            }
             WindowEvent::KeyboardInput {
                 event: key_event, ..
             } => self.handle_key_event_event(key_event),

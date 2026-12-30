@@ -112,6 +112,18 @@ def _read_engine_version() -> str:
     return "dev"
 
 
+def _format_gpu_capture_arguments(arguments: list[str]) -> list[str]:
+    if "--args" not in arguments:
+        return list(arguments)
+    split_index = arguments.index("--args")
+    prefix = list(arguments[:split_index])
+    forwarded = list(arguments[split_index + 1 :])
+    if not forwarded:
+        return prefix
+    joined = subprocess.list2cmdline(forwarded)
+    return [*prefix, f"--args={joined}"]
+
+
 def run_gpu_capture(arguments: list[str]) -> int:
     executable = find_nsight_executable("ngfx-capture")
     if executable is None:
@@ -131,7 +143,7 @@ def run_gpu_capture(arguments: list[str]) -> int:
         str(BIN_DIRECTORY),
         "--output-dir",
         str(output_dir),
-        *arguments,
+        *_format_gpu_capture_arguments(arguments),
     ]
     return subprocess.run(command, cwd=REPOSITORY_ROOT).returncode
 
