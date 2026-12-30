@@ -17,6 +17,20 @@ const INTERNAL_SETTINGS: &[(&str, &str)] = &[
     ("lighting", "direct_restir"),
     ("lighting", "legacy_block_light"),
     ("scheduler", "background_workers"),
+    ("scheduler", "biome_map_interval_ticks"),
+    ("scheduler", "biome_tiles_per_step"),
+    ("scheduler", "chunk_ticker_interval_ticks"),
+    ("scheduler", "collider_dispatch_budget"),
+    ("scheduler", "collider_interval_ticks"),
+    ("scheduler", "fluid_audit_interval_ticks"),
+    ("scheduler", "fluid_interval_ticks"),
+    ("scheduler", "fluid_substeps_per_tick"),
+    ("scheduler", "hydrology_interval_ticks"),
+    ("scheduler", "hydrology_settlement_rows_per_band"),
+    ("scheduler", "large_areas_interval_ticks"),
+    ("scheduler", "preset"),
+    ("scheduler", "wind_interval_ticks"),
+    ("scheduler", "wind_pages_per_tick"),
 ];
 
 const PRESET_SETTINGS: &[(&str, &str)] = &[
