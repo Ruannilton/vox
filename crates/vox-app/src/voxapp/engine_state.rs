@@ -192,7 +192,13 @@ impl EngineState {
             has_async_compute: gpu.queues.async_frame_graph_enabled,
             enable_buffer_device_address: gpu.device_buffer_device_address_supported,
             memory_priority: gpu.screen_memory_priority(),
-            on_vram_alloc: Some(|ptr, size| vox_tracy::vram_alloc(ptr, size as usize)),
+            on_vram_alloc: Some(|ptr, size| {
+                vox_tracy::vram_alloc_categorized(
+                    ptr,
+                    size as usize,
+                    vox_tracy::VramCategory::FrameGraphTransient,
+                )
+            }),
             on_vram_free: Some(vox_tracy::vram_free),
         });
 
@@ -624,7 +630,9 @@ impl EngineState {
                 max_elements: DEFAULT_MAX_ELEMENTS,
                 spirv: ui_spirv.clone(),
                 icon_array_view,
-                on_vram_alloc: Some(vox_tracy::vram_alloc),
+                on_vram_alloc: Some(|ptr, size| {
+                    vox_tracy::vram_alloc_categorized(ptr, size, vox_tracy::VramCategory::Ui)
+                }),
                 on_vram_free: Some(vox_tracy::vram_free),
             };
             match UiSystem::new(window, setup, allocator) {

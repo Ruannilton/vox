@@ -121,34 +121,48 @@ float compute_gi_jacobian(GiReservoir sample_res, float3 target_pos, float3 sour
     return clamp((cos_dst / cos_src) * (dist2_src / dist2_dst), 0.0, GI_JACOBIAN_CLAMP);
 }
 
+groupshared uint shared_octant_counts[8];
+groupshared uint shared_octant_offsets[8];
+groupshared uint shared_octant_cursors[8];
+groupshared uint shared_wg_base;
+groupshared WfRayItem shared_binned_rays[64];
+
+uint wf_direction_octant(float3 direction) {
+    return (direction.x >= 0.0 ? 1u : 0u)
+         | (direction.y >= 0.0 ? 2u : 0u)
+         | (direction.z >= 0.0 ? 4u : 0u);
+}
+
+uint pack_own_voxel_delta(int3 own_voxel, float3 origin) {
+    int3 delta = clamp(own_voxel - int3(floor(origin)), int3(-1), int3(1)) + int3(1);
+    return (uint(delta.x) & 3u) | ((uint(delta.y) & 3u) << 2u) | ((uint(delta.z) & 3u) << 4u);
+}
+
+int3 unpack_own_voxel_delta(uint packed, float3 origin) {
+    int dx = int(packed & 3u) - 1;
+    int dy = int((packed >> 2u) & 3u) - 1;
+    int dz = int((packed >> 4u) & 3u) - 1;
+    return int3(floor(origin)) + int3(dx, dy, dz);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void wf_raygen(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+void wf_raygen(
+    uint3 dispatch_thread_id : SV_DispatchThreadID,
+    uint  group_index : SV_GroupIndex
+) {
     uint viewport_width = uint(rt_globals.viewport_and_flags.x);
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     uint half_width = (viewport_width + 1u) >> 1u;
-    if (dispatch_thread_id.x >= half_width || dispatch_thread_id.y >= viewport_height) {
-        return;
-    }
-
-    uint frame_index = uint(rt_globals.viewport_and_flags.z);
-    uint x_parity = (dispatch_thread_id.y ^ frame_index) & 1u;
-    int2 half_pixel = int2(int(dispatch_thread_id.x), int(dispatch_thread_id.y));
-    int2 pixel = int2(int(dispatch_thread_id.x * 2u + x_parity), int(dispatch_thread_id.y));
-    uint half_index = dispatch_thread_id.x + dispatch_thread_id.y * half_width;
     uint capacity = half_width * viewport_height;
 
-    GiReservoir empty_res;
-    empty_res.hit_x = 0.0;
-    empty_res.hit_y = 0.0;
-    empty_res.hit_z = 0.0;
-    empty_res.hit_normal_flags = 0u;
-    empty_res.radiance_rgb9e5 = 0u;
-    empty_res.weight_and_meta = 0u;
-    curr_gi_reservoirs_ptr()[half_index] = empty_res;
-    radiance_image[half_pixel] = float4(0.0, 0.0, 0.0, 0.0);
+    if (group_index < 8u) {
+        shared_octant_counts[group_index] = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
 
     bool active = false;
+    uint octant = 0u;
     WfRayItem ray_item;
     ray_item.origin_x = 0.0;
     ray_item.origin_y = 0.0;
@@ -157,55 +171,93 @@ void wf_raygen(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     ray_item.pixel_and_flags = 0u;
     ray_item.throughput_rgb9e5 = 0u;
 
-    bool gi_enabled = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_ENABLED) != 0u;
-    if (gi_enabled && uint(pixel.x) < viewport_width) {
-        uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
-        uint block_id;
-        float3 normal;
-        unpack_guide_normal_block(packed_guide, normal, block_id);
-        if (block_id != 0u) {
-            float2 viewport_size = rt_globals.viewport_and_flags.xy;
-            float depth = depth_image.Load(int3(pixel, 0));
-            float3 world_position = reconstruct_world_position(
-                pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
-            bool reduced = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u;
-            bool traces_this_frame = !reduced || ((dispatch_thread_id.x ^ (frame_index >> 1u)) & 1u) == 0u;
-            if (rt_within_radius(world_position) && traces_this_frame) {
-                uint pixel_index = uint(pixel.x) + uint(pixel.y) * viewport_width;
-                uint2 direction_offset = uint2(
-                    uint(pixel.x) * RT_LOW_DISCREPANCY_STEP.x + uint(pixel.y) * RT_LOW_DISCREPANCY_STEP.y,
-                    pcg_hash(pixel_index));
-                uint direction_index = reduced ? (frame_index >> 2u) : (frame_index >> 1u);
-                float2 direction_sample = rt_low_discrepancy_sample(direction_index, direction_offset);
-                float3 bounce_direction = rt_cosine_hemisphere_sample(direction_sample, normal);
-                int3 unused_own_voxel;
-                float3 bounce_origin = compute_voxel_ray_origin(world_position, normal, block_id, unused_own_voxel);
+    if (dispatch_thread_id.x < half_width && dispatch_thread_id.y < viewport_height) {
+        uint frame_index = uint(rt_globals.viewport_and_flags.z);
+        uint x_parity = (dispatch_thread_id.y ^ frame_index) & 1u;
+        int2 half_pixel = int2(int(dispatch_thread_id.x), int(dispatch_thread_id.y));
+        int2 pixel = int2(int(dispatch_thread_id.x * 2u + x_parity), int(dispatch_thread_id.y));
+        uint half_index = dispatch_thread_id.x + dispatch_thread_id.y * half_width;
 
-                ray_item.origin_x = bounce_origin.x;
-                ray_item.origin_y = bounce_origin.y;
-                ray_item.origin_z = bounce_origin.z;
-                ray_item.oct_dir = pack_oct_dir16(bounce_direction);
-                ray_item.pixel_and_flags = pack_wf_pixel(
-                    dispatch_thread_id.x,
-                    dispatch_thread_id.y,
-                    x_parity != 0u ? WF_FLAG_X_PARITY : 0u);
-                ray_item.throughput_rgb9e5 = pack_rgb9e5(float3(1.0, 1.0, 1.0));
-                active = true;
+        GiReservoir empty_res;
+        empty_res.hit_x = 0.0;
+        empty_res.hit_y = 0.0;
+        empty_res.hit_z = 0.0;
+        empty_res.hit_normal_flags = 0u;
+        empty_res.radiance_rgb9e5 = 0u;
+        empty_res.weight_and_meta = 0u;
+        curr_gi_reservoirs_ptr()[half_index] = empty_res;
+        radiance_image[half_pixel] = float4(0.0, 0.0, 0.0, 0.0);
+
+        bool gi_enabled = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_ENABLED) != 0u;
+        if (gi_enabled && uint(pixel.x) < viewport_width) {
+            uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
+            uint block_id;
+            float3 normal;
+            unpack_guide_normal_block(packed_guide, normal, block_id);
+            if (block_id != 0u) {
+                float2 viewport_size = rt_globals.viewport_and_flags.xy;
+                float depth = depth_image.Load(int3(pixel, 0));
+                float3 world_position = reconstruct_world_position(
+                    pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
+                bool reduced = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u;
+                bool traces_this_frame = !reduced || ((dispatch_thread_id.x ^ (frame_index >> 1u)) & 1u) == 0u;
+                if (rt_within_radius(world_position) && traces_this_frame) {
+                    uint pixel_index = uint(pixel.x) + uint(pixel.y) * viewport_width;
+                    uint2 direction_offset = uint2(
+                        uint(pixel.x) * RT_LOW_DISCREPANCY_STEP.x + uint(pixel.y) * RT_LOW_DISCREPANCY_STEP.y,
+                        pcg_hash(pixel_index));
+                    uint direction_index = reduced ? (frame_index >> 2u) : (frame_index >> 1u);
+                    float2 direction_sample = rt_low_discrepancy_sample(direction_index, direction_offset);
+                    float3 bounce_direction = rt_cosine_hemisphere_sample(direction_sample, normal);
+                    int3 own_voxel;
+                    float3 bounce_origin = compute_voxel_ray_origin(world_position, normal, block_id, own_voxel);
+
+                    ray_item.origin_x = bounce_origin.x;
+                    ray_item.origin_y = bounce_origin.y;
+                    ray_item.origin_z = bounce_origin.z;
+                    ray_item.oct_dir = pack_oct_dir16(bounce_direction);
+                    ray_item.pixel_and_flags = pack_wf_pixel(
+                        dispatch_thread_id.x,
+                        dispatch_thread_id.y,
+                        x_parity != 0u ? WF_FLAG_X_PARITY : 0u);
+                    ray_item.throughput_rgb9e5 = pack_own_voxel_delta(own_voxel, bounce_origin);
+                    octant = wf_direction_octant(bounce_direction);
+                    active = true;
+                    InterlockedAdd(shared_octant_counts[octant], 1u);
+                }
             }
         }
     }
+    GroupMemoryBarrierWithGroupSync();
 
-    uint lane_offset = WavePrefixCountBits(active);
-    uint wave_total = WaveActiveCountBits(active);
-    uint wave_base = 0u;
-    if (WaveIsFirstLane() && wave_total > 0u) {
-        InterlockedAdd(wf_counters_ptr()[0], wave_total, wave_base);
+    if (group_index == 0u) {
+        uint running = 0u;
+        [unroll]
+        for (uint b = 0u; b < 8u; b++) {
+            shared_octant_offsets[b] = running;
+            shared_octant_cursors[b] = running;
+            running += shared_octant_counts[b];
+        }
+        uint wg_base = 0u;
+        if (running > 0u) {
+            InterlockedAdd(wf_counters_ptr()[0], running, wg_base);
+        }
+        shared_wg_base = wg_base;
     }
-    wave_base = WaveReadLaneFirst(wave_base);
+    GroupMemoryBarrierWithGroupSync();
+
     if (active) {
-        uint slot = wave_base + lane_offset;
+        uint local_slot = 0u;
+        InterlockedAdd(shared_octant_cursors[octant], 1u, local_slot);
+        shared_binned_rays[local_slot] = ray_item;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint total = shared_octant_offsets[7] + shared_octant_counts[7];
+    if (group_index < total) {
+        uint slot = shared_wg_base + group_index;
         if (slot < capacity) {
-            wf_ray_queue_ptr()[slot] = ray_item;
+            wf_ray_queue_ptr()[slot] = shared_binned_rays[group_index];
         }
     }
 }
@@ -252,14 +304,10 @@ void wf_intersect(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 
         float3 origin = float3(ray_item.origin_x, ray_item.origin_y, ray_item.origin_z);
         float3 direction = unpack_oct_dir16(ray_item.oct_dir);
-        float3 surface_normal;
-        uint surface_block_id;
-        unpack_guide_normal_block(guide_normal_block_image.Load(int3(pixel, 0)), surface_normal, surface_block_id);
-        float origin_bias = voxel_ray_bias(origin, surface_block_id);
-        int3 own_voxel = int3(floor(origin - surface_normal * (origin_bias * 2.0)));
+        int3 own_voxel = unpack_own_voxel_delta(ray_item.throughput_rgb9e5, origin);
         float secondary_t_max = rt_globals.gi_parameters.y;
 
-        RayHit bounce_hit = trace_ray(origin, direction, secondary_t_max, own_voxel);
+        RayHit bounce_hit = trace_ray_diffuse(origin, direction, secondary_t_max, own_voxel);
         if (!bounce_hit.hit) {
             float3 sky = lerp(
                 light_globals.sky_horizon.rgb,

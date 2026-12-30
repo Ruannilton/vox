@@ -7,6 +7,7 @@ rust-version.workspace = true
 [features]
 default = []
 tracy = ["vox-tracy/tracy", "vox-framegraph/tracy", "vox-ui/tracy"]
+tracy-sampling = ["tracy", "vox-tracy/tracy-sampling"]
 glsl-runtime = ["dep:shaderc"]
 
 [dependencies]

@@ -1,6 +1,7 @@
 pub use vox_config as config;
 
 pub mod atmosphere;
+pub mod bench_runner;
 pub mod biome_lookup;
 pub mod block_behaviors;
 pub mod block_provenance;

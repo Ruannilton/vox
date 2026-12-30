@@ -7,7 +7,8 @@ use vk_mem::Alloc;
 
 use crate::types::{
     AliasedMemoryBlock, CachedTransientResource, FrameGraph, INVALID_BLOCK, PhysicalResource,
-    ResourceKind, TransientPoolConfig, TransientResourcePool,
+    ResourceKind, TransientMemoryReport, TransientPoolConfig, TransientResourceEntry,
+    TransientResourcePool,
 };
 
 const DEFAULT_MEMORY_PRIORITY: f32 = 0.5;
@@ -253,6 +254,14 @@ impl TransientResourcePool {
         Ok(())
     }
 
+    pub fn memory_report(&self, frame_graph: &FrameGraph) -> TransientMemoryReport {
+        build_transient_memory_report(
+            frame_graph,
+            self.aliased_bytes,
+            self.memory_blocks.len(),
+        )
+    }
+
     pub fn destroy_vulkan(&mut self, device: &ash::Device, allocator: &vk_mem::Allocator) {
         for (_, resource) in self.cached_resources.drain() {
             unsafe {
@@ -280,6 +289,84 @@ impl TransientResourcePool {
         self.unaliased_bytes = 0;
         self.aliased_bytes = 0;
         self.generation += 1;
+    }
+}
+
+pub fn build_transient_memory_report(
+    frame_graph: &FrameGraph,
+    allocated_bytes: u64,
+    block_count: usize,
+) -> TransientMemoryReport {
+    let mut resources = Vec::new();
+    let mut total_logical_bytes = 0u64;
+    let pass_count = frame_graph.passes.len();
+    let mut live_by_pass = vec![0u64; pass_count];
+
+    for physical in &frame_graph.physical_resources {
+        if !is_active_transient_resource(physical) {
+            continue;
+        }
+        let first_pass = physical.first_pass as usize;
+        let last_pass = physical.last_pass as usize;
+        let size_bytes = physical.estimated_size;
+        total_logical_bytes = total_logical_bytes.saturating_add(size_bytes);
+        if first_pass < pass_count {
+            let clamped_last = last_pass.min(pass_count.saturating_sub(1));
+            for slot in &mut live_by_pass[first_pass..=clamped_last] {
+                *slot = slot.saturating_add(size_bytes);
+            }
+        }
+        let first_pass_name = frame_graph
+            .passes
+            .get(first_pass)
+            .map(|pass| pass.name.to_string())
+            .unwrap_or_default();
+        let last_pass_name = frame_graph
+            .passes
+            .get(last_pass)
+            .map(|pass| pass.name.to_string())
+            .unwrap_or_default();
+        resources.push(TransientResourceEntry {
+            name: physical.name.to_string(),
+            kind: physical.kind,
+            size_bytes,
+            first_pass,
+            last_pass,
+            first_pass_name,
+            last_pass_name,
+            backing_block_index: physical.backing_block_index,
+        });
+    }
+    resources.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+
+    let mut peak_pass_index = None;
+    let mut peak_live_bytes = 0u64;
+    for (pass_index, &live_bytes) in live_by_pass.iter().enumerate() {
+        if live_bytes > peak_live_bytes {
+            peak_live_bytes = live_bytes;
+            peak_pass_index = Some(pass_index);
+        }
+    }
+    let peak_pass_name = peak_pass_index
+        .and_then(|index| frame_graph.passes.get(index))
+        .map(|pass| pass.name.to_string())
+        .unwrap_or_default();
+    let total_allocated_bytes = if allocated_bytes > 0 {
+        allocated_bytes
+    } else {
+        peak_live_bytes
+    };
+    let aliased_saved_bytes = total_logical_bytes.saturating_sub(total_allocated_bytes);
+
+    TransientMemoryReport {
+        total_logical_bytes,
+        total_allocated_bytes,
+        aliased_saved_bytes,
+        block_count,
+        peak_pass_index,
+        peak_pass_name,
+        peak_live_bytes,
+        resources,
     }
 }
 

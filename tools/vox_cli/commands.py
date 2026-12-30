@@ -12,8 +12,10 @@ from engine import (
     launch_launcher,
     open_profiler,
     run_capture,
+    run_gpu_capture,
     run_journal,
     run_studio,
+    run_sys_capture,
     run_tests,
 )
 from incremental import BuildState
@@ -52,17 +54,21 @@ def create_parser() -> argparse.ArgumentParser:
     tracy_parser = add_command(commands, "tracy", "abre o Tracy e roda o Vox instrumentado", handle_tracy, True)
     add_build_options(tracy_parser)
     tracy_parser.add_argument("--headless", action="store_true", help="captura sem janela com salvamento periódico")
+    tracy_parser.add_argument("--sampling", action="store_true", help="ativa sampling, system-tracing e callstacks")
 
     build_parser = add_command(commands, "build", "compila o que mudou sem executar", handle_build, False)
     add_build_options(build_parser)
     build_parser.add_argument("--tracy", action="store_true", help="ativa a feature tracy")
+    build_parser.add_argument("--sampling", action="store_true", help="ativa feature tracy-sampling (com --tracy)")
     build_parser.add_argument("--output", default="vox", metavar="NOME", help="nome do executável em bin/")
 
     launcher_parser = add_command(commands, "launcher", "compila o que mudou e abre o Vox Launcher", handle_launcher, True)
     add_build_options(launcher_parser)
 
     add_command(commands, "studio", "compila e abre o Vox Mod Studio", handle_studio, True)
-    add_command(commands, "perf", "captura headless; repassa os parâmetros de run_perf_capture.ps1", handle_perf, True)
+    add_command(commands, "perf", "captura headless ou `perf compare <base> <atual>`", handle_perf, True)
+    add_command(commands, "gpu-capture", "captura de GPU via Nsight Graphics CLI (ngfx-capture)", handle_gpu_capture, True)
+    add_command(commands, "sys-capture", "captura de timeline CPU/GPU via Nsight Systems CLI (nsys)", handle_sys_capture, True)
 
     add_command(commands, "journal", "converte gravações do journal; repassa os argumentos ao vox-journal", handle_journal, True)
 
@@ -103,7 +109,7 @@ def handle_tracy(options: argparse.Namespace, extra_arguments: list[str]) -> int
     headless = options.headless or any(argument in headless_flags for argument in extra_arguments)
     if not headless:
         open_profiler()
-    build_all(options, EngineOptions(tracy=True, release=options.release))
+    build_all(options, EngineOptions(tracy=True, release=options.release, sampling=options.sampling))
     arguments = list(extra_arguments)
     if headless and "--tracy-headless" not in arguments:
         arguments.insert(0, "--tracy-headless")
@@ -113,7 +119,7 @@ def handle_tracy(options: argparse.Namespace, extra_arguments: list[str]) -> int
 
 
 def handle_build(options: argparse.Namespace, _: list[str]) -> int:
-    build_all(options, EngineOptions(options.tracy, options.release, options.output))
+    build_all(options, EngineOptions(options.tracy, options.release, options.output, sampling=options.sampling))
     return 0
 
 
@@ -133,6 +139,14 @@ def handle_studio(_: argparse.Namespace, extra_arguments: list[str]) -> int:
 
 def handle_perf(_: argparse.Namespace, extra_arguments: list[str]) -> int:
     return run_capture(extra_arguments)
+
+
+def handle_gpu_capture(_: argparse.Namespace, extra_arguments: list[str]) -> int:
+    return run_gpu_capture(extra_arguments)
+
+
+def handle_sys_capture(_: argparse.Namespace, extra_arguments: list[str]) -> int:
+    return run_sys_capture(extra_arguments)
 
 
 def handle_journal(_: argparse.Namespace, extra_arguments: list[str]) -> int:

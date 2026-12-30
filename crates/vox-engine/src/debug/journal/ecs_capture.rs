@@ -841,6 +841,7 @@ fn write_input_event(writer: &JournalWriter, tick: u64, event: &Event) {
             fields.push(field("block_id", &payload.block_id));
         }
         EventPayload::Wait(payload) => fields.push(field("seconds", &payload.seconds)),
+        EventPayload::Marker(payload) => fields.push(field("name", &payload.as_str())),
         EventPayload::Empty => {}
     }
     writer.submit(

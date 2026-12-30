@@ -221,7 +221,7 @@ pub struct VoxelGpu {
     pub coarse_mesh_p2_pipeline: vk::Pipeline,
     pub translucent_mesh_pipeline: vk::Pipeline,
     pub translucent_heavy_mesh_pipeline: vk::Pipeline,
-    pub composite_pipelines: [vk::Pipeline; 3],
+    pub composite_pipelines: [vk::Pipeline; 4],
     pub mob_proxy_pipeline: vk::Pipeline,
     pub mob_cull_pipeline: vk::Pipeline,
     pub mob_mesh_pipeline: vk::Pipeline,
@@ -960,7 +960,7 @@ impl VoxelGpu {
             coarse_mesh_p2_pipeline: vk::Pipeline::null(),
             translucent_mesh_pipeline: vk::Pipeline::null(),
             translucent_heavy_mesh_pipeline: vk::Pipeline::null(),
-            composite_pipelines: [vk::Pipeline::null(); 3],
+            composite_pipelines: [vk::Pipeline::null(); 4],
             mob_proxy_pipeline: vk::Pipeline::null(),
             mob_cull_pipeline: vk::Pipeline::null(),
             mob_mesh_pipeline: vk::Pipeline::null(),
@@ -1344,7 +1344,7 @@ impl VoxelGpu {
         gpu: &GpuContext,
         swapchain_format: vk::Format,
     ) -> ash::prelude::VkResult<()> {
-        for variant in 0..3 {
+        for variant in 0..4 {
             if self.composite_pipelines[variant] != vk::Pipeline::null() {
                 unsafe { gpu.device.destroy_pipeline(self.composite_pipelines[variant], None) };
                 self.composite_pipelines[variant] = vk::Pipeline::null();

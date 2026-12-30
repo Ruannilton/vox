@@ -16,6 +16,11 @@ tracy = [
     "vox-framegraph/tracy",
     "vox-ui/tracy",
 ]
+tracy-sampling = [
+    "tracy",
+    "vox-engine/tracy-sampling",
+    "vox-tracy/tracy-sampling",
+]
 glsl-runtime = ["vox-engine/glsl-runtime"]
 
 [dependencies]

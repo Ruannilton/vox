@@ -91,9 +91,20 @@ fn status_reply(view: &MainView<'_>) -> Value {
             "ram": pool_reply(memory.ram),
             "vram": pool_reply(memory.vram),
             "vram_blocks": pool_reply(memory.vram_blocks),
+            "vram_by_category": vram_by_category_reply(&memory.vram_by_category),
             "process": process,
         },
     })
+}
+
+fn vram_by_category_reply(
+    categories: &[(vox_tracy::VramCategory, PoolSnapshot); vox_tracy::VRAM_CATEGORY_COUNT],
+) -> Value {
+    let mut map = Map::new();
+    for (category, snapshot) in categories {
+        map.insert(category.name().to_owned(), pool_reply(*snapshot));
+    }
+    Value::Object(map)
 }
 
 fn pool_reply(pool: PoolSnapshot) -> Value {

@@ -2,6 +2,7 @@ use std::ptr;
 
 use ash::vk;
 use vk_mem::Alloc;
+use vox_tracy::VramCategory;
 
 use crate::vulkan::context::GpuContext;
 
@@ -56,7 +57,7 @@ impl Default for GpuImage {
 }
 
 impl GpuBuffer {
-    #[cfg_attr(debug_assertions, track_caller)]
+    #[track_caller]
     pub fn create(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -71,7 +72,7 @@ impl GpuBuffer {
         )
     }
 
-    #[cfg_attr(debug_assertions, track_caller)]
+    #[track_caller]
     pub(crate) fn create_screen(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -86,7 +87,7 @@ impl GpuBuffer {
         )
     }
 
-    #[cfg_attr(debug_assertions, track_caller)]
+    #[track_caller]
     pub fn create_host_sequential(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -102,7 +103,7 @@ impl GpuBuffer {
         )
     }
 
-    #[cfg_attr(debug_assertions, track_caller)]
+    #[track_caller]
     pub fn create_host_random(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -240,6 +241,7 @@ impl GpuBuffer {
 }
 
 impl GpuImage {
+    #[track_caller]
     pub(crate) fn create_screen_2d(
         context: &GpuContext,
         width: u32,
@@ -262,6 +264,7 @@ impl GpuImage {
         )
     }
 
+    #[track_caller]
     pub(crate) fn create_screen_2d_mips(
         context: &GpuContext,
         width: u32,
@@ -285,6 +288,7 @@ impl GpuImage {
         )
     }
 
+    #[track_caller]
     pub fn create_2d_array(
         context: &GpuContext,
         width: u32,
@@ -469,7 +473,7 @@ fn upload_bytes_to_device_buffer_with_queue(
     copy_result
 }
 
-#[cfg_attr(debug_assertions, track_caller)]
+#[track_caller]
 fn create_buffer_internal(
     context: &GpuContext,
     size: vk::DeviceSize,
@@ -477,6 +481,8 @@ fn create_buffer_internal(
     allocation_flags: vk_mem::AllocationCreateFlags,
     residency: MemoryResidency,
 ) -> ash::prelude::VkResult<GpuBuffer> {
+    let caller = std::panic::Location::caller();
+    let category = infer_vram_category(caller.file(), usage, allocation_flags);
     let mut resolved_usage = usage;
     if context.device_buffer_device_address_supported
         && resolved_usage.contains(vk::BufferUsageFlags::STORAGE_BUFFER)
@@ -517,17 +523,21 @@ fn create_buffer_internal(
     let (handle, allocation) =
         unsafe { allocator.create_buffer(&buffer_info, &allocation_create_info)? };
     let allocation_info = allocator.get_allocation_info(&allocation);
-    vox_tracy::vram_alloc(
+    vox_tracy::vram_alloc_categorized(
         allocation_tracking_key(&allocation),
         allocation_info.size as usize,
+        category,
     );
+    drop(allocator_guard);
+    let object_name = format!("{}:{}:{}", category.name(), file_stem_name(caller.file()), caller.line());
+    context.set_object_name(handle, &object_name);
     #[cfg(debug_assertions)]
     if residency == MemoryResidency::Standard {
         crate::debug::journal::vram_capture::track_buffer(
             handle,
             size,
             usage,
-            std::panic::Location::caller(),
+            caller,
         );
     }
 
@@ -539,6 +549,7 @@ fn create_buffer_internal(
     })
 }
 
+#[track_caller]
 #[allow(clippy::too_many_arguments)]
 fn create_image_internal(
     context: &GpuContext,
@@ -552,6 +563,19 @@ fn create_image_internal(
     view_type: vk::ImageViewType,
     residency: MemoryResidency,
 ) -> ash::prelude::VkResult<GpuImage> {
+    let caller = std::panic::Location::caller();
+    let inferred_category = infer_vram_category(
+        caller.file(),
+        vk::BufferUsageFlags::empty(),
+        vk_mem::AllocationCreateFlags::empty(),
+    );
+    let category = if view_type == vk::ImageViewType::TYPE_2D_ARRAY
+        && matches!(inferred_category, VramCategory::ChunksFull | VramCategory::Other)
+    {
+        VramCategory::Textures
+    } else {
+        inferred_category
+    };
     let families = [
         context.queues.graphics.family_index,
         context.queues.compute.family_index,
@@ -593,12 +617,15 @@ fn create_image_internal(
         let (image, allocation) =
             unsafe { allocator.create_image(&image_info, &allocation_create_info)? };
         let allocation_info = allocator.get_allocation_info(&allocation);
-        vox_tracy::vram_alloc(
+        vox_tracy::vram_alloc_categorized(
             allocation_tracking_key(&allocation),
             allocation_info.size as usize,
+            category,
         );
         (image, allocation)
     };
+    let object_name = format!("{}:{}:{}", category.name(), file_stem_name(caller.file()), caller.line());
+    context.set_object_name(image, &object_name);
 
     let view_info = vk::ImageViewCreateInfo::default()
         .image(image)
@@ -638,6 +665,56 @@ fn resolve_residency(
             DEFAULT_MEMORY_PRIORITY,
         ),
     }
+}
+
+fn infer_vram_category(
+    caller_file: &str,
+    usage: vk::BufferUsageFlags,
+    allocation_flags: vk_mem::AllocationCreateFlags,
+) -> VramCategory {
+    let lower = caller_file.to_ascii_lowercase();
+    if lower.contains("subvoxel") {
+        VramCategory::Subvoxels
+    } else if lower.contains("fluid") {
+        VramCategory::Fluids
+    } else if lower.contains("voxel_rt") || lower.contains("surface_cache") {
+        VramCategory::RayTracing
+    } else if lower.contains("light") {
+        VramCategory::Lighting
+    } else if lower.contains("voxel_lod") || lower.contains("coarse") {
+        VramCategory::ChunksCoarseLod
+    } else if lower.contains("atmosphere")
+        || lower.contains("cloud")
+        || lower.contains("sky")
+        || lower.contains("particle")
+        || lower.contains("wind")
+    {
+        VramCategory::Atmosphere
+    } else if lower.contains("texture")
+        || lower.contains("assets")
+        || lower.contains("render_graph_bridge")
+        || lower.contains("voxel_hiz")
+    {
+        VramCategory::Textures
+    } else if allocation_flags.contains(vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE)
+        && usage.contains(vk::BufferUsageFlags::TRANSFER_SRC)
+        && !usage.contains(vk::BufferUsageFlags::STORAGE_BUFFER)
+    {
+        VramCategory::Staging
+    } else if lower.contains("voxel_gpu")
+        || lower.contains("chunk")
+        || lower.contains("vegetation")
+        || lower.contains("biome_map")
+        || lower.contains("underground")
+    {
+        VramCategory::ChunksFull
+    } else {
+        VramCategory::Other
+    }
+}
+
+fn file_stem_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 fn allocation_tracking_key(allocation: &vk_mem::Allocation) -> usize {

@@ -31,7 +31,16 @@ CAPABILITY_ARGUMENTS = (
     "spvGroupNonUniformVote",
 )
 ENTRY_ARGUMENTS = {
-    "rt.slang": ("-entry", "rt_denoise_0", "-entry", "rt_denoise_1", "-entry", "rt_denoise_2"),
+    "rt.slang": (
+        "-entry",
+        "rt_denoise_0",
+        "-entry",
+        "rt_denoise_1",
+        "-entry",
+        "rt_denoise_2",
+        "-entry",
+        "sun_shadow_trace",
+    ),
 }
 RELEASE_ARGUMENTS = ("-O3",)
 DEBUG_ARGUMENTS = ("-g2", "-O0")

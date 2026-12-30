@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "vox-benchmarks"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ash = "0.38"
+vox-framegraph = { path = "../crates/vox-framegraph" }
+vox-vpack = { path = "../crates/vox-vpack" }
+
+[dev-dependencies]
+gungraun = "0.20.2"
+
+[[bench]]
+name = "framegraph_bench"
+harness = false
+
+[[bench]]
+name = "vpack_bench"
+harness = false
