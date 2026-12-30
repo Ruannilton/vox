@@ -14,8 +14,96 @@ struct RayHit {
 };
 
 static const uint RT_TRACE_ITERATION_LIMIT = 192;
+static const uint RT_DIFFUSE_TRACE_ITERATION_LIMIT = 96;
 static const float RT_RAY_EPSILON          = 1e-3;
 static const float RT_STEP_EPSILON         = 1e-4;
+
+RayHit trace_ray_diffuse(float3 ray_origin, float3 ray_direction_in, float t_max, int3 ignore_voxel) {
+    RayHit miss;
+    miss.voxel = int3(0);
+    miss.face_normal = float3(0.0, 1.0, 0.0);
+    miss.t = t_max;
+    miss.block_id = 0u;
+    miss.hit = false;
+    miss.template_color = float3(0.0);
+    miss.has_template_color = false;
+
+    float3 ray_direction = float3(
+        abs(ray_direction_in.x) < 1e-6 ? 1e-6 : ray_direction_in.x,
+        abs(ray_direction_in.y) < 1e-6 ? 1e-6 : ray_direction_in.y,
+        abs(ray_direction_in.z) < 1e-6 ? 1e-6 : ray_direction_in.z);
+    float3 inverse_direction = 1.0 / ray_direction;
+    float t = 0.0;
+    int3 cached_chunk_coordinate = int3(2147483647, 2147483647, 2147483647);
+    uint cached_slot = NEIGHBOR_SLOT_INVALID;
+    bool cached_empty = true;
+    uint max_steps = min(RT_DIFFUSE_TRACE_ITERATION_LIMIT, uint(max(t_max, 8.0) * 1.5));
+
+    [loop] for (uint iteration = 0; iteration < max_steps && t < t_max; iteration++) {
+        float3 position = ray_origin + ray_direction * (t + RT_RAY_EPSILON);
+        int3   world_voxel = int3(floor(position));
+        int3   chunk_coordinate = world_voxel >> 5;
+        if (any(chunk_coordinate != cached_chunk_coordinate)) {
+            cached_chunk_coordinate = chunk_coordinate;
+            cached_slot = chunk_slot_at(chunk_coordinate);
+            cached_empty = cached_slot == NEIGHBOR_SLOT_INVALID ||
+                (chunk_headers[cached_slot].flags & CHUNK_FLAG_EMPTY) != 0u;
+        }
+        uint slot = cached_slot;
+
+        int3 cell_min;
+        int3 cell_size;
+        if (cached_empty) {
+            cell_min = chunk_coordinate << 5;
+            cell_size = int3(32);
+        } else {
+            int3 local = world_voxel - (chunk_coordinate << 5);
+            uint occupancy_base = slot * OCCUPANCY_WORDS_PER_CHUNK;
+            uint coarse_cell = uint(local.x >> 3) + 4u * (uint(local.z >> 3) + 4u * uint(local.y >> 3));
+            if (((occupancy_pool[occupancy_base + BRICKS_PER_CHUNK + (coarse_cell >> 5)] >> (coarse_cell & 31u)) & 1u) == 0u) {
+                cell_min = (world_voxel >> 3) << 3;
+                cell_size = int3(8);
+            } else {
+                uint brick_index = brick_index_from_coordinate(brick_coordinate_from_local(local));
+                uint opaque_word = occupancy_pool[occupancy_base + OPAQUE_WORD_BASE + brick_index];
+                if (opaque_word == 0u) {
+                    cell_min = int3((world_voxel.x >> 2) << 2, (world_voxel.y >> 1) << 1, (world_voxel.z >> 2) << 2);
+                    cell_size = BRICK_SIZE;
+                } else {
+                    uint bit = bit_index_from_local_coordinate(coordinate_inside_brick(local));
+                    if (!all(world_voxel == ignore_voxel) && ((opaque_word >> bit) & 1u) != 0u) {
+                        uint block_id = read_block_identifier_fast(slot, local);
+                        float3 entry_boundary = float3(
+                            ray_direction.x > 0.0 ? float(world_voxel.x) : float(world_voxel.x + 1),
+                            ray_direction.y > 0.0 ? float(world_voxel.y) : float(world_voxel.y + 1),
+                            ray_direction.z > 0.0 ? float(world_voxel.z) : float(world_voxel.z + 1));
+                        float3 entry_t_per_axis = (entry_boundary - ray_origin) * inverse_direction;
+                        float  entry_t = max(entry_t_per_axis.x, max(entry_t_per_axis.y, entry_t_per_axis.z));
+                        uint   face_axis = entry_t_per_axis.x > entry_t_per_axis.y
+                            ? (entry_t_per_axis.x > entry_t_per_axis.z ? 0u : 2u)
+                            : (entry_t_per_axis.y > entry_t_per_axis.z ? 1u : 2u);
+                        float3 face_normal = float3(0.0);
+                        face_normal[face_axis] = ray_direction[face_axis] > 0.0 ? -1.0 : 1.0;
+
+                        RayHit result;
+                        result.voxel = world_voxel;
+                        result.face_normal = face_normal;
+                        result.t = min(entry_t, t_max);
+                        result.block_id = block_id;
+                        result.hit = true;
+                        result.template_color = float3(0.0);
+                        result.has_template_color = false;
+                        return result;
+                    }
+                    cell_min = world_voxel;
+                    cell_size = int3(1);
+                }
+            }
+        }
+        t = max(exit_t(ray_origin, inverse_direction, ray_direction, cell_min, cell_size), t + RT_STEP_EPSILON);
+    }
+    return miss;
+}
 
 RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 ignore_voxel) {
     RayHit miss;
@@ -334,10 +422,12 @@ void rt_denoise_pass1_impl(
         float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
         if (normal_weight <= 1e-4) continue;
         float tap_depth = depth_image.Load(int3(tap, 0));
+        if (tap_depth <= 0.0 || abs(tap_depth - center_depth) > max(center_depth * 0.25, 1e-4)) continue;
         float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
         if (!rt_within_radius(tap_world_pos)) continue;
         float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
         float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
+        if (position_weight <= 1e-4) continue;
         float weight = RT_CHECKER_PASS1_WEIGHTS[tap_index] * position_weight * normal_weight;
         weighted_sum += source[int2(tap.x >> 1, tap.y)].rgb * weight;
         weight_sum += weight;
@@ -391,10 +481,12 @@ void rt_denoise_image_impl(
         float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
         if (normal_weight <= 1e-4) continue;
         float tap_depth = depth_image.Load(int3(tap, 0));
+        if (tap_depth <= 0.0 || abs(tap_depth - center_depth) > max(center_depth * 0.25, 1e-4)) continue;
         float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
         if (!rt_within_radius(tap_world_pos)) continue;
         float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
         float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
+        if (position_weight <= 1e-4) continue;
         float weight = kernel_weight * position_weight * normal_weight;
         weighted_sum += source[int2(tap.x >> 1, tap.y)].rgb * weight;
         weight_sum += weight;
@@ -512,10 +604,12 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
         if (normal_weight <= 1e-4) continue;
         float tap_depth = depth_image.Load(int3(tap, 0));
+        if (tap_depth <= 0.0 || abs(tap_depth - center_depth) > max(center_depth * 0.25, 1e-4)) continue;
         float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
         if (!rt_within_radius(tap_world_pos)) continue;
         float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
         float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
+        if (position_weight <= 1e-4) continue;
         float weight = RT_CHECKER_PASS0_WEIGHTS[tap_index] * position_weight * normal_weight;
         weighted_sum += rt_resolve_gi_reservoir(curr_reservoirs, tap, half_width, tap_world_pos, tap_normal) * weight;
         weight_sum += weight;
@@ -536,5 +630,55 @@ void rt_denoise_1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 [numthreads(8, 8, 1)]
 void rt_denoise_2(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     rt_denoise_image_impl(history_a_image, filtered_output_image, int2(dispatch_thread_id.xy));
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void sun_shadow_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    uint half_width = (viewport_width + 1u) >> 1u;
+    if (dispatch_thread_id.x >= half_width || dispatch_thread_id.y >= viewport_height) return;
+
+    int2 half_pixel = int2(int(dispatch_thread_id.x), int(dispatch_thread_id.y));
+    int2 pixel;
+    if (!rt_traced_pixel_from_half(half_pixel, pixel) || uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) {
+        history_b_image[half_pixel] = float4(1.0, -1.0, 0.0, 0.0);
+        return;
+    }
+
+    uint packed = guide_normal_block_image.Load(int3(pixel, 0));
+    uint block_id;
+    float3 normal;
+    unpack_guide_normal_block(packed, normal, block_id);
+    if (block_id == 0u) {
+        history_b_image[half_pixel] = float4(1.0, -1.0, 0.0, 0.0);
+        return;
+    }
+
+    float depth = depth_image.Load(int3(pixel, 0));
+    float2 viewport_size = rt_globals.viewport_and_flags.xy;
+    float3 world_position = reconstruct_world_position(pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
+    float camera_distance = length(world_position - push_constants.camera_position);
+    float3 sun_direction = light_globals.sun_direction.xyz;
+    float normal_dot_sun = max(dot(normal, sun_direction), 0.0);
+    float sun_visibility = 0.0;
+    if (normal_dot_sun > 0.0) {
+        float shadow_fade = shadow_distance_fade(world_position);
+        if (shadow_fade <= 0.0) {
+            sun_visibility = sky_exposure_untraced_sun(sky_exposure_at_surface(world_position, normal));
+        } else {
+            int3 own_voxel;
+            float3 ray_origin = compute_voxel_ray_origin(world_position, normal, block_id, own_voxel);
+            float traced_sun = trace_occluded(ray_origin, sun_direction, light_globals.params.x, own_voxel) ? 0.0 : 1.0;
+            if (shadow_fade < 1.0) {
+                float untraced_sun = sky_exposure_untraced_sun(sky_exposure_at_surface(world_position, normal));
+                sun_visibility = lerp(untraced_sun, traced_sun, shadow_fade);
+            } else {
+                sun_visibility = traced_sun;
+            }
+        }
+    }
+    history_b_image[half_pixel] = float4(sun_visibility, camera_distance, 0.0, 1.0);
 }
 

@@ -938,6 +938,13 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
         ? 0.0
         : saturate(global_block_registry[block_id & 0x7FFFFFFFu].base_metallic);
 
+    float3 camera_delta = world_position - push_constants.camera_position;
+    float camera_distance = length(camera_delta);
+    float3 view_dir = -camera_delta / max(camera_distance, 1e-4);
+    float sky_exposure = sky_exposure_at_surface(world_position, normal);
+    int3 own_voxel = int3(0);
+    bool own_voxel_computed = false;
+
     float3 final_color;
     if (COMPOSITE_SPEC_VARIANT == 0u) {
         float3 emission = is_dynamic_entity_guide(block_id)
@@ -952,13 +959,38 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
         float maximum_distance = rt_globals.gi_parameters.w;
         float rt_weight = 0.0;
         if (gi_enabled && maximum_distance > 0.0) {
-            float camera_distance = length(world_position - push_constants.camera_position);
             float fade_width = min(16.0, maximum_distance * 0.25);
             rt_weight = saturate((maximum_distance - camera_distance) / max(fade_width, 1e-3));
         }
 
         float ambient_weight = (gi_enabled && debug_view == 0u) ? (1.0 - rt_weight) : 1.0;
-        final_color = shade_surface(
+        float precomputed_sun_visibility = 0.0;
+        bool use_precomputed_sun_shadow = (COMPOSITE_SPEC_VARIANT == 3u);
+        if (use_precomputed_sun_shadow) {
+            uint frame_index = uint(rt_globals.viewport_and_flags.z);
+            bool pixel_traced = (((uint(pixel.x) ^ uint(pixel.y) ^ frame_index) & 1u) == 0u);
+            if (pixel_traced) {
+                precomputed_sun_visibility = history_b_image[int2(pixel.x >> 1, pixel.y)].x;
+            } else {
+                int viewport_w = int(rt_globals.viewport_and_flags.x);
+                int viewport_h = int(rt_globals.viewport_and_flags.y);
+                int2 offsets[4] = { int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1) };
+                float w_sum = 0.0;
+                float v_sum = 0.0;
+                [unroll]
+                for (int ti = 0; ti < 4; ti++) {
+                    int2 tap = clamp(pixel + offsets[ti], int2(0, 0), int2(viewport_w - 1, viewport_h - 1));
+                    float4 s = history_b_image[int2(tap.x >> 1, tap.y)];
+                    if (s.a > 0.0) {
+                        float w = exp(-abs(s.y - camera_distance) * 2.0);
+                        v_sum += s.x * w;
+                        w_sum += w;
+                    }
+                }
+                precomputed_sun_visibility = w_sum > 1e-4 ? (v_sum / w_sum) : history_b_image[int2(pixel.x >> 1, pixel.y)].x;
+            }
+        }
+        final_color = shade_surface_precomputed(
             world_position,
             normal,
             albedo,
@@ -967,7 +999,14 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
             block_id,
             pixel,
             ambient_weight,
-            COMPOSITE_SPEC_VARIANT == 2u);
+            COMPOSITE_SPEC_VARIANT == 2u,
+            sky_exposure,
+            camera_distance,
+            view_dir,
+            own_voxel,
+            precomputed_sun_visibility,
+            use_precomputed_sun_shadow);
+        own_voxel_computed = (light_globals.counts.z & RENDER_FLAG_LIT) != 0u;
 
         float3 indirect_radiance = float3(0.0);
         bool sc_gi = gi_enabled
@@ -983,7 +1022,7 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
                     light_globals.sky_horizon.rgb,
                     light_globals.sky_zenith.rgb,
                     normal.y * 0.5 + 0.5)
-                    * (0.45 * sky_exposure_ambient_factor(sky_exposure_at_surface(world_position, normal)));
+                    * (0.45 * sky_exposure_ambient_factor(sky_exposure));
                 float ao_sc = (!is_dynamic_entity_guide(block_id)
                         && (global_block_registry[block_id & 0x7FFFFFFFu].flags & BLOCK_DEFINITION_FLAG_SUBVOXEL) == 0u
                         && (light_globals.counts.z & RENDER_FLAG_VOXEL_AO) != 0u)
@@ -996,7 +1035,6 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
             }
         }
         if (gi_enabled && debug_view != 1u) {
-            float3 view_dir = normalize(push_constants.camera_position - world_position);
             float ndotv = max(dot(normal, view_dir), 1e-4);
             float3 f0 = lerp(float3(0.04), albedo, metallic);
             float3 fresnel_ibl = pbr_fresnel_schlick_roughness(ndotv, f0, roughness);
@@ -1010,35 +1048,34 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     }
 
     if (!is_dynamic_entity_guide(block_id)) {
-        int3 highlight_voxel;
-        float3 unused_origin = compute_voxel_ray_origin(world_position, normal, block_id, highlight_voxel);
-        if (target_highlight.target_valid != 0u
-            && all(highlight_voxel == target_highlight.target_voxel)) {
-            final_color *= 1.4;
-        }
-        if (rt_globals.mob_shadow_disc_count > 0u && rt_globals.mob_shadow_discs_address != 0ull && normal.y > 0.35) {
-            float disc_camera_distance = length(world_position - push_constants.camera_position);
-            if (disc_camera_distance < 96.0) {
-                MobShadowDisc* discs = (MobShadowDisc*)rt_globals.mob_shadow_discs_address;
-                uint count = min(rt_globals.mob_shadow_disc_count, 64u);
-                float shadow_factor = 1.0;
-                for (uint si = 0u; si < count; si++) {
-                    MobShadowDisc disc = discs[si];
-                    float dy = disc.center_world.y - world_position.y;
-                    if (dy >= -0.15 && dy <= 2.5) {
-                        float dist_xz = length(world_position.xz - disc.center_world.xz);
-                        float radial = 1.0 - smoothstep(0.0, max(disc.radius, 0.1), dist_xz);
-                        float height_fade = 1.0 - saturate(max(dy, 0.0) / 2.5);
-                        shadow_factor = min(shadow_factor, 1.0 - 0.45 * radial * height_fade);
-                    }
-                }
-                final_color *= shadow_factor;
+        if (target_highlight.target_valid != 0u) {
+            int3 highlight_voxel = own_voxel;
+            if (!own_voxel_computed) {
+                float3 unused_origin = compute_voxel_ray_origin(world_position, normal, block_id, highlight_voxel);
             }
+            if (all(highlight_voxel == target_highlight.target_voxel)) {
+                final_color *= 1.4;
+            }
+        }
+        if (rt_globals.mob_shadow_disc_count > 0u && rt_globals.mob_shadow_discs_address != 0ull && normal.y > 0.35 && camera_distance < 96.0) {
+            MobShadowDisc* discs = (MobShadowDisc*)rt_globals.mob_shadow_discs_address;
+            uint count = min(rt_globals.mob_shadow_disc_count, 64u);
+            float shadow_factor = 1.0;
+            for (uint si = 0u; si < count; si++) {
+                MobShadowDisc disc = discs[si];
+                float dy = disc.center_world.y - world_position.y;
+                if (dy >= -0.15 && dy <= 2.5) {
+                    float dist_xz = length(world_position.xz - disc.center_world.xz);
+                    float radial = 1.0 - smoothstep(0.0, max(disc.radius, 0.1), dist_xz);
+                    float height_fade = 1.0 - saturate(max(dy, 0.0) / 2.5);
+                    shadow_factor = min(shadow_factor, 1.0 - 0.45 * radial * height_fade);
+                }
+            }
+            final_color *= shadow_factor;
         }
     }
 
     if (light_globals.counts.y == 0u) {
-        float camera_distance = length(world_position - push_constants.camera_position);
         FluidDefinition camera_fluid;
         if (camera_fluid_definition(camera_fluid)) {
             final_color = absorb_through_fluid(
@@ -1046,10 +1083,10 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
                 resolve_translucent_layers(pixel, final_color),
                 camera_distance);
         } else {
-            float3 view_direction = (world_position - push_constants.camera_position) / max(camera_distance, 1e-4);
+            float3 view_direction = -view_dir;
             final_color = apply_atmospheric_fog(
                 final_color,
-                atmospheric_fog(world_position, sky_exposure_at_surface(world_position, normal)));
+                atmospheric_fog(world_position, sky_exposure));
             float distance_fog = distance_fog_amount(camera_distance);
             if (distance_fog > 0.0) {
                 float3 horizon_color = apply_atmospheric_fog(

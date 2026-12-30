@@ -111,6 +111,7 @@ pub const TELEMETRY_TAG_GI_SPATIAL_VISIBILITY: u32 = 54;
 pub const TELEMETRY_TAG_CLOUD_LAYER: u32 = 55;
 pub const TELEMETRY_TAG_PARTICLES_UPDATE: u32 = 56;
 pub const TELEMETRY_TAG_DRAW_PARTICLES: u32 = 57;
+pub const TELEMETRY_TAG_SUN_SHADOW_TRACE: u32 = 58;
 
 const CLOUD_LAYER_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 const CLOUD_GROUP_SIZE: u32 = 8;
@@ -819,7 +820,7 @@ where
     let mut rt_denoise_scratch = graph.create_image(
         "rt_denoise_scratch",
         ImageDesc {
-            extent: screen_extent,
+            extent: half_screen_extent,
             format: hdr_format,
             usage: vk::ImageUsageFlags::STORAGE,
             aspect: vk::ImageAspectFlags::COLOR,
@@ -5021,6 +5022,70 @@ where
         let comp_direct_filtered_handle = direct_filtered;
         let comp_oit_accum_handle = oit_accum;
         let comp_oit_reveal_handle = oit_reveal;
+        let sun_shadow_pass_active = has_world
+            && features.is_lit()
+            && features.sun_shadows_active()
+            && !(direct_grid_active && features.entity_shadows_active());
+        let sun_shadow_mask = if sun_shadow_pass_active {
+            let mut sun_mask = graph.create_image(
+                "sun_shadow_mask",
+                ImageDesc {
+                    extent: half_screen_extent,
+                    format: vk::Format::R16G16B16A16_SFLOAT,
+                    usage: vk::ImageUsageFlags::STORAGE,
+                    aspect: vk::ImageAspectFlags::COLOR,
+                    mip_levels: 1,
+                    array_layers: 1,
+                },
+                0,
+                0,
+            );
+            let sun_pass = graph.add_pass(
+                "sun_shadow_trace",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let voxel_rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                    let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
+                    dispatch_sun_shadow_trace(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        voxel_rt,
+                        targets,
+                        fg.vk_image_view(sun_mask),
+                        gbuffer_current,
+                        vk::Extent2D {
+                            width: half_screen_extent.width,
+                            height: half_screen_extent.height,
+                        },
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_SUN_SHADOW_TRACE,
+            );
+            let _ = graph.read(sun_pass, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(sun_pass, guide_normal_block, ResourceUsage::SampledRead);
+            let _ = graph.read(sun_pass, occupancy_pool, ResourceUsage::ComputeRead);
+            let _ = graph.read(sun_pass, chunk_headers, ResourceUsage::ComputeRead);
+            if let Some(volume_handle) = sky_exposure_volume {
+                let _ = graph.read(sun_pass, volume_handle, ResourceUsage::ComputeRead);
+            }
+            sun_mask = graph.write(sun_pass, sun_mask, ResourceUsage::ComputeWrite);
+            Some(sun_mask)
+        } else {
+            None
+        };
+        let effective_composite_variant = if sun_shadow_pass_active {
+            3
+        } else {
+            composite_variant
+        };
         let composite = graph.add_graphics_pass(
             "composite",
             extent,
@@ -5038,6 +5103,8 @@ where
                 } else {
                     targets.inactive_lighting.view
                 };
+                let sun_shadow_view = sun_shadow_mask
+                    .map_or(targets.inactive_lighting.view, |mask| fg.vk_image_view(mask));
                 record_composite_pass(
                     device,
                     cmd,
@@ -5046,6 +5113,7 @@ where
                     targets,
                     rt_filtered_view,
                     direct_filtered_view,
+                    sun_shadow_view,
                     fg.vk_image_view(comp_oit_accum_handle),
                     fg.vk_image_view(comp_oit_reveal_handle),
                     cloud_layer_image.map_or(targets.albedo_roughness.view, |cloud_image| {
@@ -5056,12 +5124,15 @@ where
                     dynamic_offsets,
                     rt_globals_offset,
                     &push_constants,
-                    composite_variant,
+                    effective_composite_variant,
                 );
             })),
             false,
             TELEMETRY_TAG_COMPOSITE,
         );
+        if let Some(mask) = sun_shadow_mask {
+            let _ = graph.read(composite, mask, ResourceUsage::FragmentRead);
+        }
         scene_target = graph.attach_color(
             composite,
             scene_target,

@@ -1196,6 +1196,7 @@ pub(super) fn record_composite_pass(
     targets: &RenderTargets,
     filtered_view: vk::ImageView,
     direct_filtered_view: vk::ImageView,
+    sun_shadow_view: vk::ImageView,
     oit_accum_view: vk::ImageView,
     oit_reveal_view: vk::ImageView,
     cloud_view: vk::ImageView,
@@ -1240,6 +1241,9 @@ pub(super) fn record_composite_pass(
         let direct_filtered_info = [vk::DescriptorImageInfo::default()
             .image_view(direct_filtered_view)
             .image_layout(vk::ImageLayout::GENERAL)];
+        let sun_shadow_info = [vk::DescriptorImageInfo::default()
+            .image_view(sun_shadow_view)
+            .image_layout(vk::ImageLayout::GENERAL)];
         let rt_globals_info = [vk::DescriptorBufferInfo::default()
             .buffer(voxel_gpu.rt_globals_ubo.handle)
             .offset(rt_globals_offset)
@@ -1274,6 +1278,10 @@ pub(super) fn record_composite_pass(
                 .dst_binding(FRAME_PUSH_BINDING_DIRECT_FILTERED)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
                 .image_info(&direct_filtered_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_HISTORY_B)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&sun_shadow_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
                 .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
@@ -1311,9 +1319,97 @@ pub(super) fn record_composite_pass(
         device.cmd_bind_pipeline(
             command_buffer,
             vk::PipelineBindPoint::GRAPHICS,
-            voxel_gpu.composite_pipelines[composite_variant.min(2)],
+            voxel_gpu.composite_pipelines[composite_variant.min(3)],
         );
         device.cmd_draw(command_buffer, 3, 1, 0, 0);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dispatch_sun_shadow_trace(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    voxel_rt: &VoxelRt,
+    targets: &RenderTargets,
+    sun_shadow_view: vk::ImageView,
+    gbuffer_current: usize,
+    half_extent: vk::Extent2D,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+) {
+    unsafe {
+        device.cmd_bind_descriptor_sets(
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            gpu.compute_pipeline_layout,
+            0,
+            &[voxel_gpu.descriptor_set],
+            &dynamic_offsets,
+        );
+    }
+    if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
+        let depth_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.depth_buffer[gbuffer_current].view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let guide_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.guide_normal_block[gbuffer_current].view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let sun_shadow_info = [vk::DescriptorImageInfo::default()
+            .image_view(sun_shadow_view)
+            .image_layout(vk::ImageLayout::GENERAL)];
+        let rt_globals_info = [vk::DescriptorBufferInfo::default()
+            .buffer(voxel_gpu.rt_globals_ubo.handle)
+            .offset(rt_globals_offset)
+            .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+        let writes = [
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_DEPTH)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&depth_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&guide_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_HISTORY_B)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&sun_shadow_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&rt_globals_info),
+        ];
+        push_descriptors(
+            push_loader,
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            gpu.compute_pipeline_layout,
+            1,
+            &writes,
+        );
+    }
+    unsafe {
+        device.cmd_push_constants(
+            command_buffer,
+            gpu.compute_pipeline_layout,
+            vk::ShaderStageFlags::COMPUTE,
+            0,
+            bytemuck::bytes_of(push_constants),
+        );
+        device.cmd_bind_pipeline(
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            voxel_rt.sun_shadow_pipeline,
+        );
+        device.cmd_dispatch(
+            command_buffer,
+            half_extent.width.div_ceil(8),
+            half_extent.height.div_ceil(8),
+            1,
+        );
     }
 }
 

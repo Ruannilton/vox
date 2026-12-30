@@ -220,7 +220,7 @@ pub(crate) fn init_pipelines_and_descriptors(
         c"shade_translucent",
     )?;
 
-    for variant in 0..3 {
+    for variant in 0..4 {
         voxel_gpu.composite_pipelines[variant] = create_composite_pipeline(
             gpu,
             voxel_gpu.render_shader_module,

@@ -7,7 +7,7 @@ Reduzir o tempo de GPU dos três passes mais caros identificados no profiling `0
 ## 2. Escopo
 
 - Quick wins no `Composite` (`lighting.slang` + `render.slang`): eliminar chamadas redundantes de `sky_exposure_at_surface`, `camera_distance`/`view_dir` e `compute_voxel_ray_origin`.
-- Otimização do `RtDenoise` (`rt.slang` + `render_graph_bridge/mod.rs`): cache cooperativo em `groupshared` para `rt_denoise_0/1/2` e redução de `rt_denoise_scratch` de `screen_extent` para `half_screen_extent`.
+- Otimização do `RtDenoise` (`rt.slang` + `render_graph_bridge/mod.rs`): redução de `rt_denoise_scratch` de `screen_extent` para `half_screen_extent` e early-outs sem SMEM (`depth` discontinuity + `position_weight <= 1e-4`), após o profiling v1 comprovar que tiles `groupshared` regrediram ocupação na RTX 3050 (`0,672 → 1,468 ms`).
 - Otimização do `WfIntersect` (`wavefront_pt.slang` + `rt.slang`): empacotar `own_voxel` delta em `WfRayItem.throughput_rgb9e5`, binning por octante de direção em `groupshared` no `wf_raygen`, e caminho rápido `trace_ray_diffuse` (DDA hierárquico 32→8→brick→voxel).
 - Novo pass de compute `sun_shadow_trace` (`rt.slang`, `render.slang`, `voxel_gpu*.rs`, `voxel_rt.rs`, `render_graph_bridge/*.rs`, `voxapp.rs`, `tools/vox_cli/shaders.py`): máscara de sombra solar em checkerboard metade da resolução gravada em `history_b_image` e variante `COMPOSITE_SPEC_VARIANT == 3u` com resolve bilateral 4-tap sem `trace_occluded` no fragment shader.
 - Simulador Python `tools/sim/gpu_opt_sim.py` e comparação local contra a baseline `0.1.246`.

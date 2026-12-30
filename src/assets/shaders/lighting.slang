@@ -225,7 +225,7 @@ float3 evaluate_direct_grid_lights_pbr(
     return min(total_radiance, float3(24.0));
 }
 
-float3 shade_surface(
+float3 shade_surface_precomputed(
     float3 world_position,
     float3 normal,
     float3 albedo,
@@ -234,12 +234,19 @@ float3 shade_surface(
     uint block_id,
     int2 pixel,
     float ambient_weight,
-    bool allow_ray_shadows
+    bool allow_ray_shadows,
+    float sky_exposure,
+    float camera_distance,
+    float3 view_dir,
+    out int3 out_own_voxel,
+    float precomputed_sun_visibility,
+    bool use_precomputed_sun_shadow
 ) {
     uint render_flags = light_globals.counts.z;
     bool is_dynamic_entity = is_dynamic_entity_guide(block_id);
     float3 emission = is_dynamic_entity ? float3(0.0) : global_block_registry[block_id & 0x7FFFFFFFu].emission_color;
     if ((render_flags & RENDER_FLAG_LIT) == 0u) {
+        out_own_voxel = int3(0);
         if (light_globals.counts.y == 0u) {
             return albedo + emission;
         }
@@ -248,18 +255,19 @@ float3 shade_surface(
 
     int3   own_voxel;
     float3 ray_origin = compute_voxel_ray_origin(world_position, normal, block_id, own_voxel);
-    float3 view_dir = normalize(push_constants.camera_position - world_position);
+    out_own_voxel = own_voxel;
     float safe_roughness = clamp(roughness, PBR_MIN_ROUGHNESS, 1.0);
     float safe_metallic = saturate(metallic);
     float3 f0 = lerp(float3(0.04), albedo, safe_metallic);
 
     float3 sun_direction = light_globals.sun_direction.xyz;
     float  normal_dot_sun = max(dot(normal, sun_direction), 0.0);
-    float  sky_exposure = sky_exposure_at_surface(world_position, normal);
     float  untraced_sun = sky_exposure_untraced_sun(sky_exposure);
     float  sun_visibility = 0.0;
     if (normal_dot_sun > 0.0) {
-        if (!allow_ray_shadows || (render_flags & RENDER_FLAG_SUN_SHADOWS) == 0u) {
+        if (use_precomputed_sun_shadow) {
+            sun_visibility = precomputed_sun_visibility;
+        } else if (!allow_ray_shadows || (render_flags & RENDER_FLAG_SUN_SHADOWS) == 0u) {
             sun_visibility = untraced_sun;
         } else {
             float shadow_fade = shadow_distance_fade(world_position);
@@ -285,9 +293,8 @@ float3 shade_surface(
 
     float ao = 1.0;
     if (!is_dynamic_entity && (render_flags & RENDER_FLAG_VOXEL_AO) != 0u) {
-        float ao_camera_distance = length(world_position - push_constants.camera_position);
-        if (ao_camera_distance < 96.0) {
-            float ao_fade = saturate((96.0 - ao_camera_distance) / 16.0);
+        if (camera_distance < 96.0) {
+            float ao_fade = saturate((96.0 - camera_distance) / 16.0);
             ao = lerp(1.0, voxel_ao(world_position, normal), light_globals.params.y * ao_fade);
         }
     }
@@ -343,6 +350,40 @@ float3 shade_surface(
     if (light_globals.counts.y == 4u) return entity_direct;
 
     return sun + ambient_diffuse + ambient_specular + entity_direct + emission;
+}
+
+float3 shade_surface(
+    float3 world_position,
+    float3 normal,
+    float3 albedo,
+    float roughness,
+    float metallic,
+    uint block_id,
+    int2 pixel,
+    float ambient_weight,
+    bool allow_ray_shadows
+) {
+    float3 camera_delta = world_position - push_constants.camera_position;
+    float camera_distance = length(camera_delta);
+    float3 view_dir = -camera_delta / max(camera_distance, 1e-4);
+    float sky_exposure = sky_exposure_at_surface(world_position, normal);
+    int3 own_voxel;
+    return shade_surface_precomputed(
+        world_position,
+        normal,
+        albedo,
+        roughness,
+        metallic,
+        block_id,
+        pixel,
+        ambient_weight,
+        allow_ray_shadows,
+        sky_exposure,
+        camera_distance,
+        view_dir,
+        own_voxel,
+        0.0,
+        false);
 }
 
 void shade_translucent_surface(
