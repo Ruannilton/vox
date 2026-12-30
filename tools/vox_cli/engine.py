@@ -5,12 +5,17 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
+from pathlib import Path
+
 from project import BIN_DIRECTORY, REPOSITORY_ROOT, TARGET_DIRECTORY, BuildError, find_tool, report, run_checked
 
 EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
 PROFILER_PATH = REPOSITORY_ROOT / "tools" / "tracy" / f"tracy-profiler{EXECUTABLE_SUFFIX}"
 CAPTURE_SCRIPT = (
     REPOSITORY_ROOT / ".agents" / "skills" / "vox-performance-analysis" / "scripts" / "run_perf_capture.py"
+)
+COMPARE_SCRIPT = (
+    REPOSITORY_ROOT / ".agents" / "skills" / "vox-performance-analysis" / "scripts" / "compare_perf.py"
 )
 
 
@@ -21,6 +26,7 @@ class EngineOptions:
     output_name: str = "vox"
     companions: tuple[str, ...] = ()
     debug_output_name: str | None = None
+    sampling: bool = False
 
 
 def build_engine(options: EngineOptions) -> None:
@@ -28,7 +34,8 @@ def build_engine(options: EngineOptions) -> None:
     for companion in options.companions:
         command += ["--bin", companion]
     if options.tracy:
-        command += ["--features", "tracy"]
+        features = "tracy,tracy-sampling" if options.sampling else "tracy"
+        command += ["--features", features]
     if options.release:
         command.append("--release")
     run_checked(command)
@@ -76,8 +83,82 @@ def run_tests(tracy: bool, arguments: list[str]) -> int:
 
 
 def run_capture(arguments: list[str]) -> int:
-    command = [sys.executable, str(CAPTURE_SCRIPT), *arguments]
+    if arguments and arguments[0] == "compare":
+        command = [sys.executable, str(COMPARE_SCRIPT), *arguments[1:]]
+    else:
+        command = [sys.executable, str(CAPTURE_SCRIPT), *arguments]
     return subprocess.run(command, cwd=REPOSITORY_ROOT).returncode
+
+
+def find_nsight_executable(tool: str) -> Path | None:
+    in_path = shutil.which(tool) or shutil.which(f"{tool}{EXECUTABLE_SUFFIX}")
+    if in_path:
+        return Path(in_path)
+    if os.name == "nt":
+        program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation"
+        if tool == "ngfx-capture":
+            matches = sorted(program_files.glob("Nsight Graphics*/host/windows-desktop-nomad-x64/ngfx-capture.exe"), reverse=True)
+        else:
+            matches = sorted(program_files.glob("Nsight Systems*/target-windows-x64/nsys.exe"), reverse=True)
+        if matches:
+            return matches[0]
+    return None
+
+
+def _read_engine_version() -> str:
+    version_file = REPOSITORY_ROOT / "crates" / "vox-app" / "VERSION"
+    if version_file.is_file():
+        return version_file.read_text(encoding="utf-8").strip() or "dev"
+    return "dev"
+
+
+def run_gpu_capture(arguments: list[str]) -> int:
+    executable = find_nsight_executable("ngfx-capture")
+    if executable is None:
+        print(
+            "[vox] ERRO: ngfx-capture nao encontrado no PATH nem em Program Files\\NVIDIA Corporation\\Nsight Graphics*.",
+            file=sys.stderr,
+        )
+        return 1
+    output_dir = BIN_DIRECTORY / "debug" / _read_engine_version() / "nsight"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    app_executable = BIN_DIRECTORY / f"vox{EXECUTABLE_SUFFIX}"
+    command = [
+        str(executable),
+        "--exe",
+        str(app_executable),
+        "--cwd",
+        str(BIN_DIRECTORY),
+        "--output-dir",
+        str(output_dir),
+        *arguments,
+    ]
+    return subprocess.run(command, cwd=REPOSITORY_ROOT).returncode
+
+
+def run_sys_capture(arguments: list[str]) -> int:
+    executable = find_nsight_executable("nsys")
+    if executable is None:
+        print(
+            "[vox] ERRO: nsys nao encontrado no PATH nem em Program Files\\NVIDIA Corporation\\Nsight Systems*.",
+            file=sys.stderr,
+        )
+        return 1
+    output_dir = BIN_DIRECTORY / "debug" / _read_engine_version() / "nsight"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_prefix = output_dir / "sys_capture"
+    app_executable = BIN_DIRECTORY / f"vox{EXECUTABLE_SUFFIX}"
+    command = [
+        str(executable),
+        "profile",
+        "--trace=vulkan,osrt",
+        "--sample=cpu",
+        "-o",
+        str(output_prefix),
+        str(app_executable),
+        *arguments,
+    ]
+    return subprocess.run(command, cwd=BIN_DIRECTORY).returncode
 
 
 def publish_executable(binary_name: str, published_name: str, release: bool) -> None:

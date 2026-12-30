@@ -314,6 +314,54 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(Path(command[1]).name, "run_perf_capture.py")
         self.assertEqual(command[2:], ["-OutputName", "base"])
 
+    def test_run_capture_compare_invokes_compare_script(self) -> None:
+        completed = mock.Mock(returncode=0)
+        with mock.patch.object(engine.subprocess, "run", return_value=completed) as run:
+            self.assertEqual(engine.run_capture(["compare", "base.json", "curr.json"]), 0)
+        command = run.call_args.args[0]
+        self.assertEqual(command[0], sys.executable)
+        self.assertEqual(Path(command[1]).name, "compare_perf.py")
+        self.assertEqual(command[2:], ["base.json", "curr.json"])
+
+    def test_gpu_and_sys_capture_handle_missing_tool(self) -> None:
+        with mock.patch.object(engine, "find_nsight_executable", return_value=None):
+            self.assertEqual(engine.run_gpu_capture([]), 1)
+            self.assertEqual(engine.run_sys_capture([]), 1)
+
+    def test_perf_scripts_handle_nan_and_compare_regressions(self) -> None:
+        scripts_dir = Path(__file__).resolve().parents[3] / ".agents" / "skills" / "vox-performance-analysis" / "scripts"
+        sys.path.insert(0, str(scripts_dir))
+        import compare_perf
+        import extract_tracy_data
+
+        self.assertEqual(extract_tracy_data.parse_finite_float("-nan(ind)"), 0.0)
+        self.assertEqual(extract_tracy_data.parse_finite_float("inf"), 0.0)
+        self.assertAlmostEqual(extract_tracy_data.parse_finite_float("12.5"), 12.5)
+
+        baseline = {
+            "global_frames": {"median": 8.0, "p95": 12.0},
+            "phases": {"look_around": {"frames": {"median": 8.0}}},
+            "gpu_zones": [{"name": "MeshDraw", "mean_ms": 3.0}],
+            "plots": {"VRAM/VmaAllocatedMiB": {"max": 512.0}},
+            "untracked_frees": {"ram": 0, "vram": 0, "vram_blocks": 0},
+        }
+        current_ok = dict(baseline)
+        ok_result = compare_perf.compare_metrics(baseline, current_ok)
+        self.assertTrue(ok_result["passed"])
+
+        current_bad = {
+            "meta": {"thermal_throttle_warning": True},
+            "global_frames": {"median": 10.0, "p95": 16.0},
+            "phases": {"look_around": {"frames": {"median": 10.0}}},
+            "gpu_zones": [{"name": "MeshDraw", "mean_ms": 4.0}],
+            "plots": {"VRAM/VmaAllocatedMiB": {"max": 600.0}},
+            "untracked_frees": {"ram": 0, "vram": 1, "vram_blocks": 0},
+        }
+        bad_result = compare_perf.compare_metrics(baseline, current_bad)
+        self.assertFalse(bad_result["passed"])
+        self.assertTrue(len(bad_result["warnings"]) >= 1)
+        self.assertTrue(len(bad_result["regressions"]) >= 4)
+
 
 class ContentTests(unittest.TestCase):
     def setUp(self) -> None:

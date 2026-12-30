@@ -49,6 +49,8 @@ SCHEMAS = {
     ),
     "RemoveBlock": ({"position": is_vec3_int}, {}),
     "Wait": ({"seconds": is_num}, {}),
+    "Marker": ({"name": lambda v: isinstance(v, str) and 1 <= len(v) <= 48}, {}),
+    "WaitStreamingIdle": ({}, {"timeout_seconds": is_num}),
     "ToggleTelemetry": ({}, {}),
     "TelemetrySnapshot": ({}, {}),
 }

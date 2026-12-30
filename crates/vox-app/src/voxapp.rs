@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use ash::vk::{self};
 use tracing::{error, info, warn};
 use vox_engine::atmosphere::AtmosphereInput;
+use vox_engine::bench_runner::BenchRunner;
 use vox_engine::camera_chunk_tracker::CameraChunkTracker;
 use vox_engine::cli::CliOptions;
 use vox_engine::config::{Config, StreamingPoolSignature};
@@ -105,6 +106,8 @@ pub(crate) struct VoxApp {
     restored_world: Option<RestoredState>,
     world_save: Option<WorldSaveController>,
     performance: Option<PerformanceRecorder>,
+    bench_runner: Option<BenchRunner>,
+    simulated_elapsed_seconds: f64,
     tracy_capture: Option<TracyCaptureSession>,
     #[cfg(debug_assertions)]
     debug_api: Option<DebugApi>,
@@ -160,6 +163,8 @@ impl VoxApp {
             restored_world: None,
             world_save: None,
             performance: None,
+            bench_runner: None,
+            simulated_elapsed_seconds: 0.0,
             tracy_capture,
             #[cfg(debug_assertions)]
             debug_api: None,
@@ -186,6 +191,14 @@ impl VoxApp {
         self.events.flush();
         if let Some(mut performance) = self.performance.take() {
             performance.finish();
+        }
+        if let Some(bench_runner) = self.bench_runner.take() {
+            let report = self.engine_state.as_ref().map(|state| {
+                state.transient_pool.memory_report(&state.frame_graph)
+            });
+            if let Err(err) = bench_runner.write_summary(report.as_ref()) {
+                warn!("Falha ao gravar resumo --bench: {}", err);
+            }
         }
 
         let Some(engine_state) = self.engine_state.as_mut() else {
@@ -964,6 +977,7 @@ impl VoxApp {
                 };
 
                 gpu_crash_dump.set_checkpoint(gpu_ref, cmd, marker);
+                gpu_ref.cmd_begin_debug_label(cmd, pass.name.as_ref(), pass_debug_label_color(pass));
 
                 0
             };
@@ -976,6 +990,7 @@ impl VoxApp {
                 if let Some(end_slot) = pass_telemetry_end_slot(pass.telemetry_tag) {
                     tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, end_slot);
                 }
+                gpu_ref.cmd_end_debug_label(cmd);
             };
         let mut hooks = ExecutorHooks {
             on_pass_begin: Some(&mut on_pass_begin),
@@ -1224,6 +1239,23 @@ impl VoxApp {
             }
         }
 
+        if let Some(bench_runner) = self.bench_runner.as_mut() {
+            let cpu_ms = self
+                .last_frame_instant
+                .elapsed()
+                .saturating_sub(waiting)
+                .as_secs_f64()
+                * 1000.0;
+            bench_runner.observe(
+                cpu_ms,
+                telemetry.last_frame_total_ms(),
+                telemetry.last_pass_times_us(),
+            );
+            if bench_runner.is_finished() {
+                self.exit_requested = true;
+            }
+        }
+
         let current_window_size = window.inner_size();
         self.frame_index = (self.frame_index + 1) % gpu.frames.len();
         self.total_frames += 1;
@@ -1234,6 +1266,16 @@ impl VoxApp {
 
         drop(frame_zone);
         vox_tracy::frame_mark();
+    }
+}
+
+fn pass_debug_label_color(pass: &vox_framegraph::RenderPassNode) -> [f32; 4] {
+    if pass.queue == vox_framegraph::QueueType::AsyncCompute {
+        [0.2, 0.85, 0.45, 1.0]
+    } else if pass.is_graphics {
+        [0.3, 0.6, 0.95, 1.0]
+    } else {
+        [0.95, 0.65, 0.2, 1.0]
     }
 }
 

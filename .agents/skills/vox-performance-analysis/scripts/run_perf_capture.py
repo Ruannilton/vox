@@ -1,5 +1,6 @@
 import argparse
 import datetime
+import json
 import os
 import re
 import shutil
@@ -11,8 +12,10 @@ from pathlib import Path
 
 EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
 DEFAULT_TRACY_PORT = 8086
+THERMAL_THROTTLE_TEMP_C = 82.0
+SM_CLOCK_DROP_THRESHOLD_RATIO = 0.12
 KEY_LOG_PATTERN = re.compile(
-    r"Vox Engine|Config efetiva|Validation layers|Dispositivo selecionado|Tracy IsConnected|REPLAY SUMMARY|FINAL pose|FINAL edits"
+    r"Vox Engine|Config efetiva|Validation layers|Dispositivo selecionado|Tracy IsConnected|REPLAY SUMMARY|FINAL pose|FINAL edits|untracked_frees"
 )
 
 
@@ -100,12 +103,82 @@ def ensure_port_available(port: int, kill_existing: bool) -> None:
         raise RuntimeError(f"Porta TCP {port} continua ocupada apos tentar encerrar o processo anterior.")
 
 
-def read_engine_version(cargo_manifest_path: Path) -> str:
-    content = cargo_manifest_path.read_text(encoding="utf-8")
-    match = re.search(r'(?m)^\s*version\s*=\s*"([^"]+)"', content)
-    if not match:
-        raise ValueError(f"Nao foi possivel extrair a versao de {cargo_manifest_path}.")
-    return match.group(1)
+def read_engine_version(workspace_root: Path) -> str:
+    version_file = workspace_root / "crates" / "vox-app" / "VERSION"
+    if version_file.is_file():
+        text = version_file.read_text(encoding="utf-8").strip()
+        if text:
+            return text
+    for manifest_path in (
+        workspace_root / "crates" / "vox-app" / "Cargo.toml",
+        workspace_root / "Cargo.toml",
+    ):
+        if manifest_path.is_file():
+            content = manifest_path.read_text(encoding="utf-8")
+            match = re.search(r'(?m)^\s*version\s*=\s*"([^"]+)"', content)
+            if match:
+                return match.group(1)
+    raise ValueError(f"Nao foi possivel extrair a versao da engine em {version_file}.")
+
+
+def _parse_optional_float(raw: str) -> float | None:
+    cleaned = raw.strip()
+    if not cleaned or cleaned.lower() in {"n/a", "[n/a]", "not supported", "[not supported]"}:
+        return None
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+def query_nvidia_smi_snapshot() -> dict | None:
+    executable = shutil.which("nvidia-smi")
+    if not executable:
+        return None
+    query = "name,driver_version,clocks.current.graphics,clocks.current.sm,clocks.current.memory,temperature.gpu,power.draw,power.limit,pstate"
+    try:
+        completed = subprocess.run(
+            [executable, f"--query-gpu={query}", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    first_line = next((line.strip() for line in completed.stdout.splitlines() if line.strip()), "")
+    if not first_line:
+        return None
+    parts = [item.strip() for item in first_line.split(",")]
+    if len(parts) < 9:
+        return None
+    return {
+        "name": parts[0],
+        "driver_version": parts[1],
+        "graphics_clock_mhz": _parse_optional_float(parts[2]),
+        "sm_clock_mhz": _parse_optional_float(parts[3]),
+        "memory_clock_mhz": _parse_optional_float(parts[4]),
+        "temperature_c": _parse_optional_float(parts[5]),
+        "power_draw_w": _parse_optional_float(parts[6]),
+        "power_limit_w": _parse_optional_float(parts[7]),
+        "pstate": parts[8],
+    }
+
+
+def detect_thermal_throttle(gpu_before: dict | None, gpu_after: dict | None) -> bool:
+    for sample in (gpu_before, gpu_after):
+        if sample and sample.get("temperature_c") is not None:
+            if sample["temperature_c"] >= THERMAL_THROTTLE_TEMP_C:
+                return True
+    if gpu_before and gpu_after:
+        before_sm = gpu_before.get("sm_clock_mhz")
+        after_sm = gpu_after.get("sm_clock_mhz")
+        if before_sm and after_sm and before_sm > 0.0:
+            if (before_sm - after_sm) / before_sm > SM_CLOCK_DROP_THRESHOLD_RATIO:
+                return True
+    return False
 
 
 def resolve_trace_path(output_name: str, workspace_root: Path, tracy_output_directory: Path) -> Path:
@@ -128,6 +201,8 @@ def normalize_cli_arguments(raw_arguments: list[str]) -> list[str]:
         "-configpath": "--config-path",
         "-skipbuild": "--skip-build",
         "-disablevalidation": "--disable-validation",
+        "-withvalidation": "--with-validation",
+        "-sampling": "--sampling",
         "-buildprofile": "--build-profile",
         "-killexisting": "--kill-existing",
         "-shaderdebug": "--shader-debug",
@@ -148,7 +223,9 @@ def parse_arguments(raw_arguments: list[str]) -> argparse.Namespace:
     parser.add_argument("--config-path", default="")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--disable-validation", action="store_true")
-    parser.add_argument("--build-profile", choices=("dev", "release"), default="dev")
+    parser.add_argument("--with-validation", action="store_true")
+    parser.add_argument("--sampling", action="store_true")
+    parser.add_argument("--build-profile", choices=("dev", "release"), default="release")
     parser.add_argument("--kill-existing", action="store_true")
     parser.add_argument("--shader-debug", action="store_true")
     parser.add_argument("--journal", action="store_true")
@@ -163,12 +240,9 @@ def main(raw_arguments: list[str]) -> int:
     workspace_root = skill_directory.parent.parent.parent
     bin_directory = workspace_root / "bin"
     events_check_script = workspace_root / "tools" / "sim" / "events_check.py"
-    cargo_manifest_path = workspace_root / "crates" / "vox-app" / "Cargo.toml"
     vox_tracy_executable = bin_directory / f"vox_tracy{EXECUTABLE_SUFFIX}"
 
     tracy_capture_executable = resolve_tracy_capture_executable(workspace_root)
-    if not cargo_manifest_path.is_file():
-        raise FileNotFoundError(f"Arquivo de versao ausente: {cargo_manifest_path}.")
 
     if not options.config_path:
         bin_ini = bin_directory / "vox_profiling.ini"
@@ -208,6 +282,8 @@ def main(raw_arguments: list[str]) -> int:
             "--output",
             "vox_tracy",
         ]
+        if options.sampling:
+            build_command.append("--sampling")
         if options.build_profile == "release":
             build_command.append("--release")
         if options.shader_debug:
@@ -219,7 +295,7 @@ def main(raw_arguments: list[str]) -> int:
     if not vox_tracy_executable.is_file():
         raise FileNotFoundError(f"Executavel nao encontrado: {vox_tracy_executable}. Execute sem -SkipBuild.")
 
-    engine_version = read_engine_version(cargo_manifest_path)
+    engine_version = read_engine_version(workspace_root)
     debug_version_directory = bin_directory / "debug" / engine_version
     tracy_output_directory = debug_version_directory / "tracy"
     tracy_output_directory.mkdir(parents=True, exist_ok=True)
@@ -227,13 +303,16 @@ def main(raw_arguments: list[str]) -> int:
     trace_path = resolve_trace_path(options.output_name, workspace_root, tracy_output_directory)
     trace_path.parent.mkdir(parents=True, exist_ok=True)
     capture_combined_log_path = Path(f"{trace_path}.capture.log")
+    meta_path = Path(f"{trace_path}.meta.json")
     engine_log_path = debug_version_directory / "log.txt"
 
+    validation_enabled = bool(options.with_validation) and not bool(options.disable_validation)
     environment = os.environ.copy()
-    if options.disable_validation:
+    if not validation_enabled:
         environment["VK_LOADER_LAYERS_DISABLE"] = "VK_LAYER_KHRONOS_validation"
-        print("[PERF] Validation layers desabilitadas via VK_LOADER_LAYERS_DISABLE.", flush=True)
+        print("[PERF] Validation layers desabilitadas (use --with-validation para ativar).", flush=True)
 
+    gpu_before = query_nvidia_smi_snapshot()
     print(f"[PERF] Iniciando tracy-capture -> {trace_path}", flush=True)
     capture_command = [str(tracy_capture_executable), "-o", str(trace_path), "-f"]
     capture_process = subprocess.Popen(
@@ -259,13 +338,13 @@ def main(raw_arguments: list[str]) -> int:
             "--exit-after-replay",
             "--no-record",
         ]
-        if not options.disable_validation:
+        if validation_enabled:
             application_arguments.append("--validation")
         if options.journal:
             application_arguments.append("--journal")
 
         print(
-            f"[PERF] Executando {vox_tracy_executable.name} com --config {resolved_config_path} --replay {resolved_replay_path}...",
+            f"[PERF] Executando {vox_tracy_executable.name} ({options.build_profile}) com --config {resolved_config_path} --replay {resolved_replay_path}...",
             flush=True,
         )
         application_process = subprocess.Popen(application_arguments, cwd=bin_directory, env=environment)
@@ -292,12 +371,30 @@ def main(raw_arguments: list[str]) -> int:
             capture_process.kill()
             capture_output, _ = capture_process.communicate()
 
+    gpu_after = query_nvidia_smi_snapshot()
+    thermal_throttle_warning = detect_thermal_throttle(gpu_before, gpu_after)
+
     capture_combined_log_path.write_text(capture_output, encoding="utf-8")
     if not trace_path.is_file():
         raise RuntimeError(f"Arquivo de captura Tracy nao foi gerado: {trace_path}.")
     trace_bytes = trace_path.stat().st_size
     if trace_bytes <= 0:
         raise RuntimeError(f"Arquivo de captura Tracy esta vazio: {trace_path}.")
+
+    metadata = {
+        "version": engine_version,
+        "build_profile": options.build_profile,
+        "validation_enabled": validation_enabled,
+        "sampling_enabled": bool(options.sampling),
+        "shader_debug": bool(options.shader_debug),
+        "config_path": str(resolved_config_path),
+        "replay_path": str(resolved_replay_path),
+        "captured_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "gpu_before": gpu_before,
+        "gpu_after": gpu_after,
+        "thermal_throttle_warning": thermal_throttle_warning,
+    }
+    meta_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
     print("", flush=True)
     print(f"=== RESUMO DO LOG DA ENGINE ({engine_log_path}) ===", flush=True)
@@ -308,6 +405,9 @@ def main(raw_arguments: list[str]) -> int:
     else:
         print(f"[AVISO] Log da engine nao encontrado em {engine_log_path}.", flush=True)
 
+    if thermal_throttle_warning:
+        print("[AVISO] Possivel thermal throttling detectado (temperatura/queda de clock SM).", flush=True)
+
     print("", flush=True)
     print("=== LOG DO TRACY CAPTURE ===", flush=True)
     non_empty_lines = [line for line in capture_output.splitlines() if line.strip()]
@@ -317,6 +417,7 @@ def main(raw_arguments: list[str]) -> int:
     print("", flush=True)
     print(f"TRACE_PATH={trace_path}", flush=True)
     print(f"TRACE_BYTES={trace_bytes}", flush=True)
+    print(f"META_PATH={meta_path}", flush=True)
     print(f"LOG_PATH={engine_log_path}", flush=True)
     print(f"CAPTURE_LOG_PATH={capture_combined_log_path}", flush=True)
     print(f"VERSION={engine_version}", flush=True)

@@ -656,6 +656,10 @@ impl EcsWorld {
                 (EventType::TelemetrySnapshot, _) => {
                     actions.take_telemetry_snapshot = true;
                 }
+                (EventType::Marker, EventPayload::Marker(marker)) => {
+                    actions.marker = Some(marker);
+                }
+                (EventType::WaitStreamingIdle, _) => {}
                 (EventType::KeyPress, EventPayload::Key(key)) => match key.key {
                     GLFW_KEY_ESCAPE => actions.toggle_ui_mode = true,
                     GLFW_KEY_F1 => actions.toggle_metrics = true,

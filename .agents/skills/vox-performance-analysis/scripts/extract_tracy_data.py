@@ -1,7 +1,9 @@
 import argparse
 import csv
+import json
 import math
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -18,6 +20,24 @@ REPLAY_PHASES = [
     ("block_edits", 16.5, 22.0),
     ("distant_teleport", 22.0, 35.0),
 ]
+
+UNTRACKED_FREES_PATTERN = re.compile(
+    r"untracked_frees[^\n]*?ram=(\d+)\s+vram=(\d+)\s+vram_blocks=(\d+)",
+    re.IGNORECASE,
+)
+
+
+def parse_finite_float(raw_value, default=0.0):
+    if raw_value is None:
+        return default
+    text = str(raw_value).strip().lower()
+    if not text or "nan" in text or text in {"inf", "+inf", "-inf", "infinity", "-infinity"}:
+        return default
+    try:
+        value = float(text)
+    except ValueError:
+        return default
+    return value if math.isfinite(value) else default
 
 
 def resolve_csvexport_executable(explicit_path):
@@ -88,9 +108,10 @@ def compute_percentile(sorted_values, fraction):
 
 
 def compute_distribution_metrics(values):
-    if not values:
+    clean_values = [value for value in values if math.isfinite(value)]
+    if not clean_values:
         return None
-    sorted_values = sorted(values)
+    sorted_values = sorted(clean_values)
     count = len(sorted_values)
     mean_value = statistics.fmean(sorted_values)
     median_value = statistics.median(sorted_values)
@@ -126,8 +147,8 @@ def load_frame_events(frames_csv_path):
             duration_text = row.get("exec_time_ns", "")
             if not start_text or not duration_text:
                 continue
-            start_nanoseconds = int(float(start_text))
-            duration_nanoseconds = int(float(duration_text))
+            start_nanoseconds = int(parse_finite_float(start_text, 0.0))
+            duration_nanoseconds = int(parse_finite_float(duration_text, 0.0))
             frame_events.append((start_nanoseconds, duration_nanoseconds))
     frame_events.sort(key=lambda item: item[0])
     return frame_events
@@ -140,13 +161,13 @@ def load_gpu_events(gpu_csv_path):
     with gpu_csv_path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
         reader = csv.DictReader(handle)
         for row in reader:
-            zone_name = row.get("name", "").strip()
+            zone_name = (row.get("name") or "").strip()
             start_text = row.get("Time from start of program", "")
             duration_text = row.get("GPU execution time", "")
             if not zone_name or not start_text or not duration_text:
                 continue
-            start_nanoseconds = int(float(start_text))
-            duration_nanoseconds = int(float(duration_text))
+            start_nanoseconds = int(parse_finite_float(start_text, 0.0))
+            duration_nanoseconds = int(parse_finite_float(duration_text, 0.0))
             gpu_events.append((zone_name, start_nanoseconds, duration_nanoseconds))
     return gpu_events
 
@@ -158,7 +179,7 @@ def load_aggregated_zones(zones_csv_path):
     with zones_csv_path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
         reader = csv.DictReader(handle)
         for row in reader:
-            zone_name = row.get("name", "").strip()
+            zone_name = (row.get("name") or "").strip()
             if not zone_name:
                 continue
             rows.append(
@@ -166,13 +187,13 @@ def load_aggregated_zones(zones_csv_path):
                     "name": zone_name,
                     "src_file": row.get("src_file", ""),
                     "src_line": row.get("src_line", ""),
-                    "total_ns": float(row.get("total_ns") or 0.0),
-                    "total_perc": float(row.get("total_perc") or 0.0),
-                    "counts": int(float(row.get("counts") or 0)),
-                    "mean_ns": float(row.get("mean_ns") or 0.0),
-                    "min_ns": float(row.get("min_ns") or 0.0),
-                    "max_ns": float(row.get("max_ns") or 0.0),
-                    "std_ns": float(row.get("std_ns") or 0.0),
+                    "total_ns": parse_finite_float(row.get("total_ns")),
+                    "total_perc": parse_finite_float(row.get("total_perc")),
+                    "counts": int(parse_finite_float(row.get("counts"))),
+                    "mean_ns": parse_finite_float(row.get("mean_ns")),
+                    "min_ns": parse_finite_float(row.get("min_ns")),
+                    "max_ns": parse_finite_float(row.get("max_ns")),
+                    "std_ns": parse_finite_float(row.get("std_ns")),
                 }
             )
     rows.sort(key=lambda item: item["total_ns"], reverse=True)
@@ -192,9 +213,8 @@ def load_plot_samples(plots_csv_path):
             plot_name = (row.get("name") or "").strip()
             if not plot_name:
                 continue
-            try:
-                numeric_value = float(raw_value)
-            except ValueError:
+            numeric_value = parse_finite_float(raw_value, float("nan"))
+            if not math.isfinite(numeric_value):
                 continue
             grouped[plot_name].append(numeric_value)
     return grouped
@@ -205,8 +225,72 @@ def load_messages(messages_csv_path):
     if not messages_csv_path.is_file():
         return messages
     with messages_csv_path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
-        content_lines = [line.strip() for line in handle if line.strip()]
-    return content_lines
+        reader = csv.DictReader(handle)
+        if not reader.fieldnames:
+            return messages
+        for row in reader:
+            time_text = (
+                row.get("ns_since_start")
+                or row.get("Time from start of program")
+                or row.get("time_ns")
+                or ""
+            )
+            message_text = (row.get("message") or row.get("text") or row.get("Message") or "").strip()
+            if not message_text:
+                continue
+            messages.append((int(parse_finite_float(time_text, 0.0)), message_text))
+    return messages
+
+
+def detect_phase_windows_from_messages(messages, frame_events):
+    if not frame_events:
+        return REPLAY_PHASES
+    origin_nanoseconds = frame_events[0][0]
+    markers = []
+    for timestamp_ns, text in messages:
+        if text.startswith("phase:"):
+            phase_name = text[len("phase:") :].strip()
+            if phase_name:
+                offset_seconds = max(0.0, (timestamp_ns - origin_nanoseconds) / 1_000_000_000.0)
+                markers.append((phase_name, offset_seconds))
+    if len(markers) < 2:
+        return REPLAY_PHASES
+    markers.sort(key=lambda item: item[1])
+    total_span = (frame_events[-1][0] + frame_events[-1][1] - origin_nanoseconds) / 1_000_000_000.0
+    windows = []
+    for index, (phase_name, start_seconds) in enumerate(markers):
+        end_seconds = markers[index + 1][1] if index + 1 < len(markers) else max(start_seconds + 0.001, total_span + 1.0)
+        windows.append((phase_name, start_seconds, end_seconds))
+    return windows
+
+
+def load_capture_metadata(trace_path):
+    meta_path = Path(f"{trace_path}.meta.json")
+    if not meta_path.is_file():
+        return {}
+    try:
+        return json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def load_untracked_frees_from_log(trace_path):
+    log_path = trace_path.parent.parent / "log.txt"
+    if not log_path.is_file():
+        return None
+    try:
+        content = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    matches = UNTRACKED_FREES_PATTERN.findall(content)
+    if not matches:
+        return None
+    ram, vram, vram_blocks = matches[-1]
+    return {
+        "ram": int(ram),
+        "vram": int(vram),
+        "vram_blocks": int(vram_blocks),
+    }
 
 
 def summarize_frame_list(frame_events):
@@ -260,15 +344,87 @@ def format_phase_gpu_top(gpu_summary, limit=4):
     return "; ".join(parts)
 
 
+def build_metrics_payload(
+    trace_path,
+    frame_events,
+    gpu_events,
+    self_zones,
+    inclusive_zones,
+    plot_samples,
+    phase_windows,
+    metadata,
+    untracked_frees,
+    top_count,
+):
+    global_frames = summarize_frame_list(frame_events)
+    global_gpu_summary = summarize_gpu_events(gpu_events)
+    phases = {}
+    if frame_events:
+        origin_nanoseconds = frame_events[0][0]
+        for phase_name, start_seconds, end_seconds in phase_windows:
+            phase_frames = [
+                (start_ns, dur_ns)
+                for start_ns, dur_ns in frame_events
+                if start_seconds <= (start_ns - origin_nanoseconds) / 1_000_000_000.0 < end_seconds
+            ]
+            phase_gpu = [
+                (zone_name, start_ns, dur_ns)
+                for zone_name, start_ns, dur_ns in gpu_events
+                if start_seconds <= (start_ns - origin_nanoseconds) / 1_000_000_000.0 < end_seconds
+            ]
+            phases[phase_name] = {
+                "window_s": [round(start_seconds, 3), round(end_seconds, 3)],
+                "frames": summarize_frame_list(phase_frames),
+                "top_gpu_zones": summarize_gpu_events(phase_gpu)[:6],
+            }
+
+    plots_summary = {}
+    vram_by_stage = {}
+    for plot_name in sorted(plot_samples):
+        metrics = compute_distribution_metrics(plot_samples[plot_name])
+        if metrics is None:
+            continue
+        plots_summary[plot_name] = {
+            "count": metrics["count"],
+            "min": metrics["min"],
+            "median": metrics["median"],
+            "p95": metrics["p95"],
+            "max": metrics["max"],
+        }
+        if plot_name.startswith("VRAM/Stage/"):
+            stage_name = plot_name[len("VRAM/Stage/") :]
+            vram_by_stage[stage_name] = {
+                "median_mib": metrics["median"],
+                "max_mib": metrics["max"],
+            }
+
+    return {
+        "schema_version": 1,
+        "source": "tracy",
+        "trace_name": trace_path.name,
+        "meta": metadata,
+        "global_frames": global_frames,
+        "phases": phases,
+        "top_cpu_self": self_zones[:top_count],
+        "top_cpu_inclusive": inclusive_zones[:top_count],
+        "gpu_zones": global_gpu_summary,
+        "plots": plots_summary,
+        "vram_by_stage": vram_by_stage,
+        "untracked_frees": untracked_frees,
+    }
+
+
 def build_markdown_summary(
     trace_path,
     output_directory,
+    metrics_payload,
     frame_events,
     gpu_events,
     self_zones,
     inclusive_zones,
     plot_samples,
     messages,
+    phase_windows,
     top_count,
 ):
     lines = []
@@ -279,10 +435,12 @@ def build_markdown_summary(
     lines.append(f"- Frames (`frame` CPU): {len(frame_events)}")
     lines.append(f"- Zonas GPU coletadas: {len(gpu_events)}")
     lines.append(f"- Plots distintos: {len(plot_samples)}")
-    lines.append(f"- Mensagens: {max(0, len(messages) - 1) if messages else 0}")
+    lines.append(f"- Mensagens: {len(messages)}")
+    if metrics_payload.get("meta", {}).get("thermal_throttle_warning"):
+        lines.append("- **AVISO**: Possivel *thermal throttling* detectado via `nvidia-smi`.")
     lines.append("")
 
-    global_frames = summarize_frame_list(frame_events)
+    global_frames = metrics_payload.get("global_frames")
     lines.append("## 1. Frame Pacing Global")
     lines.append("")
     if global_frames:
@@ -306,26 +464,16 @@ def build_markdown_summary(
     lines.append("## 2. Desempenho por Fase do Replay")
     lines.append("")
     if frame_events:
-        origin_nanoseconds = frame_events[0][0]
         lines.append(
             "| fase | janela (s) | frames | mean_ms | median_ms | p95_ms | p99_ms | max_ms | >16.67ms (%) | >33.33ms (%) | top GPU zones |"
         )
         lines.append(
             "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |"
         )
-        for phase_name, start_seconds, end_seconds in REPLAY_PHASES:
-            phase_frames = [
-                (start_ns, dur_ns)
-                for start_ns, dur_ns in frame_events
-                if start_seconds <= (start_ns - origin_nanoseconds) / 1_000_000_000.0 < end_seconds
-            ]
-            phase_gpu = [
-                (zone_name, start_ns, dur_ns)
-                for zone_name, start_ns, dur_ns in gpu_events
-                if start_seconds <= (start_ns - origin_nanoseconds) / 1_000_000_000.0 < end_seconds
-            ]
-            phase_frame_stats = summarize_frame_list(phase_frames)
-            phase_gpu_summary = summarize_gpu_events(phase_gpu)
+        for phase_name, start_seconds, end_seconds in phase_windows:
+            phase_data = metrics_payload["phases"].get(phase_name, {})
+            phase_frame_stats = phase_data.get("frames")
+            phase_gpu_summary = phase_data.get("top_gpu_zones", [])
             if phase_frame_stats:
                 lines.append(
                     f"| {phase_name} | [{start_seconds:.1f}, {end_seconds:.1f}) | {phase_frame_stats['count']} | "
@@ -372,7 +520,7 @@ def build_markdown_summary(
         lines.append("Nenhuma zone inclusive exportada.")
     lines.append("")
 
-    global_gpu_summary = summarize_gpu_events(gpu_events)
+    global_gpu_summary = metrics_payload.get("gpu_zones", [])
     lines.append("## 5. Zonas GPU (Globais)")
     lines.append("")
     if global_gpu_summary:
@@ -389,16 +537,15 @@ def build_markdown_summary(
 
     lines.append("## 6. Plots Tracy")
     lines.append("")
-    if plot_samples:
+    plots_summary = metrics_payload.get("plots", {})
+    if plots_summary:
         lines.append("| plot | count | min | median | p95 | max |")
         lines.append("| :--- | ---: | ---: | ---: | ---: | ---: |")
-        for plot_name in sorted(plot_samples):
-            metrics = compute_distribution_metrics(plot_samples[plot_name])
-            if metrics is None:
-                continue
+        for plot_name in sorted(plots_summary):
+            item = plots_summary[plot_name]
             lines.append(
-                f"| {plot_name} | {metrics['count']} | {metrics['min']:.2f} | {metrics['median']:.2f} | "
-                f"{metrics['p95']:.2f} | {metrics['max']:.2f} |"
+                f"| {plot_name} | {item['count']} | {item['min']:.2f} | {item['median']:.2f} | "
+                f"{item['p95']:.2f} | {item['max']:.2f} |"
             )
     else:
         lines.append("Nenhum plot exportado.")
@@ -408,9 +555,9 @@ def build_markdown_summary(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Exporta CSVs e gera resumo de performance de um arquivo .tracy.")
+    parser = argparse.ArgumentParser(description="Exporta CSVs, metrics.json e summary.md de um arquivo .tracy.")
     parser.add_argument("trace_path", help="Caminho do arquivo .tracy")
-    parser.add_argument("--out-dir", default="", help="Diretorio de saida dos CSVs e summary.md")
+    parser.add_argument("--out-dir", default="", help="Diretorio de saida dos CSVs, metrics.json e summary.md")
     parser.add_argument("--csvexport", default="", help="Caminho explicito para tracy-csvexport.exe")
     parser.add_argument("--top", type=int, default=15, help="Quantidade de zones no ranking")
     arguments = parser.parse_args()
@@ -447,16 +594,37 @@ def main():
     inclusive_zones = load_aggregated_zones(output_directory / "zones_inclusive.csv")
     plot_samples = load_plot_samples(output_directory / "plots_unwrapped.csv")
     messages = load_messages(output_directory / "messages.csv")
+    phase_windows = detect_phase_windows_from_messages(messages, frame_events)
+    metadata = load_capture_metadata(trace_path)
+    untracked_frees = load_untracked_frees_from_log(trace_path)
+
+    metrics_payload = build_metrics_payload(
+        trace_path=trace_path,
+        frame_events=frame_events,
+        gpu_events=gpu_events,
+        self_zones=self_zones,
+        inclusive_zones=inclusive_zones,
+        plot_samples=plot_samples,
+        phase_windows=phase_windows,
+        metadata=metadata,
+        untracked_frees=untracked_frees,
+        top_count=arguments.top,
+    )
+
+    metrics_path = output_directory / "metrics.json"
+    metrics_path.write_text(json.dumps(metrics_payload, indent=2), encoding="utf-8")
 
     markdown_summary = build_markdown_summary(
         trace_path=trace_path,
         output_directory=output_directory,
+        metrics_payload=metrics_payload,
         frame_events=frame_events,
         gpu_events=gpu_events,
         self_zones=self_zones,
         inclusive_zones=inclusive_zones,
         plot_samples=plot_samples,
         messages=messages,
+        phase_windows=phase_windows,
         top_count=arguments.top,
     )
 

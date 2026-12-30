@@ -55,6 +55,7 @@ pub struct GpuContext {
     pub entry: ash::Entry,
     pub instance: ash::Instance,
     pub debug_utils_loader: Option<ash::ext::debug_utils::Instance>,
+    pub debug_utils_device: Option<ash::ext::debug_utils::Device>,
     pub debug_messenger: vk::DebugUtilsMessengerEXT,
     pub surface_loader: ash::khr::surface::Instance,
     pub surface: vk::SurfaceKHR,
@@ -370,6 +371,8 @@ impl GpuContext {
 
         let swapchain_loader = ash::khr::swapchain::Device::new(&instance, &device);
         let mesh_shader_loader = ash::ext::mesh_shader::Device::new(&instance, &device);
+        let debug_utils_device = debug_utils_supported
+            .then(|| ash::ext::debug_utils::Device::new(&instance, &device));
         let push_descriptor_loader = push_descriptor_supported
             .then(|| ash::khr::push_descriptor::Device::new(&instance, &device));
         let diagnostic_checkpoints_loader = diagnostic_checkpoints_supported
@@ -435,6 +438,7 @@ impl GpuContext {
             entry,
             instance,
             debug_utils_loader,
+            debug_utils_device,
             debug_messenger,
             surface_loader,
             surface,
@@ -578,6 +582,52 @@ impl GpuContext {
 
     pub fn wait_idle(&self) -> ash::prelude::VkResult<()> {
         self.queues.wait_device_idle(&self.device)
+    }
+
+    pub fn cmd_begin_debug_label(
+        &self,
+        command_buffer: vk::CommandBuffer,
+        name: &str,
+        color: [f32; 4],
+    ) {
+        let Some(loader) = self.debug_utils_device.as_ref() else {
+            return;
+        };
+        let mut buffer = [0u8; 128];
+        let label_cstr = write_stack_cstr(name, &mut buffer);
+        let label = vk::DebugUtilsLabelEXT::default()
+            .label_name(label_cstr)
+            .color(color);
+        // SAFETY: `command_buffer` esta em gravacao e `label_cstr` permanece vivo durante a chamada.
+        unsafe {
+            loader.cmd_begin_debug_utils_label(command_buffer, &label);
+        }
+    }
+
+    pub fn cmd_end_debug_label(&self, command_buffer: vk::CommandBuffer) {
+        let Some(loader) = self.debug_utils_device.as_ref() else {
+            return;
+        };
+        // SAFETY: `command_buffer` possui um label aberto correspondente.
+        unsafe {
+            loader.cmd_end_debug_utils_label(command_buffer);
+        }
+    }
+
+    pub fn set_object_name<T: vk::Handle>(&self, object_handle: T, name: &str) {
+        let Some(loader) = self.debug_utils_device.as_ref() else {
+            return;
+        };
+        if name.is_empty() || object_handle.as_raw() == 0 {
+            return;
+        }
+        let mut buffer = [0u8; 128];
+        let name_cstr = write_stack_cstr(name, &mut buffer);
+        let name_info = vk::DebugUtilsObjectNameInfoEXT::default()
+            .object_handle(object_handle)
+            .object_name(name_cstr);
+        // SAFETY: `object_handle` e um handle Vulkan valido pertencente a `self.device`.
+        let _ = unsafe { loader.set_debug_utils_object_name(&name_info) };
     }
 
     pub fn destroy_full(&mut self) {
@@ -989,6 +1039,18 @@ fn query_pageable_device_local_memory_feature(
         vk::PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT::default(),
     );
     pageable_memory.pageable_device_local_memory == vk::TRUE
+}
+
+fn write_stack_cstr<'a>(text: &str, buffer: &'a mut [u8; 128]) -> &'a CStr {
+    let bytes = text.as_bytes();
+    let max_len = buffer.len() - 1;
+    let copy_len = bytes.len().min(max_len);
+    for (index, &byte) in bytes[..copy_len].iter().enumerate() {
+        buffer[index] = if byte == 0 { b'_' } else { byte };
+    }
+    buffer[copy_len] = 0;
+    // SAFETY: `buffer[copy_len]` e zero e nenhum byte anterior e zero.
+    unsafe { CStr::from_bytes_with_nul_unchecked(&buffer[..=copy_len]) }
 }
 
 fn cstr_from_vulkan_name(raw: &[core::ffi::c_char]) -> &CStr {

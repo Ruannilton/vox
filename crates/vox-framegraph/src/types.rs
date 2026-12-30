@@ -278,6 +278,29 @@ pub struct TransientResourcePool {
     pub scratch_uncached_entries: Vec<(usize, u64, [isize; 2])>,
 }
 
+pub struct TransientResourceEntry {
+    pub name: String,
+    pub kind: ResourceKind,
+    pub size_bytes: u64,
+    pub first_pass: usize,
+    pub last_pass: usize,
+    pub first_pass_name: String,
+    pub last_pass_name: String,
+    pub backing_block_index: isize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TransientMemoryReport {
+    pub total_logical_bytes: u64,
+    pub total_allocated_bytes: u64,
+    pub aliased_saved_bytes: u64,
+    pub block_count: usize,
+    pub peak_pass_index: Option<usize>,
+    pub peak_pass_name: String,
+    pub peak_live_bytes: u64,
+    pub resources: Vec<TransientResourceEntry>,
+}
+
 pub struct FrameGraph {
     pub has_async_compute: bool,
     pub physical_resources: Vec<PhysicalResource>,

@@ -14,4 +14,5 @@ pub struct FrameEventActions {
     pub take_telemetry_snapshot: bool,
     pub toggle_gi: bool,
     pub cycle_gi_debug_view: bool,
+    pub marker: Option<crate::events::MarkerPayload>,
 }

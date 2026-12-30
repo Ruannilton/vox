@@ -223,10 +223,14 @@ pub(crate) fn worker_thread_process(
             .as_ref()
             .is_some_and(VegetationManager::has_in_flight);
         if has_full_in_flight || has_vegetation_in_flight {
+            shared.streaming_idle.store(false, Ordering::Release);
             worker_wait_for_work(&shared, Duration::from_millis(1), false, &state);
         } else if has_coarse_in_flight {
+            shared.streaming_idle.store(false, Ordering::Release);
             worker_wait_for_work(&shared, Duration::from_millis(4), false, &state);
         } else {
+            let idle = state.pending_task_count == 0 && state.pending_export_tasks.is_empty();
+            shared.streaming_idle.store(idle, Ordering::Release);
             worker_wait_for_work(&shared, Duration::from_millis(2), true, &state);
         }
     }

@@ -7,6 +7,13 @@ rust-version.workspace = true
 [features]
 default = []
 tracy = ["dep:tracy-client"]
+tracy-sampling = [
+    "tracy",
+    "tracy-client/sampling",
+    "tracy-client/system-tracing",
+    "tracy-client/context-switch-tracing",
+    "tracy-client/callstack-inlines",
+]
 
 [dependencies]
 parking_lot.workspace = true

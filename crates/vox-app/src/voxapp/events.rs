@@ -88,6 +88,22 @@ impl ApplicationHandler for VoxApp {
                 crate::ENGINE_VERSION.to_owned(),
             )
         });
+        if self.cli.bench_enabled {
+            let output_path = self
+                .cli
+                .bench_output_path
+                .clone()
+                .unwrap_or_else(|| self.telemetry_dir.join("bench_summary.json"));
+            self.bench_runner = Some(vox_engine::bench_runner::BenchRunner::new(
+                output_path,
+                engine_state.gpu.device_name(),
+                crate::ENGINE_VERSION.to_owned(),
+                engine_state.swapchain.extent.width,
+                engine_state.swapchain.extent.height,
+                self.cli.bench_warmup_frames,
+                self.cli.bench_frames,
+            ));
+        }
         self.engine_state = Some(engine_state);
         self.events.reset_clock();
         self.start_instant = Instant::now();
@@ -354,7 +370,12 @@ impl VoxApp {
 
     fn handle_redraw_event(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        let delta_seconds = now.duration_since(self.last_frame_instant).as_secs_f64();
+        let raw_delta_seconds = now.duration_since(self.last_frame_instant).as_secs_f64();
+        let delta_seconds = self
+            .cli
+            .fixed_dt
+            .map(f64::from)
+            .unwrap_or(raw_delta_seconds);
         self.last_frame_instant = now;
         self.ui_hud.record_frame_delta(delta_seconds);
 
@@ -369,8 +390,18 @@ impl VoxApp {
             );
         }
 
-        let event_time = self.events.time_now();
-        self.events.replay_feed(event_time);
+        let streaming_idle = self
+            .engine_state
+            .as_ref()
+            .is_none_or(|state| state.voxel_engine.is_streaming_idle());
+        let event_time = if let Some(fixed_dt) = self.cli.fixed_dt {
+            self.simulated_elapsed_seconds += f64::from(fixed_dt);
+            self.simulated_elapsed_seconds
+        } else {
+            self.events.time_now()
+        };
+        self.events
+            .replay_feed_with_streaming(event_time, streaming_idle);
         let ui_capture_keyboard = self.is_ui_blocking_input();
         let ui_capture_mouse = ui_capture_keyboard
             || (!self.cursor_captured
@@ -436,6 +467,12 @@ impl VoxApp {
             self.shutdown();
             event_loop.exit();
             return;
+        }
+
+        if let Some(marker) = actions.marker
+            && let Some(bench_runner) = self.bench_runner.as_mut()
+        {
+            bench_runner.set_phase(marker.as_str());
         }
 
         if (actions.toggle_restir_di || actions.toggle_hiz || actions.toggle_gi)

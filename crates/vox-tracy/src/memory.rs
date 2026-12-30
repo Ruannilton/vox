@@ -8,10 +8,80 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 
+pub const VRAM_CATEGORY_COUNT: usize = 12;
+
 #[cfg(feature = "tracy")]
 const TRACY_POOL_VRAM: &[u8] = b"VRAM\0";
 #[cfg(feature = "tracy")]
 const TRACY_POOL_VRAM_BLOCKS: &[u8] = b"VRAM_Blocks\0";
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VramCategory {
+    ChunksFull = 0,
+    ChunksCoarseLod = 1,
+    Lighting = 2,
+    RayTracing = 3,
+    Fluids = 4,
+    Subvoxels = 5,
+    Textures = 6,
+    Atmosphere = 7,
+    FrameGraphTransient = 8,
+    Ui = 9,
+    Staging = 10,
+    Other = 11,
+}
+
+impl VramCategory {
+    pub const ALL: [Self; VRAM_CATEGORY_COUNT] = [
+        Self::ChunksFull,
+        Self::ChunksCoarseLod,
+        Self::Lighting,
+        Self::RayTracing,
+        Self::Fluids,
+        Self::Subvoxels,
+        Self::Textures,
+        Self::Atmosphere,
+        Self::FrameGraphTransient,
+        Self::Ui,
+        Self::Staging,
+        Self::Other,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ChunksFull => "ChunksFull",
+            Self::ChunksCoarseLod => "ChunksCoarseLod",
+            Self::Lighting => "Lighting",
+            Self::RayTracing => "RayTracing",
+            Self::Fluids => "Fluids",
+            Self::Subvoxels => "Subvoxels",
+            Self::Textures => "Textures",
+            Self::Atmosphere => "Atmosphere",
+            Self::FrameGraphTransient => "FrameGraphTransient",
+            Self::Ui => "Ui",
+            Self::Staging => "Staging",
+            Self::Other => "Other",
+        }
+    }
+
+    pub fn tracy_plot_name(self) -> &'static str {
+        match self {
+            Self::ChunksFull => "VRAM/Stage/ChunksFull",
+            Self::ChunksCoarseLod => "VRAM/Stage/ChunksCoarseLod",
+            Self::Lighting => "VRAM/Stage/Lighting",
+            Self::RayTracing => "VRAM/Stage/RayTracing",
+            Self::Fluids => "VRAM/Stage/Fluids",
+            Self::Subvoxels => "VRAM/Stage/Subvoxels",
+            Self::Textures => "VRAM/Stage/Textures",
+            Self::Atmosphere => "VRAM/Stage/Atmosphere",
+            Self::FrameGraphTransient => "VRAM/Stage/FrameGraphTransient",
+            Self::Ui => "VRAM/Stage/Ui",
+            Self::Staging => "VRAM/Stage/Staging",
+            Self::Other => "VRAM/Stage/Other",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PoolSnapshot {
@@ -26,11 +96,21 @@ pub struct MemorySummary {
     pub ram: PoolSnapshot,
     pub vram: PoolSnapshot,
     pub vram_blocks: PoolSnapshot,
+    pub vram_by_category: [(VramCategory, PoolSnapshot); VRAM_CATEGORY_COUNT],
+}
+
+impl Default for VramCategory {
+    fn default() -> Self {
+        Self::Other
+    }
 }
 
 #[derive(Default)]
 struct ShadowPoolState {
     allocations: HashMap<usize, usize>,
+    categories: HashMap<usize, VramCategory>,
+    category_live_bytes: [u64; VRAM_CATEGORY_COUNT],
+    category_live_counts: [u64; VRAM_CATEGORY_COUNT],
     #[cfg(feature = "tracy")]
     sent_to_tracy: HashSet<usize>,
     live_bytes: u64,
@@ -50,15 +130,33 @@ impl MemoryShadowPool {
     }
 
     pub fn record_alloc(&self, pointer: usize, size: usize) {
+        self.record_alloc_categorized(pointer, size, VramCategory::Other);
+    }
+
+    pub fn record_alloc_categorized(&self, pointer: usize, size: usize, category: VramCategory) {
         if pointer == 0 || size == 0 {
             return;
         }
         let mut guard = self.state.lock();
         if let Some(previous_size) = guard.allocations.insert(pointer, size) {
             guard.live_bytes = guard.live_bytes.saturating_sub(previous_size as u64);
+            if let Some(previous_category) = guard.categories.insert(pointer, category) {
+                let previous_index = previous_category as usize;
+                guard.category_live_bytes[previous_index] = guard.category_live_bytes
+                    [previous_index]
+                    .saturating_sub(previous_size as u64);
+                guard.category_live_counts[previous_index] =
+                    guard.category_live_counts[previous_index].saturating_sub(1);
+            }
         } else {
             guard.live_count = guard.live_count.saturating_add(1);
+            guard.categories.insert(pointer, category);
         }
+        let category_index = category as usize;
+        guard.category_live_bytes[category_index] =
+            guard.category_live_bytes[category_index].saturating_add(size as u64);
+        guard.category_live_counts[category_index] =
+            guard.category_live_counts[category_index].saturating_add(1);
         guard.live_bytes = guard.live_bytes.saturating_add(size as u64);
     }
 
@@ -70,6 +168,14 @@ impl MemoryShadowPool {
         if let Some(previous_size) = guard.allocations.remove(&pointer) {
             #[cfg(feature = "tracy")]
             guard.sent_to_tracy.remove(&pointer);
+            if let Some(category) = guard.categories.remove(&pointer) {
+                let category_index = category as usize;
+                guard.category_live_bytes[category_index] = guard.category_live_bytes
+                    [category_index]
+                    .saturating_sub(previous_size as u64);
+                guard.category_live_counts[category_index] =
+                    guard.category_live_counts[category_index].saturating_sub(1);
+            }
             guard.live_bytes = guard.live_bytes.saturating_sub(previous_size as u64);
             guard.live_count = guard.live_count.saturating_sub(1);
             Some(previous_size)
@@ -77,6 +183,23 @@ impl MemoryShadowPool {
             guard.untracked_frees = guard.untracked_frees.saturating_add(1);
             None
         }
+    }
+
+    pub fn category_snapshots(&self) -> [(VramCategory, PoolSnapshot); VRAM_CATEGORY_COUNT] {
+        let guard = self.state.lock();
+        let mut result = [(VramCategory::Other, PoolSnapshot::default()); VRAM_CATEGORY_COUNT];
+        for (index, &category) in VramCategory::ALL.iter().enumerate() {
+            result[index] = (
+                category,
+                PoolSnapshot {
+                    live_bytes: guard.category_live_bytes[index],
+                    live_count: guard.category_live_counts[index],
+                    untracked_frees: 0,
+                    tracked_entries: guard.category_live_counts[index] as usize,
+                },
+            );
+        }
+        result
     }
 
     pub fn snapshot(&self) -> PoolSnapshot {
@@ -92,6 +215,9 @@ impl MemoryShadowPool {
     pub fn clear(&self) {
         let mut guard = self.state.lock();
         guard.allocations.clear();
+        guard.categories.clear();
+        guard.category_live_bytes = [0; VRAM_CATEGORY_COUNT];
+        guard.category_live_counts = [0; VRAM_CATEGORY_COUNT];
         guard.live_bytes = 0;
         guard.live_count = 0;
         guard.untracked_frees = 0;
@@ -264,9 +390,15 @@ pub fn sync_connected_memory_pools() {
 }
 
 pub fn vram_alloc(pointer: usize, size: usize) {
+    vram_alloc_categorized(pointer, size, VramCategory::Other);
+}
+
+pub fn vram_alloc_categorized(pointer: usize, size: usize, category: VramCategory) {
     with_reentrancy_guard(|| {
         let current_registry = registry();
-        current_registry.vram_pool.record_alloc(pointer, size);
+        current_registry
+            .vram_pool
+            .record_alloc_categorized(pointer, size, category);
         #[cfg(feature = "tracy")]
         if crate::is_connected() && current_registry.profiler_ready.load(Ordering::Acquire) {
             current_registry
@@ -278,6 +410,18 @@ pub fn vram_alloc(pointer: usize, size: usize) {
             emit_tracy_named_alloc(current_registry, pointer, size, false);
         }
     });
+}
+
+pub fn plot_vram_categories() {
+    let snapshots = registry().vram_pool.category_snapshots();
+    for (category, snapshot) in snapshots {
+        if snapshot.live_bytes > 0 {
+            crate::plot_f64(
+                category.tracy_plot_name(),
+                snapshot.live_bytes as f64 / (1024.0 * 1024.0),
+            );
+        }
+    }
 }
 
 pub fn vram_free(pointer: usize) {
@@ -325,6 +469,7 @@ pub fn memory_summary() -> MemorySummary {
         ram: current_registry.ram_pool.snapshot(),
         vram: current_registry.vram_pool.snapshot(),
         vram_blocks: current_registry.vram_block_pool.snapshot(),
+        vram_by_category: current_registry.vram_pool.category_snapshots(),
     }
 }
 
@@ -653,5 +798,22 @@ mod tests {
         let (_, vram_untracked, block_untracked) = untracked_frees_counts();
         assert_eq!(vram_untracked, 0);
         assert_eq!(block_untracked, 0);
+    }
+
+    #[test]
+    fn test_vram_category_tracking_and_overwrite() {
+        let pool = MemoryShadowPool::new();
+        pool.record_alloc_categorized(0x100, 1024, VramCategory::ChunksFull);
+        pool.record_alloc_categorized(0x200, 2048, VramCategory::RayTracing);
+        pool.record_alloc_categorized(0x100, 4096, VramCategory::Fluids);
+        let categories = pool.category_snapshots();
+        assert_eq!(categories[VramCategory::ChunksFull as usize].1.live_bytes, 0);
+        assert_eq!(categories[VramCategory::RayTracing as usize].1.live_bytes, 2048);
+        assert_eq!(categories[VramCategory::Fluids as usize].1.live_bytes, 4096);
+        assert_eq!(pool.snapshot().live_bytes, 6144);
+        assert_eq!(pool.record_free(0x100), Some(4096));
+        assert_eq!(pool.record_free(0x200), Some(2048));
+        assert_eq!(pool.snapshot().live_bytes, 0);
+        assert_eq!(pool.snapshot().untracked_frees, 0);
     }
 }

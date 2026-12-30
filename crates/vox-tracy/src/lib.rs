@@ -10,9 +10,17 @@ pub use gpu::{
     GpuTimestampPool, GpuTimestampSample, TracyGpuContext, TracyGpuSpan, upload_monotonic_gpu_spans,
 };
 pub use memory::{
-    MemoryShadowPool, MemorySummary, PoolSnapshot, TracingGlobalAllocator, memory_summary,
-    sample_process_memory_bytes, sync_connected_memory_pools, untracked_frees_counts, vram_alloc,
+    MemoryShadowPool, MemorySummary, PoolSnapshot, TracingGlobalAllocator, VRAM_CATEGORY_COUNT,
+    VramCategory, memory_summary, plot_vram_categories, sample_process_memory_bytes,
+    sync_connected_memory_pools, untracked_frees_counts, vram_alloc, vram_alloc_categorized,
     vram_block_alloc, vram_block_free, vram_free,
+};
+
+#[cfg(feature = "tracy")]
+const ZONE_CALLSTACK_DEPTH: u16 = if cfg!(feature = "tracy-sampling") {
+    10
+} else {
+    0
 };
 
 #[cfg(feature = "tracy")]
@@ -73,6 +81,19 @@ pub fn set_thread_name(name: &str) {
     }
 }
 
+pub fn message(text: &str) {
+    #[cfg(feature = "tracy")]
+    {
+        if let Some(client) = tracy_client::Client::running() {
+            client.message(text, 0);
+        }
+    }
+    #[cfg(not(feature = "tracy"))]
+    {
+        let _ = text;
+    }
+}
+
 pub fn plot_f64(name: &'static str, value: f64) {
     #[cfg(feature = "tracy")]
     {
@@ -94,11 +115,20 @@ pub fn plot_f64(name: &'static str, value: f64) {
     }
 }
 
+#[track_caller]
 pub fn zone_span(name: &'static str) -> ZoneGuard {
     #[cfg(feature = "tracy")]
     {
-        let span = tracy_client::Client::running()
-            .map(|client| client.span_alloc(Some(name), name, file!(), line!(), 0));
+        let location = core::panic::Location::caller();
+        let span = tracy_client::Client::running().map(|client| {
+            client.span_alloc(
+                Some(name),
+                name,
+                location.file(),
+                location.line(),
+                ZONE_CALLSTACK_DEPTH,
+            )
+        });
         ZoneGuard { _span: span }
     }
     #[cfg(not(feature = "tracy"))]
