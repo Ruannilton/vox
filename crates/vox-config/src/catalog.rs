@@ -16,6 +16,7 @@ const INTERNAL_SETTINGS: &[(&str, &str)] = &[
     ("telemetry", "hardware_counters"),
     ("lighting", "direct_restir"),
     ("lighting", "legacy_block_light"),
+    ("scheduler", "background_workers"),
 ];
 
 const PRESET_SETTINGS: &[(&str, &str)] = &[

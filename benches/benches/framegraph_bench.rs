@@ -32,13 +32,13 @@ fn build_sample_frame_graph() -> FrameGraph {
         usage: vk::BufferUsageFlags::STORAGE_BUFFER,
     };
 
-    let depth = graph.create_image("depth", depth_desc, 1);
-    let gbuffer = graph.create_image("gbuffer", image_desc, 1);
+    let depth = graph.create_image("depth", depth_desc, 0, 1);
+    let gbuffer = graph.create_image("gbuffer", image_desc, 0, 1);
     let scratch_a = graph.create_buffer("scratch_a", buffer_desc, 1);
     let scratch_b = graph.create_buffer("scratch_b", buffer_desc, 1);
-    let light_out = graph.create_image("light_out", image_desc, 1);
-    let rt_out = graph.create_image("rt_out", image_desc, 1);
-    let final_img = graph.create_image("final_img", image_desc, 1);
+    let light_out = graph.create_image("light_out", image_desc, 0, 1);
+    let rt_out = graph.create_image("rt_out", image_desc, 0, 1);
+    let final_img = graph.create_image("final_img", image_desc, 0, 1);
 
     let p0 = graph.add_pass("BuildWorkQueue", QueueType::Graphics, None, false, 0);
     let a1 = graph.write(p0, scratch_a, ResourceUsage::ComputeWrite);
