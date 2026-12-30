@@ -614,7 +614,7 @@ impl GpuContext {
         }
     }
 
-    pub fn set_object_name<T: vk::Handle>(&self, object_handle: T, name: &str) {
+    pub fn set_object_name<T: vk::Handle + Copy>(&self, object_handle: T, name: &str) {
         let Some(loader) = self.debug_utils_device.as_ref() else {
             return;
         };

@@ -127,7 +127,7 @@ def run_gpu_capture(arguments: list[str]) -> int:
         str(executable),
         "--exe",
         str(app_executable),
-        "--cwd",
+        "--working-dir",
         str(BIN_DIRECTORY),
         "--output-dir",
         str(output_dir),
@@ -148,11 +148,13 @@ def run_sys_capture(arguments: list[str]) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     output_prefix = output_dir / "sys_capture"
     app_executable = BIN_DIRECTORY / f"vox{EXECUTABLE_SUFFIX}"
+    trace_option = "--trace=vulkan,vulkan-annotations,wddm" if os.name == "nt" else "--trace=vulkan,osrt"
     command = [
         str(executable),
         "profile",
-        "--trace=vulkan,osrt",
+        trace_option,
         "--sample=cpu",
+        "--force-overwrite=true",
         "-o",
         str(output_prefix),
         str(app_executable),

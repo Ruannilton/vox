@@ -278,6 +278,7 @@ pub struct TransientResourcePool {
     pub scratch_uncached_entries: Vec<(usize, u64, [isize; 2])>,
 }
 
+#[derive(Clone, Debug)]
 pub struct TransientResourceEntry {
     pub name: String,
     pub kind: ResourceKind,
