@@ -928,6 +928,22 @@ impl EcsWorld {
         );
     }
 
+    pub fn configure_job_system(&mut self, job_system: Arc<crate::job_system::JobSystem>) {
+        self.world
+            .resource_mut::<WindState>()
+            .configure_job_system(Arc::clone(&job_system));
+        self.world
+            .resource_mut::<VoxelColliderCache>()
+            .configure_job_system(job_system);
+    }
+
+    pub fn shutdown_background_jobs(&mut self) {
+        self.world.resource_mut::<WindState>().stop_jobs();
+        self.world
+            .resource_mut::<VoxelColliderCache>()
+            .shutdown_jobs();
+    }
+
     pub fn shutdown_wasm_mods(&mut self) {
         let _ = self.world.remove_resource::<WasmEcsManager>();
         let _ = self.world.remove_resource::<MirrorHandle>();

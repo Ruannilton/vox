@@ -8,6 +8,7 @@ use glam::{IVec3, Vec2, Vec3};
 use vox_vpack::atmosphere::{BiomeAtmosphere, BiomeWind};
 
 use crate::biome_lookup::BiomeLookup;
+use crate::job_system::JobSystem;
 use crate::player::PLAYER_WALK_SPEED;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_mirror::MirrorManager;
@@ -171,6 +172,14 @@ impl Default for WindState {
 }
 
 impl WindState {
+    pub(crate) fn configure_job_system(&mut self, job_system: Arc<JobSystem>) {
+        self.tracker.configure_job_system(job_system);
+    }
+
+    pub(crate) fn stop_jobs(&mut self) {
+        self.tracker.stop_jobs();
+    }
+
     pub(crate) fn configure_content(&mut self, assets: &VoxelAssets) {
         self.seed = assets.biomes.globals.semente as u32;
         self.biome_winds = assets

@@ -247,9 +247,12 @@ impl VoxApp {
 
         self.ecs.destroy_player(voxel_engine);
         self.ecs.shutdown_wasm_mods();
+        self.ecs.shutdown_background_jobs();
+        engine_state.atmosphere.stop_background_jobs();
 
         voxel_engine.stop_workers();
         let _ = voxel_engine;
+        engine_state.job_system.shutdown();
         #[cfg(debug_assertions)]
         {
             if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
@@ -386,6 +389,7 @@ impl VoxApp {
             &new_config,
             &engine_state.voxel_assets,
             self.world_save.is_some(),
+            Arc::clone(&engine_state.job_system),
         );
         let loaded_regions = self
             .world_save

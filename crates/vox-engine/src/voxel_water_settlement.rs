@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::sync::Arc;
 
 use crate::voxel_fluid::{FLUID_MASS_UNIT, hydrostatic_mass};
+use crate::job_system::{JobPriority, JobSystem};
 use crate::voxel_hydrology::{
     HYDRO_REGION_SIZE, HYDRO_WATER_KIND_OCEAN, HydroTile, HydroTileSample, carve_generated_height,
     hydrology_region_coord, sample_generated_water,
@@ -148,7 +149,17 @@ pub(crate) fn settle_generated_water(
     sea_level: i32,
     sample_height: impl Fn(i32, i32) -> i32 + Sync,
 ) -> Vec<Arc<SettledWaterTile>> {
-    let Some(mut domain) = SettlementDomain::from_tiles(tiles, sea_level, sample_height) else {
+    settle_generated_water_with_jobs(tiles, sea_level, sample_height, None)
+}
+
+pub(crate) fn settle_generated_water_with_jobs(
+    tiles: &[Arc<HydroTile>],
+    sea_level: i32,
+    sample_height: impl Fn(i32, i32) -> i32 + Sync,
+    job_system: Option<&JobSystem>,
+) -> Vec<Arc<SettledWaterTile>> {
+    let Some(mut domain) = SettlementDomain::from_tiles(tiles, sea_level, sample_height, job_system)
+    else {
         return Vec::new();
     };
     domain.flood_ocean(sea_level);
@@ -165,6 +176,7 @@ impl SettlementDomain {
         tiles: &[Arc<HydroTile>],
         sea_level: i32,
         sample_height: impl Fn(i32, i32) -> i32 + Sync,
+        job_system: Option<&JobSystem>,
     ) -> Option<Self> {
         let _zone = vox_tracy::zone_span("water_settlement_terrain");
         let axis_bounds = |axis: usize| {
@@ -190,54 +202,66 @@ impl SettlementDomain {
         let mut terrain_tops = vec![0i32; column_count];
         let mut generated_volumes = vec![0i64; column_count];
         let mut is_ocean = vec![false; column_count];
-        let thread_count = std::thread::available_parallelism()
-            .map_or(1, |count| {
-                (count.get() / 2).min(count.get().saturating_sub(2))
-            })
-            .clamp(1, MAX_HEIGHT_THREADS);
-        let rows_per_thread = depth.div_ceil(thread_count);
-        let columns_per_thread = rows_per_thread * width;
-        std::thread::scope(|scope| {
-            for (chunk_index, ((tops, volumes), oceans)) in terrain_tops
-                .chunks_mut(columns_per_thread)
-                .zip(generated_volumes.chunks_mut(columns_per_thread))
-                .zip(is_ocean.chunks_mut(columns_per_thread))
-                .enumerate()
-            {
-                let sample_height = &sample_height;
-                let sample_tile = &sample_tile;
-                scope.spawn(move || {
-                    crate::voxel_hydrology_stream::lower_background_thread_priority();
-                    for offset in 0..tops.len() {
-                        let column_x = offset % width;
-                        let column_z = chunk_index * rows_per_thread + offset / width;
-                        let world_x = origin[0] + column_x as i32;
-                        let world_z = origin[1] + column_z as i32;
-                        let height = sample_height(world_x, world_z);
-                        let top = carve_generated_height(world_x, world_z, height, sample_tile);
-                        tops[offset] = top;
-                        let is_edge = column_x == 0
-                            || column_z == 0
-                            || column_x + 1 == width
-                            || column_z + 1 == depth;
-                        if is_edge {
-                            oceans[offset] = top < sea_level - 1;
-                            continue;
-                        }
-                        if let Some((surface_y, _, kind, _, _)) =
-                            sample_generated_water(world_x, world_z, sample_tile)
-                        {
-                            if kind == HYDRO_WATER_KIND_OCEAN {
-                                oceans[offset] = top < sea_level - 1;
-                            } else {
-                                volumes[offset] = (surface_y - 1 - top).max(0) as i64
-                                    * SETTLED_LEVELS_PER_VOXEL as i64;
-                            }
-                        }
-                    }
-                });
-            }
+        let band_count = job_system.map_or(1, |system| {
+            (system.worker_count() * 2).min(depth.max(1))
         });
+        let rows_per_band = depth.div_ceil(band_count.max(1));
+        let columns_per_band = rows_per_band * width;
+        let mut row_bands: Vec<(usize, &mut [i32], &mut [i64], &mut [bool])> = terrain_tops
+            .chunks_mut(columns_per_band)
+            .zip(generated_volumes.chunks_mut(columns_per_band))
+            .zip(is_ocean.chunks_mut(columns_per_band))
+            .enumerate()
+            .map(|(band_index, ((tops, volumes), oceans))| {
+                (band_index * rows_per_band, tops, volumes, oceans)
+            })
+            .collect();
+        let fill_band = |(start_row, tops, volumes, oceans): &mut (
+            usize,
+            &mut [i32],
+            &mut [i64],
+            &mut [bool],
+        )| {
+            for offset in 0..tops.len() {
+                let column_x = offset % width;
+                let column_z = *start_row + offset / width;
+                let world_x = origin[0] + column_x as i32;
+                let world_z = origin[1] + column_z as i32;
+                let height = sample_height(world_x, world_z);
+                let top = carve_generated_height(world_x, world_z, height, &sample_tile);
+                tops[offset] = top;
+                let is_edge = column_x == 0
+                    || column_z == 0
+                    || column_x + 1 == width
+                    || column_z + 1 == depth;
+                if is_edge {
+                    oceans[offset] = top < sea_level - 1;
+                    continue;
+                }
+                if let Some((surface_y, _, kind, _, _)) =
+                    sample_generated_water(world_x, world_z, &sample_tile)
+                {
+                    if kind == HYDRO_WATER_KIND_OCEAN {
+                        oceans[offset] = top < sea_level - 1;
+                    } else {
+                        volumes[offset] =
+                            (surface_y - 1 - top).max(0) as i64 * SETTLED_LEVELS_PER_VOXEL as i64;
+                    }
+                }
+            }
+        };
+        if let Some(job_system) = job_system {
+            job_system.parallel_for_each_mut(
+                JobPriority::Background,
+                &mut row_bands,
+                1,
+                fill_band,
+            );
+        } else {
+            for band in &mut row_bands {
+                fill_band(band);
+            }
+        }
         Some(Self {
             origin,
             width,

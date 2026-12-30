@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Antigravity
 - **Branch**: `antigravity/environment-jobs-migration`
 - **Atualizado em**: 2026-12-29
-- **Próximo passo**: `EJM-01`
-- **Bloqueios e achados**: alteração pré-existente em `mods/core/ecs/core.wasm` mantida intacta e fora dos commits. Builds e testes locais não serão executados (regra 17 do `AGENTS.md`); validação será feita pelo CI do GitHub Actions.
+- **Próximo passo**: acompanhar CI do GitHub Actions na branch `antigravity/environment-jobs-migration` e marcar `EJM-01`..`EJM-09` como `[x]` após o pipeline verde
+- **Bloqueios e achados**: código, testes unitários, auditoria estática de threads e documentação de `EJM-01`..`EJM-08` concluídos na branch. Alteração pré-existente em `mods/core/ecs/core.wasm` mantida intacta e fora dos commits. Builds e testes locais não foram executados (regra 17 do `AGENTS.md`).
 
 ## Regras de Execução
 

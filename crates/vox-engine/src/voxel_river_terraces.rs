@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
+use crate::job_system::{JobPriority, JobSystem};
 use crate::voxel_hydrology::{
     HYDRO_REGION_SIZE, HYDRO_TILE_RES, HYDRO_TILE_TEXELS, HYDRO_WATER_KIND_LAKE,
     HYDRO_WATER_KIND_OCEAN, HYDRO_WATER_KIND_RIVER, HydroTile, HydroTileSample,
 };
 
 const TEXEL_COLUMNS: i32 = HYDRO_REGION_SIZE / HYDRO_TILE_RES as i32;
-const MAX_GROUND_THREADS: usize = 8;
 const MIN_POOL_REACH: u32 = 2;
 const MAX_POOL_REACH: u32 = 12;
 const MAX_POOL_CUT: i32 = 2;
@@ -31,12 +31,21 @@ pub(crate) fn terrace_river_beds(
     sea_level: i32,
     sample_height: impl Fn(i32, i32) -> i32 + Sync,
 ) -> Vec<Arc<HydroTile>> {
+    terrace_river_beds_with_jobs(tiles, sea_level, sample_height, None)
+}
+
+pub(crate) fn terrace_river_beds_with_jobs(
+    tiles: &[Arc<HydroTile>],
+    sea_level: i32,
+    sample_height: impl Fn(i32, i32) -> i32 + Sync,
+    job_system: Option<&JobSystem>,
+) -> Vec<Arc<HydroTile>> {
     let _zone = vox_tracy::zone_span("river_terraces");
     let Some(mut grid) = RiverGrid::from_tiles(tiles) else {
         return Vec::new();
     };
     grid.dry_border();
-    let containment_levels = grid.containment_levels(sea_level, &sample_height);
+    let containment_levels = grid.containment_levels(sea_level, &sample_height, job_system);
     let pools = grid.split_into_pools(&containment_levels);
     grid.carve_pools(&pools, sea_level);
     tiles
@@ -137,6 +146,7 @@ impl RiverGrid {
         &self,
         sea_level: i32,
         sample_height: &(impl Fn(i32, i32) -> i32 + Sync),
+        job_system: Option<&JobSystem>,
     ) -> Vec<i32> {
         let mut is_needed = vec![false; self.samples.len()];
         for index in (0..self.samples.len()).filter(|&index| self.is_river(index)) {
@@ -149,27 +159,25 @@ impl RiverGrid {
             .filter(|&index| is_needed[index])
             .collect();
         let mut lowest_ground = vec![i32::MAX; self.samples.len()];
-        let thread_count = std::thread::available_parallelism()
-            .map_or(1, |count| count.get() / 2)
-            .clamp(1, MAX_GROUND_THREADS);
-        std::thread::scope(|scope| {
-            let workers: Vec<_> = needed
-                .chunks(needed.len().div_ceil(thread_count).max(1))
-                .map(|indices| {
-                    scope.spawn(move || {
-                        indices
-                            .iter()
-                            .map(|&index| (index, self.lowest_ground(index, sample_height)))
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            for worker in workers {
-                for (index, ground) in worker.join().expect("river terrace worker panicked") {
-                    lowest_ground[index] = ground;
-                }
+        if let Some(job_system) = job_system {
+            let batch_size = needed
+                .len()
+                .div_ceil(job_system.worker_count() * 2)
+                .max(1);
+            let measured = job_system.parallel_map(
+                JobPriority::Background,
+                &needed,
+                batch_size,
+                |&index| (index, self.lowest_ground(index, sample_height)),
+            );
+            for (index, ground) in measured {
+                lowest_ground[index] = ground;
             }
-        });
+        } else {
+            for &index in &needed {
+                lowest_ground[index] = self.lowest_ground(index, sample_height);
+            }
+        }
         (0..self.samples.len())
             .map(|index| {
                 if !self.is_river(index) {

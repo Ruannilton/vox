@@ -19,7 +19,9 @@ use crate::job_system::JobSystem;
 use crate::voxel_fluid_worker::FluidCapture;
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_hydrology::{HYDRO_TILE_TEXELS, HydroTileSample, HydrologyTableSlot};
-use crate::voxel_hydrology_stream::{GeneratedTerrain, HydrologyStream, spawn_hydrology_stream};
+use crate::voxel_hydrology_stream::{
+    GeneratedTerrain, HydrologyJobHandle, HydrologyStream, start_hydrology_stream,
+};
 use crate::voxel_hydrology_window::{RegionTileTable, WorkerHydrology};
 use crate::voxel_lod::CoarseLodManager;
 use crate::voxel_mirror::{MirrorManager, VoxelSample};
@@ -407,10 +409,10 @@ pub struct VoxelEngine {
     raycast_pending_requests: Mutex<HashSet<ChunkCoordinate>>,
     raycast_pending_count: AtomicI32,
     worker: Option<JoinHandle<()>>,
-    fluid_worker: Option<JoinHandle<()>>,
+    fluid_worker: Option<crate::voxel_fluid_worker::FluidSimulationHandle>,
     job_system: Arc<JobSystem>,
     hydrology_stream: Option<Arc<HydrologyStream>>,
-    hydrology_worker: Option<JoinHandle<()>>,
+    hydrology_worker: Option<HydrologyJobHandle>,
     gpu_ring_publish_id: [u64; MAX_FRAMES_IN_FLIGHT as usize],
     frames_in_flight: u32,
     region_load_radius: i32,
@@ -446,6 +448,7 @@ impl VoxelEngine {
         config: &Config,
         assets: &VoxelAssets,
         has_saved_world: bool,
+        job_system: Arc<JobSystem>,
     ) -> Self {
         let visible_capacity = config.visible_capacity as usize;
         let coarse_visible_capacity = config.coarse_visible_capacity as usize;
@@ -593,7 +596,8 @@ impl VoxelEngine {
         });
 
         let area_shared = Arc::clone(&shared);
-        let large_areas = LargeAreaStream::spawn(move || worker_wake(&area_shared));
+        let large_areas =
+            LargeAreaStream::spawn(Arc::clone(&job_system), move || worker_wake(&area_shared));
         let biome_wake_shared = Arc::clone(&shared);
         shared
             .biome_probe_bridge
@@ -660,10 +664,8 @@ impl VoxelEngine {
             config.resident_slots
         );
 
-        let job_system = Arc::new(JobSystem::default_for_machine());
-
         let fluid_worker = if config.fluids_enabled {
-            Some(crate::voxel_fluid_worker::spawn_fluid_worker(
+            Some(crate::voxel_fluid_worker::start_fluid_simulation(
                 Arc::clone(&shared.fluid_bridge),
                 Arc::clone(&shared.mirror),
                 assets.biomes.globals.sea_level.round() as i32,
@@ -679,10 +681,11 @@ impl VoxelEngine {
         };
 
         let hydrology_worker = hydrology_stream.as_ref().map(|stream| {
-            spawn_hydrology_stream(
+            start_hydrology_stream(
                 Arc::clone(stream),
                 generated_terrain(assets, stream),
                 config.hydrology_window_reach() as i32,
+                Arc::clone(&job_system),
             )
         });
 
@@ -1143,8 +1146,7 @@ impl VoxelEngine {
             stream.request_stop();
         }
         if let Some(handle) = self.fluid_worker.take() {
-            self.shared.fluid_bridge.request_stop();
-            let _ = handle.join();
+            handle.stop_and_wait();
         }
         if let Some(handle) = self.worker.take() {
             self.shared
@@ -1157,9 +1159,8 @@ impl VoxelEngine {
             let _ = handle.join();
         }
         if let Some(handle) = self.hydrology_worker.take() {
-            let _ = handle.join();
+            handle.stop_and_wait();
         }
-        self.job_system.shutdown();
     }
 
     fn forget_quiet_region(&self, region: RegionCoordinate) {

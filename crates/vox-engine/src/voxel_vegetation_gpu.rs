@@ -1,13 +1,14 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
-use std::thread;
 use std::time::Instant;
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
+use parking_lot::{Condvar, Mutex};
 use tracing::{error, info};
 use vox_vpack::vegetation::{VEGETATION_TILE_COLUMNS, VegetationColumn, VegetationRules};
 
+use crate::job_system::{JobPriority, JobSystem};
 use crate::voxel_gpu_pipelines::create_device_compute_pipeline;
 use crate::voxel_types::VoxelPushConstants;
 use crate::vulkan::{GpuBuffer, GpuContext, create_timeline_semaphore};
@@ -20,6 +21,19 @@ const RESULT_WORDS_PER_BATCH: usize =
 const TABLE_ALIGNMENT: usize = 16;
 
 type SharedPipeline = Arc<OnceLock<Option<vk::Pipeline>>>;
+type PipelineCompletion = Arc<(Mutex<bool>, Condvar)>;
+
+struct PipelineDoneGuard {
+    done: PipelineCompletion,
+}
+
+impl Drop for PipelineDoneGuard {
+    fn drop(&mut self) {
+        let mut finished = self.done.0.lock();
+        *finished = true;
+        self.done.1.notify_all();
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -40,7 +54,7 @@ const _: () = assert!(std::mem::size_of::<VegetationGlobals>() == 64);
 pub struct VegetationGpu {
     pub(crate) globals: GpuBuffer,
     pipeline: SharedPipeline,
-    pipeline_thread: Option<thread::JoinHandle<()>>,
+    pipeline_done: Option<PipelineCompletion>,
     requests: GpuBuffer,
     results: GpuBuffer,
     tables: GpuBuffer,
@@ -140,7 +154,7 @@ impl VegetationGpu {
         Ok(Self {
             globals,
             pipeline: SharedPipeline::default(),
-            pipeline_thread: None,
+            pipeline_done: None,
             requests,
             results,
             tables,
@@ -151,48 +165,56 @@ impl VegetationGpu {
         })
     }
 
-    pub(crate) fn compile_pipeline(&mut self, gpu: &GpuContext, shader_module: vk::ShaderModule) {
+    pub(crate) fn compile_pipeline(
+        &mut self,
+        gpu: &GpuContext,
+        shader_module: vk::ShaderModule,
+        job_system: &JobSystem,
+    ) {
         let device = gpu.device.clone();
         let layout = gpu.compute_pipeline_layout;
         let pipeline_cache = Arc::clone(&gpu.pipeline_cache);
         let shared_pipeline = Arc::clone(&self.pipeline);
-        let spawned = thread::Builder::new()
-            .name("vegetation_pipeline".to_owned())
-            .spawn(move || {
-                crate::voxel_hydrology_stream::lower_background_thread_priority();
-                let _zone = vox_tracy::zone_span("vegetation_pipeline_create");
-                let start = Instant::now();
-                let pipeline = create_device_compute_pipeline(
-                    &device,
-                    pipeline_cache.handle,
-                    layout,
-                    shader_module,
-                    c"vegetation_candidates",
-                );
-                match &pipeline {
-                    Ok(_) => info!(
-                        "pipeline de vegetacao criado em {:.1} ms",
-                        start.elapsed().as_secs_f64() * 1000.0
-                    ),
-                    Err(create_error) => {
-                        error!("falha ao criar o pipeline de vegetacao: {create_error}");
-                    }
+        let done = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_done = Arc::clone(&done);
+        let submitted = job_system.submit(JobPriority::Background, move || {
+            let _done_guard = PipelineDoneGuard { done: worker_done };
+            let _zone = vox_tracy::zone_span("vegetation_pipeline_create");
+            let start = Instant::now();
+            let pipeline = create_device_compute_pipeline(
+                &device,
+                pipeline_cache.handle,
+                layout,
+                shader_module,
+                c"vegetation_candidates",
+            );
+            match &pipeline {
+                Ok(_) => info!(
+                    "pipeline de vegetacao criado em {:.1} ms",
+                    start.elapsed().as_secs_f64() * 1000.0
+                ),
+                Err(create_error) => {
+                    error!("falha ao criar o pipeline de vegetacao: {create_error}");
                 }
-                let _ = shared_pipeline.set(pipeline.ok());
-                pipeline_cache.save(&device);
-            });
-        match spawned {
-            Ok(pipeline_thread) => self.pipeline_thread = Some(pipeline_thread),
-            Err(spawn_error) => {
-                error!("falha ao iniciar a thread do pipeline de vegetacao: {spawn_error}");
-                let _ = self.pipeline.set(None);
             }
+            let _ = shared_pipeline.set(pipeline.ok());
+            pipeline_cache.save(&device);
+        });
+        if submitted {
+            self.pipeline_done = Some(done);
+        } else {
+            error!("falha ao enfileirar criacao do pipeline de vegetacao");
+            let _ = self.pipeline.set(None);
+            self.pipeline_done = None;
         }
     }
 
     pub(crate) fn wait_pipeline(&mut self) {
-        if let Some(pipeline_thread) = self.pipeline_thread.take() {
-            let _ = pipeline_thread.join();
+        if let Some(done) = self.pipeline_done.take() {
+            let mut finished = done.0.lock();
+            while !*finished {
+                done.1.wait(&mut finished);
+            }
         }
     }
 

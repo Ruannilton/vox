@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::f64::consts::TAU;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::sync::Arc;
 
 use glam::{IVec3, Vec2, Vec3};
+use parking_lot::{Condvar, Mutex};
 
+use crate::job_system::{JobPriority, JobSystem};
 use crate::voxel_engine::floor_div_i32;
 use crate::voxel_mirror::{MIRROR_HEIGHT_EMPTY, MirrorChunkPage, MirrorManager, MirrorPageState};
 use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate};
@@ -83,7 +83,7 @@ pub(crate) struct WindFieldTracker {
     pending: Option<PendingField>,
     applied_tick: u64,
     fields: WindFieldPair,
-    solver: Option<Mutex<WindFieldSolver>>,
+    solver: WindFieldSolver,
 }
 
 struct CachedPage {
@@ -102,11 +102,30 @@ struct PendingField {
     identifier: u64,
 }
 
+#[derive(Default)]
 struct WindFieldSolver {
-    requests: Option<SyncSender<(u64, WindFieldInput)>>,
-    results: Receiver<(u64, WindField)>,
-    worker: Option<JoinHandle<()>>,
+    job_system: Option<Arc<JobSystem>>,
+    slot: Arc<WindFieldSlot>,
     next_identifier: u64,
+}
+
+#[derive(Default)]
+struct WindFieldSlot {
+    state: Mutex<WindFieldSlotState>,
+    signal: Condvar,
+}
+
+#[derive(Default)]
+struct WindFieldSlotState {
+    latest: Option<(u64, WindField)>,
+    queued: Option<(u64, WindFieldInput)>,
+    in_flight: bool,
+    cancelled: bool,
+}
+
+struct WindJobCompletionGuard {
+    slot: Arc<WindFieldSlot>,
+    armed: bool,
 }
 
 struct Apertures {
@@ -178,6 +197,14 @@ impl WindField {
 }
 
 impl WindFieldTracker {
+    pub(crate) fn configure_job_system(&mut self, job_system: Arc<JobSystem>) {
+        self.solver.configure_job_system(job_system);
+    }
+
+    pub(crate) fn stop_jobs(&mut self) {
+        self.solver.cancel_and_wait();
+    }
+
     pub(crate) fn configure_permeable_blocks(&mut self, permeable_blocks: Arc<[bool]>) {
         self.permeable_blocks = permeable_blocks;
     }
@@ -191,6 +218,7 @@ impl WindFieldTracker {
         self.next_scan_tick = 0;
         self.pending = None;
         self.fields = WindFieldPair::default();
+        self.solver.reset();
     }
 
     pub(crate) fn advance(
@@ -295,22 +323,7 @@ impl WindFieldTracker {
             columns,
             covered,
         };
-        let solver = match self.solver.take() {
-            Some(solver) => solver,
-            None => match WindFieldSolver::start() {
-                Ok(solver) => Mutex::new(solver),
-                Err(error) => {
-                    tracing::error!("Falha ao criar a thread do campo de vento: {}", error);
-                    self.needs_field = false;
-                    return;
-                }
-            },
-        };
-        let identifier = solver
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .submit(input);
-        self.solver = Some(solver);
+        let identifier = self.solver.submit(input);
         self.pending = Some(PendingField {
             apply_tick: tick + APPLY_DELAY_TICKS,
             identifier,
@@ -323,15 +336,7 @@ impl WindFieldTracker {
         else {
             return;
         };
-        let Some(solver) = self.solver.as_ref() else {
-            self.pending = None;
-            return;
-        };
-        let field = solver
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take(pending.identifier, waits_for_field);
-        if let Some(field) = field {
+        if let Some(field) = self.solver.take(pending.identifier, waits_for_field) {
             self.pending = None;
             self.applied_tick = tick;
             self.fields = WindFieldPair {
@@ -416,57 +421,142 @@ impl PageRevision {
     }
 }
 
+impl Drop for WindJobCompletionGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut state = self.slot.state.lock();
+        state.in_flight = false;
+        self.slot.signal.notify_all();
+    }
+}
+
 impl WindFieldSolver {
-    fn start() -> std::io::Result<Self> {
-        let (requests, incoming) = sync_channel::<(u64, WindFieldInput)>(2);
-        let (outgoing, results) = sync_channel(2);
-        let worker = std::thread::Builder::new()
-            .name("vox-wind-field".to_owned())
-            .spawn(move || {
-                crate::voxel_hydrology_stream::lower_background_thread_priority();
-                while let Ok((identifier, input)) = incoming.recv() {
-                    if outgoing.send((identifier, solve_wind_field(&input))).is_err() {
-                        return;
-                    }
-                }
-            })?;
-        Ok(Self {
-            requests: Some(requests),
-            results,
-            worker: Some(worker),
-            next_identifier: 0,
-        })
+    fn configure_job_system(&mut self, job_system: Arc<JobSystem>) {
+        self.job_system = Some(job_system);
     }
 
     fn submit(&mut self, input: WindFieldInput) -> u64 {
         self.next_identifier += 1;
-        if let Some(requests) = self.requests.as_ref() {
-            let _ = requests.try_send((self.next_identifier, input));
+        let identifier = self.next_identifier;
+        let Some(job_system) = self.job_system.as_ref() else {
+            let field = solve_wind_field(&input);
+            let mut state = self.slot.state.lock();
+            state.latest = Some((identifier, field));
+            self.slot.signal.notify_all();
+            return identifier;
+        };
+        let should_submit = {
+            let mut state = self.slot.state.lock();
+            if state.cancelled {
+                false
+            } else if state.in_flight {
+                state.queued = Some((identifier, input.clone()));
+                false
+            } else {
+                state.in_flight = true;
+                true
+            }
+        };
+        if should_submit {
+            submit_wind_solve_job(job_system, &self.slot, identifier, input);
         }
-        self.next_identifier
+        identifier
     }
 
     fn take(&self, identifier: u64, waits: bool) -> Option<WindField> {
+        let mut state = self.slot.state.lock();
         loop {
-            let (finished, field) = if waits {
-                self.results.recv().ok()?
-            } else {
-                self.results.try_recv().ok()?
-            };
-            if finished == identifier {
+            if let Some((finished, field)) = state.latest.take()
+                && finished == identifier
+            {
                 return Some(field);
             }
+            if !waits || (!state.in_flight && state.queued.is_none()) {
+                return None;
+            }
+            self.slot.signal.wait(&mut state);
+        }
+    }
+
+    fn reset(&mut self) {
+        {
+            let mut state = self.slot.state.lock();
+            state.cancelled = true;
+            state.queued = None;
+            state.latest = None;
+            self.slot.signal.notify_all();
+        }
+        self.slot = Arc::new(WindFieldSlot::default());
+    }
+
+    fn cancel_and_wait(&mut self) {
+        let mut state = self.slot.state.lock();
+        state.cancelled = true;
+        state.queued = None;
+        self.slot.signal.notify_all();
+        while state.in_flight {
+            self.slot.signal.wait(&mut state);
         }
     }
 }
 
 impl Drop for WindFieldSolver {
     fn drop(&mut self) {
-        self.requests = None;
-        drop(std::mem::replace(&mut self.results, sync_channel(1).1));
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+        self.cancel_and_wait();
+    }
+}
+
+fn submit_wind_solve_job(
+    job_system: &Arc<JobSystem>,
+    slot: &Arc<WindFieldSlot>,
+    identifier: u64,
+    input: WindFieldInput,
+) {
+    let worker_job_system = Arc::clone(job_system);
+    let worker_slot = Arc::clone(slot);
+    let submitted = job_system.submit(JobPriority::Simulation, move || {
+        let mut completion_guard = WindJobCompletionGuard {
+            slot: Arc::clone(&worker_slot),
+            armed: true,
+        };
+        let field = solve_wind_field(&input);
+        let next_request = {
+            let mut state = worker_slot.state.lock();
+            if state.cancelled {
+                state.in_flight = false;
+                state.queued = None;
+                worker_slot.signal.notify_all();
+                completion_guard.armed = false;
+                None
+            } else {
+                state.latest = Some((identifier, field));
+                if let Some((next_identifier, next_input)) = state.queued.take() {
+                    worker_slot.signal.notify_all();
+                    completion_guard.armed = false;
+                    Some((next_identifier, next_input))
+                } else {
+                    state.in_flight = false;
+                    worker_slot.signal.notify_all();
+                    completion_guard.armed = false;
+                    None
+                }
+            }
+        };
+        if let Some((next_identifier, next_input)) = next_request {
+            submit_wind_solve_job(
+                &worker_job_system,
+                &worker_slot,
+                next_identifier,
+                next_input,
+            );
         }
+    });
+    if !submitted {
+        let mut state = slot.state.lock();
+        state.in_flight = false;
+        slot.signal.notify_all();
     }
 }
 
@@ -1034,5 +1124,33 @@ mod tests {
         }
         let cached = CachedPage::build(&mirror.pool[page], &[false, false, true]);
         assert_eq!(cached.solid[5 | (2 << 5)], 1 << 3);
+    }
+
+    #[test]
+    fn wind_field_tracker_runs_on_job_system() {
+        let job_system = Arc::new(JobSystem::new(2));
+        let mut mirror = MirrorManager::new(8, 1);
+        for coordinate in [[0, 0, 0], [0, 0, -1], [-1, 0, 0], [-1, 0, -1]] {
+            let page = mirror.acquire_page(coordinate).expect("pagina");
+            mirror.fill_empty(page, &SOLIDS);
+            mirror.pool[page].edit_seq = 1;
+        }
+        let mut tracker = WindFieldTracker::default();
+        tracker.configure_job_system(Arc::clone(&job_system));
+        tracker.configure_permeable_blocks(Arc::from([false, false, true]));
+        let mut applied_count = 0usize;
+        let mut last_field = None;
+        for tick in 0..120 {
+            let pair =
+                tracker.advance(tick, Vec3::new(0.0, 16.0, 0.0), Vec2::X * 9.0, &mirror, true);
+            let identity = pair.current.as_ref().map(|field| Arc::as_ptr(field) as usize);
+            if identity.is_some() && identity != last_field {
+                last_field = identity;
+                applied_count += 1;
+            }
+        }
+        tracker.stop_jobs();
+        job_system.shutdown();
+        assert!(applied_count >= 1);
     }
 }

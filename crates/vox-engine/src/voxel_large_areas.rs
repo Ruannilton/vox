@@ -1,51 +1,55 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
 
 use parking_lot::{Condvar, Mutex};
 
+use crate::job_system::{JobPriority, JobSystem};
 use crate::voxel_multiblock::{LargeArea, LargeAreaJob, MultiblockRegistry, StructureCell};
 use crate::voxel_types::ChunkCoordinate;
 
 const MAX_REMEMBERED_COLUMNS: usize = 1 << 16;
 
+type AreaFinishedCallback = Box<dyn FnMut() + Send>;
+
 #[derive(Default)]
 struct AreaQueue {
-    jobs: VecDeque<LargeAreaJob>,
     finished: Vec<LargeArea>,
+    in_flight: usize,
     stop_requested: bool,
 }
 
-#[derive(Default)]
 struct AreaExchange {
     queue: Mutex<AreaQueue>,
-    job_condvar: Condvar,
+    idle_condvar: Condvar,
+    on_area_finished: Mutex<AreaFinishedCallback>,
 }
 
 pub(crate) struct LargeAreaStream {
+    job_system: Arc<JobSystem>,
     exchange: Arc<AreaExchange>,
     requested: HashSet<StructureCell>,
     ready_columns: HashSet<[i32; 2]>,
-    builder: Option<JoinHandle<()>>,
+}
+
+struct AreaJobGuard {
+    exchange: Arc<AreaExchange>,
 }
 
 impl LargeAreaStream {
-    pub(crate) fn spawn(on_area_finished: impl Fn() + Send + 'static) -> Self {
-        let exchange = Arc::new(AreaExchange::default());
-        let builder_exchange = Arc::clone(&exchange);
-        let builder = thread::Builder::new()
-            .name("vox-large-areas".to_owned())
-            .spawn(move || {
-                crate::voxel_hydrology_stream::lower_background_thread_priority();
-                vox_tracy::set_thread_name("vox-large-areas");
-                run_builder(&builder_exchange, on_area_finished);
-            })
-            .expect("falha ao iniciar thread vox-large-areas");
+    pub(crate) fn spawn(
+        job_system: Arc<JobSystem>,
+        on_area_finished: impl Fn() + Send + 'static,
+    ) -> Self {
+        let exchange = Arc::new(AreaExchange {
+            queue: Mutex::new(AreaQueue::default()),
+            idle_condvar: Condvar::new(),
+            on_area_finished: Mutex::new(Box::new(on_area_finished)),
+        });
         Self {
+            job_system,
             exchange,
             requested: HashSet::new(),
             ready_columns: HashSet::new(),
-            builder: Some(builder),
         }
     }
 
@@ -77,9 +81,49 @@ impl LargeAreaStream {
             .into_iter()
             .filter(|job| self.requested.insert(job.cell()))
             .collect();
-        if !new_jobs.is_empty() {
-            self.exchange.queue.lock().jobs.extend(new_jobs);
-            self.exchange.job_condvar.notify_one();
+        for job in new_jobs {
+            let cell = job.cell();
+            let accepted = {
+                let mut queue = self.exchange.queue.lock();
+                if queue.stop_requested {
+                    false
+                } else {
+                    queue.in_flight += 1;
+                    true
+                }
+            };
+            if !accepted {
+                self.requested.remove(&cell);
+                continue;
+            }
+            let exchange = Arc::clone(&self.exchange);
+            let submitted = self.job_system.submit(JobPriority::Background, move || {
+                let _guard = AreaJobGuard {
+                    exchange: Arc::clone(&exchange),
+                };
+                if exchange.queue.lock().stop_requested {
+                    return;
+                }
+                let area = {
+                    let _zone = vox_tracy::zone_span("large_area_build");
+                    job.build()
+                };
+                let mut queue = exchange.queue.lock();
+                if queue.stop_requested {
+                    return;
+                }
+                queue.finished.push(area);
+                drop(queue);
+                (exchange.on_area_finished.lock())();
+            });
+            if !submitted {
+                self.requested.remove(&cell);
+                let mut queue = self.exchange.queue.lock();
+                queue.in_flight = queue.in_flight.saturating_sub(1);
+                if queue.in_flight == 0 {
+                    self.exchange.idle_condvar.notify_all();
+                }
+            }
         }
         false
     }
@@ -103,34 +147,20 @@ impl LargeAreaStream {
 
 impl Drop for LargeAreaStream {
     fn drop(&mut self) {
-        self.exchange.queue.lock().stop_requested = true;
-        self.exchange.job_condvar.notify_one();
-        if let Some(builder) = self.builder.take() {
-            let _ = builder.join();
+        let mut queue = self.exchange.queue.lock();
+        queue.stop_requested = true;
+        while queue.in_flight > 0 {
+            self.exchange.idle_condvar.wait(&mut queue);
         }
     }
 }
 
-fn run_builder(exchange: &AreaExchange, on_area_finished: impl Fn()) {
-    while let Some(job) = wait_for_job(exchange) {
-        let area = {
-            let _zone = vox_tracy::zone_span("large_area_build");
-            job.build()
-        };
-        exchange.queue.lock().finished.push(area);
-        on_area_finished();
-    }
-}
-
-fn wait_for_job(exchange: &AreaExchange) -> Option<LargeAreaJob> {
-    let mut queue = exchange.queue.lock();
-    loop {
-        if queue.stop_requested {
-            return None;
+impl Drop for AreaJobGuard {
+    fn drop(&mut self) {
+        let mut queue = self.exchange.queue.lock();
+        queue.in_flight = queue.in_flight.saturating_sub(1);
+        if queue.in_flight == 0 {
+            self.exchange.idle_condvar.notify_all();
         }
-        if let Some(job) = queue.jobs.pop_front() {
-            return Some(job);
-        }
-        exchange.job_condvar.wait(&mut queue);
     }
 }

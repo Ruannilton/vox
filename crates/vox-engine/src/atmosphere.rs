@@ -8,6 +8,7 @@ use vox_vpack::atmosphere::{BiomeAtmosphere, BiomeFog};
 use crate::biome_lookup::BiomeLookup;
 use crate::config::Config;
 use crate::ecs::EcsWorld;
+use crate::job_system::JobSystem;
 use crate::particle_emitters::{EmissionFrame, WorldParticleEmitters};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_biome_map::VoxelBiomeMap;
@@ -99,6 +100,7 @@ impl WorldAtmosphere {
         shader_dir: &Path,
         config: &Config,
         assets: &VoxelAssets,
+        job_system: Arc<JobSystem>,
     ) -> ash::prelude::VkResult<Self> {
         let one_time_cmd = gpu.frames[0].command_buffer;
         Ok(Self {
@@ -109,6 +111,7 @@ impl WorldAtmosphere {
                     .can_use_cpu_worldgen_parity
                     .then(|| BiomeLookup::from_assets(assets, None)),
                 &assets.biome_atmospheres,
+                job_system,
             )?,
             underground_lookup: (assets.can_use_cpu_worldgen_parity
                 && !assets.underground_biomes.biomes.is_empty())
@@ -156,6 +159,10 @@ impl WorldAtmosphere {
         self.wind.reset();
         self.particles.reset();
         self.emitters.reset();
+    }
+
+    pub fn stop_background_jobs(&mut self) {
+        self.biome_map.stop();
     }
 
     pub fn destroy(&mut self, gpu: &GpuContext) {

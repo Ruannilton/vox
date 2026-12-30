@@ -37,6 +37,8 @@ impl ApplicationHandler for VoxApp {
         };
 
         self.ecs
+            .configure_job_system(Arc::clone(&engine_state.job_system));
+        self.ecs
             .load_wasm_mods(&engine_state.voxel_engine, &engine_state.voxel_assets);
         self.ecs.configure_mob_species(&engine_state.voxel_assets);
         self.spawn_player(&engine_state);

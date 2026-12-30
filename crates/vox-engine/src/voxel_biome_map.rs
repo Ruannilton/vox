@@ -1,12 +1,13 @@
 use std::collections::VecDeque;
 use std::mem::size_of;
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
+use std::sync::Arc;
 
 use ash::vk;
+use parking_lot::{Condvar, Mutex};
 use vox_vpack::atmosphere::{BiomeAtmosphere, TINT_MULTIPLIER_LIMIT};
 
 use crate::biome_lookup::BiomeLookup;
+use crate::job_system::{JobPriority, JobSystem};
 use crate::vulkan::{GpuBuffer, GpuContext};
 
 pub(crate) const BIOME_MAP_TILES_PER_AXIS: i32 = 32;
@@ -28,8 +29,7 @@ const _: () = assert!(TILE_COUNT as u64 * TILE_BYTES == vox_config::BIOME_TINT_M
 pub(crate) type BiomeWeights = Vec<(u16, f32)>;
 
 pub(crate) struct VoxelBiomeMap {
-    shared: Arc<SharedBiomeMap>,
-    worker: Option<JoinHandle<()>>,
+    shared: Option<Arc<SharedBiomeMap>>,
     buffer: Option<GpuBuffer>,
     staging: Option<GpuBuffer>,
     window_origin: Option<[i32; 2]>,
@@ -56,18 +56,32 @@ struct BiomeMapBuilder {
     finished: Vec<bool>,
 }
 
-#[derive(Default)]
 struct SharedBiomeMap {
+    job_system: Arc<JobSystem>,
     state: Mutex<BiomeMapState>,
-    wake: Condvar,
+    idle: Condvar,
+    worker: Mutex<BiomeMapWorkerState>,
+}
+
+struct BiomeMapWorkerState {
+    builder: BiomeMapBuilder,
+    blended_block: Option<[i32; 2]>,
+    builds_tiles: bool,
 }
 
 #[derive(Default)]
 struct BiomeMapState {
     camera_block: Option<[i32; 2]>,
     stopping: bool,
+    in_flight: bool,
+    has_more_tiles: bool,
     updates: VecDeque<BiomeMapUpdate>,
     weights: Option<BiomeWeights>,
+}
+
+struct BiomeMapPanicGuard {
+    shared: Arc<SharedBiomeMap>,
+    armed: bool,
 }
 
 impl VoxelBiomeMap {
@@ -76,10 +90,10 @@ impl VoxelBiomeMap {
         frames_in_flight: u32,
         lookup: Option<BiomeLookup>,
         atmospheres: &[BiomeAtmosphere],
+        job_system: Arc<JobSystem>,
     ) -> ash::prelude::VkResult<Self> {
         let mut map = Self {
-            shared: Arc::default(),
-            worker: None,
+            shared: None,
             buffer: None,
             staging: None,
             window_origin: None,
@@ -95,19 +109,17 @@ impl VoxelBiomeMap {
             map.create_buffers(gpu, frames_in_flight)?;
         }
         let builder = BiomeMapBuilder::new(lookup, atmospheres);
-        let shared = Arc::clone(&map.shared);
         let builds_tiles = map.buffer.is_some();
-        map.worker = std::thread::Builder::new()
-            .name("vox-biome-map".to_owned())
-            .spawn(move || {
-                crate::voxel_hydrology_stream::lower_background_thread_priority();
-                run_worker(&shared, builder, builds_tiles);
-            })
-            .map_err(|error| {
-                tracing::error!("Falha ao criar a thread do mapa de biomas: {}", error);
-                vk::Result::ERROR_INITIALIZATION_FAILED
-            })
-            .map(Some)?;
+        map.shared = Some(Arc::new(SharedBiomeMap {
+            job_system,
+            state: Mutex::new(BiomeMapState::default()),
+            idle: Condvar::new(),
+            worker: Mutex::new(BiomeMapWorkerState {
+                builder,
+                blended_block: None,
+                builds_tiles,
+            }),
+        }));
         Ok(map)
     }
 
@@ -218,42 +230,63 @@ impl VoxelBiomeMap {
     }
 
     fn exchange_with_worker(&mut self, camera_position: [f32; 3]) -> Vec<BiomeMapUpdate> {
-        if self.worker.is_none() {
+        let Some(shared) = self.shared.as_ref() else {
             return Vec::new();
-        }
+        };
         let camera_block = [
             snap_to_texel(camera_position[0]),
             snap_to_texel(camera_position[2]),
         ];
-        let mut state = self.shared.state.lock().unwrap_or_else(|error| error.into_inner());
-        if state.camera_block != Some(camera_block) {
-            state.camera_block = Some(camera_block);
-            self.shared.wake.notify_one();
-        }
-        if let Some(weights) = state.weights.take() {
-            self.weights = weights;
-        }
-        let mut updates = Vec::new();
-        let mut tile_count = 0;
-        while tile_count < TILE_UPLOADS_PER_FRAME
-            && let Some(update) = state.updates.pop_front()
-        {
-            tile_count += usize::from(matches!(update, BiomeMapUpdate::Tile(_)));
-            updates.push(update);
+        let (updates, should_submit) = {
+            let mut state = shared.state.lock();
+            let camera_changed = state.camera_block != Some(camera_block);
+            if camera_changed {
+                state.camera_block = Some(camera_block);
+            }
+            if let Some(weights) = state.weights.take() {
+                self.weights = weights;
+            }
+            let mut updates = Vec::new();
+            let mut tile_count = 0;
+            while tile_count < TILE_UPLOADS_PER_FRAME
+                && let Some(update) = state.updates.pop_front()
+            {
+                tile_count += usize::from(matches!(update, BiomeMapUpdate::Tile(_)));
+                updates.push(update);
+            }
+            let should_submit =
+                !state.stopping && !state.in_flight && (camera_changed || state.has_more_tiles);
+            if should_submit {
+                state.in_flight = true;
+            }
+            (updates, should_submit)
+        };
+        if should_submit {
+            submit_biome_map_job(shared);
         }
         updates
     }
 
-    fn stop(&mut self) {
-        if let Some(worker) = self.worker.take() {
-            self.shared
-                .state
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .stopping = true;
-            self.shared.wake.notify_one();
-            let _ = worker.join();
+    pub(crate) fn stop(&mut self) {
+        let Some(shared) = self.shared.as_ref() else {
+            return;
+        };
+        let mut state = shared.state.lock();
+        state.stopping = true;
+        while state.in_flight {
+            shared.idle.wait(&mut state);
         }
+    }
+}
+
+impl Drop for BiomeMapPanicGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut state = self.shared.state.lock();
+        state.in_flight = false;
+        self.shared.idle.notify_all();
     }
 }
 
@@ -449,38 +482,84 @@ pub(crate) fn copy_with_shader_barriers(
     }
 }
 
-fn run_worker(shared: &SharedBiomeMap, mut builder: BiomeMapBuilder, builds_tiles: bool) {
-    let mut blended_block = None;
-    loop {
-        let camera_block = {
-            let mut state = shared.state.lock().unwrap_or_else(|error| error.into_inner());
-            loop {
-                if state.stopping {
-                    return;
-                }
-                if let Some(camera_block) = state.camera_block
-                    && (blended_block != Some(camera_block)
-                        || (builds_tiles && builder.finished.contains(&false)))
-                {
-                    break camera_block;
-                }
-                state = shared.wake.wait(state).unwrap_or_else(|error| error.into_inner());
-            }
-        };
-        let weights = (blended_block != Some(camera_block)).then(|| {
-            blended_block = Some(camera_block);
-            builder.weights_around(camera_block)
+fn submit_biome_map_job(shared: &Arc<SharedBiomeMap>) {
+    let worker_shared = Arc::clone(shared);
+    let submitted = shared
+        .job_system
+        .submit(JobPriority::Background, move || {
+            run_biome_map_step(worker_shared);
+        });
+    if !submitted {
+        let mut state = shared.state.lock();
+        state.in_flight = false;
+        shared.idle.notify_all();
+    }
+}
+
+fn run_biome_map_step(shared: Arc<SharedBiomeMap>) {
+    let _zone = vox_tracy::zone_span("job_biome_map_step");
+    let mut panic_guard = BiomeMapPanicGuard {
+        shared: Arc::clone(&shared),
+        armed: true,
+    };
+    let camera_block = {
+        let state = shared.state.lock();
+        if state.stopping {
+            drop(state);
+            let mut state = shared.state.lock();
+            state.in_flight = false;
+            shared.idle.notify_all();
+            panic_guard.armed = false;
+            return;
+        }
+        state.camera_block
+    };
+    let Some(camera_block) = camera_block else {
+        let mut state = shared.state.lock();
+        state.in_flight = false;
+        shared.idle.notify_all();
+        panic_guard.armed = false;
+        return;
+    };
+    let (weights, updates, has_more_tiles) = {
+        let mut worker = shared.worker.lock();
+        let weights = (worker.blended_block != Some(camera_block)).then(|| {
+            worker.blended_block = Some(camera_block);
+            worker.builder.weights_around(camera_block)
         });
         let mut updates = Vec::new();
-        if builds_tiles {
-            updates = builder.move_window(camera_block);
-            updates.extend(builder.next_tile(camera_block).map(BiomeMapUpdate::Tile));
-        }
-        let mut state = shared.state.lock().unwrap_or_else(|error| error.into_inner());
+        let has_more_tiles = if worker.builds_tiles {
+            updates = worker.builder.move_window(camera_block);
+            updates.extend(
+                worker
+                    .builder
+                    .next_tile(camera_block)
+                    .map(BiomeMapUpdate::Tile),
+            );
+            worker.builder.finished.contains(&false)
+        } else {
+            false
+        };
+        (weights, updates, has_more_tiles)
+    };
+    let should_resubmit = {
+        let mut state = shared.state.lock();
         if weights.is_some() {
             state.weights = weights;
         }
         state.updates.extend(updates);
+        state.has_more_tiles = has_more_tiles;
+        let needs_more =
+            !state.stopping && (has_more_tiles || state.camera_block != Some(camera_block));
+        if !needs_more {
+            state.in_flight = false;
+            shared.idle.notify_all();
+        }
+        panic_guard.armed = false;
+        needs_more
+    };
+    if should_resubmit {
+        submit_biome_map_job(&shared);
     }
 }
 
