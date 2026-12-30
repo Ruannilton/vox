@@ -107,7 +107,7 @@ O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00
 
 | ID | Item | Plano | Depende de | Notas |
 | --- | --- | --- | --- | --- |
-| BLK-102 | **Som do jogo** | [game-audio](../especificacoes/game-audio/plan.md) | `BLK-105`, `BLK-96` | Som ambiente, passos, blocos e mobs. A engine não tem áudio. **Adiado pelo Ruan em 2026-12-27** |
+| BLK-102 | **Som do jogo** | [game-audio](../especificacoes/game-audio/plan.md) | `BLK-105`, `BLK-96`, `cpu-job-system` | Áudio híbrido CPU-side (procedural + `.ogg`), orientado a eventos e triggers por bounding box, acústica espacial no `JobSystem` e autoria no `Vox Mod Studio` |
 | BLK-100 | **Estações do ano** | [seasons](../especificacoes/seasons/plan.md) | `BLK-96`, `BLK-99`, `BLK-109` | 4 estações mudando cores, floradas e crescimento. **Adiado pelo Ruan em 2026-12-27** |
 
 ### Jogador
