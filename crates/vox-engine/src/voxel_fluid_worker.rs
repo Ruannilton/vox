@@ -245,10 +245,6 @@ impl FluidBridge {
         }
     }
 
-    pub(crate) fn wake(&self) {
-        self.notify_wake();
-    }
-
     fn set_wake_hook(&self, hook: Option<FluidWakeHook>) {
         *self.wake_hook.lock() = hook;
     }
@@ -423,6 +419,11 @@ impl FluidBridge {
 }
 
 impl FluidSimulationHandle {
+    pub(crate) fn is_finished(&self) -> bool {
+        self.driver.schedule.lock().stopping
+            || self.driver.bridge.stop_requested.load(Ordering::Acquire)
+    }
+
     pub(crate) fn stop_and_wait(&self) {
         self.driver.bridge.request_stop();
         self.driver.bridge.set_wake_hook(None);

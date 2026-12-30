@@ -222,6 +222,7 @@ pub(crate) fn start_hydrology_stream(
     HydrologyJobHandle { driver }
 }
 
+#[cfg(test)]
 pub(crate) fn build_carved_tiles(
     regions: &[[i32; 2]],
     terrain: &GeneratedTerrain,
@@ -267,6 +268,7 @@ pub(crate) fn build_carved_tiles_with_jobs(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn settle_carved_tiles(
     tiles: &[Arc<HydroTile>],
     terrain: &GeneratedTerrain,
@@ -495,6 +497,7 @@ fn block_regions(block: Block) -> Vec<[i32; 2]> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
     use std::time::Duration;
 
     use super::*;

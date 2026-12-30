@@ -12,7 +12,6 @@ use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate};
 
 pub(crate) const SETTLED_LEVELS_PER_VOXEL: i32 = 64;
 const REGION_COLUMNS: usize = (HYDRO_REGION_SIZE * HYDRO_REGION_SIZE) as usize;
-const MAX_HEIGHT_THREADS: usize = 4;
 const MIN_POOL_VOLUME: i64 = 2 * SETTLED_LEVELS_PER_VOXEL as i64;
 const MIN_FILM_LEVELS: i32 = SETTLED_LEVELS_PER_VOXEL / 16;
 const NO_COLUMN: u32 = u32::MAX;
@@ -144,6 +143,7 @@ impl SettledColumn {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn settle_generated_water(
     tiles: &[Arc<HydroTile>],
     sea_level: i32,

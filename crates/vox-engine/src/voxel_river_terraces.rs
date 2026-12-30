@@ -26,6 +26,7 @@ struct RiverPool {
     level: i32,
 }
 
+#[cfg(test)]
 pub(crate) fn terrace_river_beds(
     tiles: &[Arc<HydroTile>],
     sea_level: i32,
