@@ -6,6 +6,7 @@ use ash::vk;
 use tracing::info;
 
 use crate::config::Config;
+use crate::job_system::JobSystem;
 use crate::slang_linker::{WorldgenEntryPoint, WorldgenLinkOutput};
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_types::DESCRIPTOR_SET_BINDING_COUNT;
@@ -23,6 +24,7 @@ pub(crate) fn init_pipelines_and_descriptors(
     shader_dir: &Path,
     linked_worldgen: &WorldgenLinkOutput,
     voxel_gpu: &mut VoxelGpu,
+    job_system: &JobSystem,
 ) -> ash::prelude::VkResult<()> {
     voxel_gpu.shader_module = load_shader_module(&gpu.device, &shader_dir.join("voxel.spv"))?;
     for entry_point in WorldgenEntryPoint::ALL {
@@ -65,6 +67,7 @@ pub(crate) fn init_pipelines_and_descriptors(
         vegetation.compile_pipeline(
             gpu,
             voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::VegetationCandidates as usize],
+            job_system,
         );
     }
     voxel_gpu.packing_pipeline =

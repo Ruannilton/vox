@@ -1,16 +1,18 @@
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 use tracing::info;
 
+use crate::job_system::{JobPriority, JobSystem};
 use crate::voxel_hydrology::{HYDRO_REGION_SIZE, HydroTile, build_hydro_tile_with_sampler};
-use crate::voxel_river_terraces::terrace_river_beds;
+use crate::voxel_river_terraces::terrace_river_beds_with_jobs;
 use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate};
-use crate::voxel_water_settlement::{GeneratedWater, SettledWaterTile, settle_generated_water};
+use crate::voxel_water_settlement::{
+    GeneratedWater, SettledWaterTile, settle_generated_water_with_jobs,
+};
 
 const BLOCK_REGIONS: i32 = 4;
 const BLOCK_FIRST_REGION: i32 = -2;
@@ -35,12 +37,42 @@ pub(crate) struct HydrologySnapshot {
     pub(crate) settled_water: GeneratedWater,
 }
 
+type HydrologyListener = Arc<dyn Fn() + Send + Sync>;
+
 pub(crate) struct HydrologyStream {
     camera_columns: Mutex<Option<[i32; 2]>>,
-    wake_condvar: Condvar,
+    on_camera_moved: Mutex<Option<HydrologyListener>>,
+    on_publish: Mutex<Vec<HydrologyListener>>,
     snapshot: Mutex<HydrologySnapshot>,
     revision: AtomicU64,
     stop_requested: AtomicBool,
+}
+
+pub(crate) struct HydrologyJobHandle {
+    driver: Arc<HydrologyDriver>,
+}
+
+struct HydrologyDriver {
+    stream: Arc<HydrologyStream>,
+    terrain: Arc<GeneratedTerrain>,
+    job_system: Arc<JobSystem>,
+    load_reach: i32,
+    retain_reach: i32,
+    blocks: Mutex<HashMap<Block, BlockWater>>,
+    schedule: Mutex<HydrologyScheduleState>,
+    idle_condvar: Condvar,
+    step_delay_ms: AtomicU64,
+    settlement_rows_per_band: AtomicUsize,
+}
+
+struct HydrologyScheduleState {
+    in_flight: bool,
+    stopping: bool,
+}
+
+struct HydrologyJobPanicGuard {
+    driver: Arc<HydrologyDriver>,
+    armed: bool,
 }
 
 struct BlockWater {
@@ -58,17 +90,25 @@ impl HydrologyStream {
     pub(crate) fn new() -> Self {
         Self {
             camera_columns: Mutex::new(None),
-            wake_condvar: Condvar::new(),
+            on_camera_moved: Mutex::new(None),
+            on_publish: Mutex::new(Vec::new()),
             snapshot: Mutex::new(HydrologySnapshot::default()),
             revision: AtomicU64::new(0),
             stop_requested: AtomicBool::new(false),
         }
     }
 
+    pub(crate) fn add_publish_listener(&self, listener: HydrologyListener) {
+        self.on_publish.lock().push(listener);
+    }
+
     pub(crate) fn follow_camera(&self, camera_chunk: ChunkCoordinate) {
         *self.camera_columns.lock() =
             Some([camera_chunk[0] * CHUNK_SIZE, camera_chunk[2] * CHUNK_SIZE]);
-        self.wake_condvar.notify_one();
+        let callback = self.on_camera_moved.lock().clone();
+        if let Some(callback) = callback {
+            callback();
+        }
     }
 
     pub(crate) fn revision(&self) -> u64 {
@@ -85,14 +125,24 @@ impl HydrologyStream {
 
     pub(crate) fn request_stop(&self) {
         self.stop_requested.store(true, Ordering::Release);
-        let _guard = self.camera_columns.lock();
-        self.wake_condvar.notify_all();
     }
 
     #[cfg(test)]
     pub(crate) fn publish_settled(&self, settled_water: GeneratedWater) {
         self.snapshot.lock().settled_water = settled_water;
         self.revision.fetch_add(1, Ordering::AcqRel);
+        self.notify_publish_listeners();
+    }
+
+    fn set_camera_listener(&self, listener: Option<HydrologyListener>) {
+        *self.on_camera_moved.lock() = listener;
+    }
+
+    fn notify_publish_listeners(&self) {
+        let listeners = self.on_publish.lock().clone();
+        for listener in listeners {
+            listener();
+        }
     }
 
     fn publish(&self, blocks: &HashMap<Block, BlockWater>) {
@@ -112,63 +162,152 @@ impl HydrologyStream {
             settled_water,
         };
         self.revision.fetch_add(1, Ordering::AcqRel);
+        self.notify_publish_listeners();
     }
 }
 
-pub(crate) fn spawn_hydrology_stream(
+impl HydrologyJobHandle {
+    pub(crate) fn apply_scheduler_config(
+        &self,
+        config: &vox_config::SimulationSchedulerConfig,
+    ) {
+        let delay_ms = u64::from(config.hydrology_interval_ticks.saturating_sub(1)) * 1000 / 60;
+        self.driver
+            .step_delay_ms
+            .store(delay_ms, Ordering::Relaxed);
+        self.driver.settlement_rows_per_band.store(
+            config.hydrology_settlement_rows_per_band.max(4) as usize,
+            Ordering::Relaxed,
+        );
+    }
+
+    pub(crate) fn stop_and_wait(&self) {
+        self.driver.stream.request_stop();
+        self.driver.stream.set_camera_listener(None);
+        let mut schedule = self.driver.schedule.lock();
+        schedule.stopping = true;
+        while schedule.in_flight {
+            self.driver.idle_condvar.wait(&mut schedule);
+        }
+    }
+}
+
+impl Drop for HydrologyJobHandle {
+    fn drop(&mut self) {
+        self.stop_and_wait();
+    }
+}
+
+impl Drop for HydrologyJobPanicGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut schedule = self.driver.schedule.lock();
+        schedule.in_flight = false;
+        self.driver.idle_condvar.notify_all();
+    }
+}
+
+pub(crate) fn start_hydrology_stream(
     stream: Arc<HydrologyStream>,
     terrain: GeneratedTerrain,
     window_reach: i32,
-) -> JoinHandle<()> {
-    thread::Builder::new()
-        .name("vox-hydrology".to_owned())
-        .spawn(move || {
-            lower_background_thread_priority();
-            vox_tracy::set_thread_name("vox-hydrology");
-            run_hydrology_stream(&stream, &terrain, window_reach);
-        })
-        .expect("Failed to spawn vox-hydrology thread")
+    job_system: Arc<JobSystem>,
+) -> HydrologyJobHandle {
+    let driver = Arc::new(HydrologyDriver {
+        stream: Arc::clone(&stream),
+        terrain: Arc::new(terrain),
+        job_system,
+        load_reach: window_reach + PREFETCH_COLUMNS,
+        retain_reach: window_reach + RETAIN_COLUMNS,
+        blocks: Mutex::new(HashMap::new()),
+        schedule: Mutex::new(HydrologyScheduleState {
+            in_flight: false,
+            stopping: false,
+        }),
+        idle_condvar: Condvar::new(),
+        step_delay_ms: AtomicU64::new(0),
+        settlement_rows_per_band: AtomicUsize::new(8),
+    });
+    let camera_driver: Weak<HydrologyDriver> = Arc::downgrade(&driver);
+    stream.set_camera_listener(Some(Arc::new(move || {
+        if let Some(driver) = camera_driver.upgrade() {
+            try_schedule_hydrology(&driver);
+        }
+    })));
+    try_schedule_hydrology(&driver);
+    HydrologyJobHandle { driver }
 }
 
+#[cfg(test)]
 pub(crate) fn build_carved_tiles(
     regions: &[[i32; 2]],
     terrain: &GeneratedTerrain,
 ) -> Vec<Arc<HydroTile>> {
-    let _zone = vox_tracy::zone_span("hydrology_carve_block");
-    let raw_tiles: Vec<Arc<HydroTile>> = thread::scope(|scope| {
-        let builders: Vec<_> = regions
-            .chunks(BLOCK_REGIONS as usize)
-            .map(|row| {
-                scope.spawn(move || {
-                    lower_background_thread_priority();
-                    row.iter()
-                        .map(|&region| {
-                            Arc::new(build_hydro_tile_with_sampler(
-                                region,
-                                terrain.sea_level,
-                                GENERATED_WATER_ID,
-                                TILE_REVISION,
-                                &terrain.sample_height,
-                            ))
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        builders
-            .into_iter()
-            .flat_map(|builder| builder.join().expect("hydrology tile builder panicked"))
-            .collect()
-    });
-    terrace_river_beds(&raw_tiles, terrain.sea_level, &terrain.sample_height)
+    build_carved_tiles_with_jobs(regions, terrain, None)
 }
 
+pub(crate) fn build_carved_tiles_with_jobs(
+    regions: &[[i32; 2]],
+    terrain: &GeneratedTerrain,
+    job_system: Option<&JobSystem>,
+) -> Vec<Arc<HydroTile>> {
+    let _zone = vox_tracy::zone_span("hydrology_carve_block");
+    let raw_tiles: Vec<Arc<HydroTile>> = if let Some(job_system) = job_system {
+        job_system.parallel_map(JobPriority::Background, regions, 1, |&region| {
+            Arc::new(build_hydro_tile_with_sampler(
+                region,
+                terrain.sea_level,
+                GENERATED_WATER_ID,
+                TILE_REVISION,
+                &terrain.sample_height,
+            ))
+        })
+    } else {
+        regions
+            .iter()
+            .map(|&region| {
+                Arc::new(build_hydro_tile_with_sampler(
+                    region,
+                    terrain.sea_level,
+                    GENERATED_WATER_ID,
+                    TILE_REVISION,
+                    &terrain.sample_height,
+                ))
+            })
+            .collect()
+    };
+    terrace_river_beds_with_jobs(
+        &raw_tiles,
+        terrain.sea_level,
+        &terrain.sample_height,
+        job_system,
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn settle_carved_tiles(
     tiles: &[Arc<HydroTile>],
     terrain: &GeneratedTerrain,
 ) -> Vec<Arc<SettledWaterTile>> {
+    settle_carved_tiles_with_jobs(tiles, terrain, None, 8)
+}
+
+pub(crate) fn settle_carved_tiles_with_jobs(
+    tiles: &[Arc<HydroTile>],
+    terrain: &GeneratedTerrain,
+    job_system: Option<&JobSystem>,
+    rows_per_band: usize,
+) -> Vec<Arc<SettledWaterTile>> {
     let _zone = vox_tracy::zone_span("water_settlement");
-    settle_generated_water(tiles, terrain.sea_level, &terrain.sample_height)
+    settle_generated_water_with_jobs(
+        tiles,
+        terrain.sea_level,
+        &terrain.sample_height,
+        job_system,
+        rows_per_band,
+    )
 }
 
 pub(crate) fn lower_background_thread_priority() {
@@ -190,16 +329,56 @@ pub(crate) fn lower_background_thread_priority() {
     }
 }
 
-fn run_hydrology_stream(stream: &HydrologyStream, terrain: &GeneratedTerrain, window_reach: i32) {
-    let load_reach = window_reach + PREFETCH_COLUMNS;
-    let retain_reach = window_reach + RETAIN_COLUMNS;
-    let mut blocks: HashMap<Block, BlockWater> = HashMap::new();
-    while let Some((camera, step)) = wait_for_step(stream, &blocks, load_reach) {
-        blocks.retain(|&block, _| block_distance(block, camera) <= retain_reach);
+fn try_schedule_hydrology(driver: &Arc<HydrologyDriver>) {
+    let next = {
+        let mut schedule = driver.schedule.lock();
+        if schedule.stopping || schedule.in_flight || driver.stream.is_stopping() {
+            None
+        } else if let Some(camera) = *driver.stream.camera_columns.lock() {
+            let step = next_step(&driver.blocks.lock(), camera, driver.load_reach);
+            if let Some(step) = step {
+                schedule.in_flight = true;
+                Some((camera, step))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    let Some((camera, step)) = next else {
+        return;
+    };
+    let worker_driver = Arc::clone(driver);
+    let submitted = driver
+        .job_system
+        .submit(JobPriority::Background, move || {
+            run_hydrology_step(worker_driver, camera, step);
+        });
+    if !submitted {
+        let mut schedule = driver.schedule.lock();
+        schedule.in_flight = false;
+        driver.idle_condvar.notify_all();
+    }
+}
+
+fn run_hydrology_step(driver: Arc<HydrologyDriver>, camera: [i32; 2], step: BlockStep) {
+    let _zone = vox_tracy::zone_span("job_hydrology_step");
+    let mut panic_guard = HydrologyJobPanicGuard {
+        driver: Arc::clone(&driver),
+        armed: true,
+    };
+    if !driver.stream.is_stopping() {
         let start = Instant::now();
-        let (block, stage) = match step {
+        let (block, stage, block_count) = match step {
             BlockStep::Carve(block) => {
-                let hydro_tiles = build_carved_tiles(&block_regions(block), terrain);
+                let hydro_tiles = build_carved_tiles_with_jobs(
+                    &block_regions(block),
+                    &driver.terrain,
+                    Some(&driver.job_system),
+                );
+                let mut blocks = driver.blocks.lock();
+                blocks.retain(|&known, _| block_distance(known, camera) <= driver.retain_reach);
                 blocks.insert(
                     block,
                     BlockWater {
@@ -207,45 +386,96 @@ fn run_hydrology_stream(stream: &HydrologyStream, terrain: &GeneratedTerrain, wi
                         settled_tiles: None,
                     },
                 );
-                (block, "terreno")
+                if !driver.stream.is_stopping() {
+                    driver.stream.publish(&blocks);
+                }
+                (block, "terreno", blocks.len())
             }
             BlockStep::Settle(block) => {
-                if let Some(water) = blocks.get_mut(&block) {
-                    water.settled_tiles = Some(settle_carved_tiles(&water.hydro_tiles, terrain));
+                let hydro_tiles = driver
+                    .blocks
+                    .lock()
+                    .get(&block)
+                    .map(|water| water.hydro_tiles.clone());
+                let rows_per_band = driver.settlement_rows_per_band.load(Ordering::Relaxed);
+                let settled_tiles = hydro_tiles.map(|tiles| {
+                    settle_carved_tiles_with_jobs(
+                        &tiles,
+                        &driver.terrain,
+                        Some(&driver.job_system),
+                        rows_per_band,
+                    )
+                });
+                let mut blocks = driver.blocks.lock();
+                blocks.retain(|&known, _| block_distance(known, camera) <= driver.retain_reach);
+                if let (Some(water), Some(settled_tiles)) = (blocks.get_mut(&block), settled_tiles) {
+                    water.settled_tiles = Some(settled_tiles);
                 }
-                (block, "agua")
+                if !driver.stream.is_stopping() {
+                    driver.stream.publish(&blocks);
+                }
+                (block, "agua", blocks.len())
             }
         };
-        if stream.stop_requested.load(Ordering::Acquire) {
-            break;
+        if !driver.stream.is_stopping() {
+            info!(
+                "Hidrologia: {} do bloco {:?} em {} ms ({} blocos na memoria)",
+                stage,
+                block,
+                start.elapsed().as_millis(),
+                block_count
+            );
         }
-        stream.publish(&blocks);
-        info!(
-            "Hidrologia: {} do bloco {:?} em {} ms ({} blocos na memoria)",
-            stage,
-            block,
-            start.elapsed().as_millis(),
-            blocks.len()
-        );
     }
-}
-
-fn wait_for_step(
-    stream: &HydrologyStream,
-    blocks: &HashMap<Block, BlockWater>,
-    load_reach: i32,
-) -> Option<([i32; 2], BlockStep)> {
-    let mut camera_guard = stream.camera_columns.lock();
-    loop {
-        if stream.stop_requested.load(Ordering::Acquire) {
-            return None;
+    let follow_up = {
+        let mut schedule = driver.schedule.lock();
+        if schedule.stopping || driver.stream.is_stopping() {
+            schedule.in_flight = false;
+            driver.idle_condvar.notify_all();
+            panic_guard.armed = false;
+            None
+        } else if let Some(next_camera) = *driver.stream.camera_columns.lock() {
+            if let Some(next_step) =
+                next_step(&driver.blocks.lock(), next_camera, driver.load_reach)
+            {
+                panic_guard.armed = false;
+                Some((next_camera, next_step))
+            } else {
+                schedule.in_flight = false;
+                driver.idle_condvar.notify_all();
+                panic_guard.armed = false;
+                None
+            }
+        } else {
+            schedule.in_flight = false;
+            driver.idle_condvar.notify_all();
+            panic_guard.armed = false;
+            None
         }
-        if let Some(camera) = *camera_guard
-            && let Some(step) = next_step(blocks, camera, load_reach)
-        {
-            return Some((camera, step));
+    };
+    if let Some((next_camera, next_step)) = follow_up {
+        let next_driver = Arc::clone(&driver);
+        let delay_ms = driver.step_delay_ms.load(Ordering::Relaxed);
+        let submitted = if delay_ms > 0 {
+            driver.job_system.submit_after(
+                Duration::from_millis(delay_ms),
+                JobPriority::Background,
+                move || {
+                    run_hydrology_step(next_driver, next_camera, next_step);
+                },
+            )
+        } else {
+            driver
+                .job_system
+                .submit(JobPriority::Background, move || {
+                    run_hydrology_step(next_driver, next_camera, next_step);
+                })
+        };
+        if !submitted {
+            let mut schedule = driver.schedule.lock();
+            schedule.in_flight = false;
+            driver.idle_condvar.notify_all();
         }
-        stream.wake_condvar.wait(&mut camera_guard);
     }
 }
 
@@ -305,6 +535,7 @@ fn block_regions(block: Block) -> Vec<[i32; 2]> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
     use std::time::Duration;
 
     use super::*;
@@ -482,15 +713,21 @@ mod tests {
             sea_level: SEA_LEVEL,
             sample_height: Box::new(|_, _| SEA_LEVEL + 1),
         };
-        let worker = spawn_hydrology_stream(Arc::clone(&stream), flat_terrain, 0);
+        let job_system = Arc::new(JobSystem::new(2));
+        let worker = start_hydrology_stream(
+            Arc::clone(&stream),
+            flat_terrain,
+            0,
+            Arc::clone(&job_system),
+        );
         stream.follow_camera([0, 0, 0]);
         let near = wait_for_revision(&stream, 2);
         assert!(near.hydro_tiles.contains_key(&[0, 0]));
         assert!(near.settled_water.tile([-2, 1]).is_some());
         stream.follow_camera([4096, 0, -4096]);
         let far = wait_for_revision(&stream, 4);
-        stream.request_stop();
-        worker.join().unwrap();
+        worker.stop_and_wait();
+        job_system.shutdown();
         assert!(!far.hydro_tiles.contains_key(&[0, 0]));
         assert!(far.settled_water.tile([256, -256]).is_some());
     }

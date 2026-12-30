@@ -7,6 +7,7 @@ use tracing::info;
 use vox_vpack::{ColumnTileSample, NoiseGraphHeader, NoiseNodeOp};
 
 use crate::config::Config;
+use crate::job_system::JobSystem;
 use crate::slang_linker::WorldgenEntryPoint;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_gpu_pipelines::{create_composite_pipeline, init_pipelines_and_descriptors};
@@ -251,6 +252,7 @@ impl VoxelGpu {
         assets: &VoxelAssets,
         swapchain_format: vk::Format,
         shader_dir: &Path,
+        job_system: &JobSystem,
     ) -> Result<Self, VoxelGpuError> {
         info!("Inicializando recursos GPU do voxel engine");
 
@@ -995,6 +997,7 @@ impl VoxelGpu {
             shader_dir,
             &linked_worldgen,
             &mut voxel_gpu,
+            job_system,
         )?;
         #[cfg(debug_assertions)]
         {

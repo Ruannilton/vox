@@ -9,6 +9,7 @@ use vox_engine::config::Config;
 #[cfg(debug_assertions)]
 use vox_engine::debug::journal::vram_capture::VramCapture;
 use vox_engine::gpu_crash_dump::GpuCrashDump;
+use vox_engine::job_system::JobSystem;
 use vox_engine::render_graph_bridge::RenderTargets;
 use vox_engine::telemetry::Telemetry;
 use vox_engine::voxel_assets::VoxelAssets;
@@ -70,6 +71,7 @@ pub(crate) struct EngineState {
     pub(crate) atmosphere: WorldAtmosphere,
     pub(crate) telemetry: Telemetry,
     pub(crate) gpu_crash_dump: GpuCrashDump,
+    pub(crate) job_system: Arc<JobSystem>,
     pub(crate) voxel_engine: VoxelEngine,
     pub(crate) render_targets: RenderTargets,
     pub(crate) transient_pool: TransientResourcePool,
@@ -111,6 +113,8 @@ impl EngineState {
             loaded_world.apply_seed(&mut voxel_assets.biomes.globals);
         }
 
+        let job_system = Arc::new(JobSystem::default_for_machine());
+
         let voxel_gpu = Self::init_voxel_gpu(
             &gpu,
             &vox_app.config,
@@ -118,6 +122,7 @@ impl EngineState {
             swapchain.format,
             event_loop,
             &voxel_assets,
+            &job_system,
         )?;
 
         voxel_assets.release_upload_staging();
@@ -168,6 +173,7 @@ impl EngineState {
             &vox_app.shader_dir,
             &vox_app.config,
             &voxel_assets,
+            Arc::clone(&job_system),
             event_loop,
         )?;
 
@@ -220,6 +226,7 @@ impl EngineState {
             &vox_app.config,
             &voxel_assets,
             has_saved_world,
+            Arc::clone(&job_system),
         );
 
         #[cfg(debug_assertions)]
@@ -244,6 +251,7 @@ impl EngineState {
             atmosphere,
             telemetry,
             gpu_crash_dump,
+            job_system,
             voxel_engine,
             render_targets,
             transient_pool,
@@ -371,8 +379,16 @@ impl EngineState {
         swapchain_format: Format,
         event_loop: &ActiveEventLoop,
         assets: &VoxelAssets,
+        job_system: &JobSystem,
     ) -> Result<VoxelGpu, EngineInitError> {
-        let voxel_gpu = match VoxelGpu::create(gpu, config, assets, swapchain_format, shader_dir) {
+        let voxel_gpu = match VoxelGpu::create(
+            gpu,
+            config,
+            assets,
+            swapchain_format,
+            shader_dir,
+            job_system,
+        ) {
             Ok(voxel_gpu) => voxel_gpu,
             Err(err) => {
                 error!("Falha ao inicializar VoxelGpu: {}", err);
@@ -521,9 +537,10 @@ impl EngineState {
         shader_dir: &Path,
         config: &Config,
         assets: &VoxelAssets,
+        job_system: Arc<JobSystem>,
         event_loop: &ActiveEventLoop,
     ) -> Result<WorldAtmosphere, EngineInitError> {
-        match WorldAtmosphere::create(gpu, shader_dir, config, assets) {
+        match WorldAtmosphere::create(gpu, shader_dir, config, assets, job_system) {
             Ok(atmosphere) => Ok(atmosphere),
             Err(source) => {
                 error!("Falha ao inicializar WorldAtmosphere: {}", source);
@@ -628,8 +645,16 @@ impl EngineState {
         config: &Config,
         assets: &VoxelAssets,
         has_saved_world: bool,
+        job_system: Arc<JobSystem>,
     ) -> VoxelEngine {
-        VoxelEngine::start(Arc::clone(gpu), voxel_gpu, config, assets, has_saved_world)
+        VoxelEngine::start(
+            Arc::clone(gpu),
+            voxel_gpu,
+            config,
+            assets,
+            has_saved_world,
+            job_system,
+        )
     }
 
     fn init_world_session(

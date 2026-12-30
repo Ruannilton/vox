@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, ResMut, World};
@@ -94,16 +95,6 @@ pub(crate) fn evaluate_neighbor_support_collapse(
     if !has_support {
         return;
     }
-    let Some(mirror_handle) = world.get_resource::<MirrorHandle>().cloned() else {
-        return;
-    };
-    let Some(catalog) = world.get_resource::<WorldConditionCatalog>().cloned() else {
-        return;
-    };
-    let block_tags = world
-        .get_resource::<BlockTagLookup>()
-        .map(|lookup| lookup.0.clone())
-        .unwrap_or_default();
     if let Some(tracker) = world.get_resource::<NeighborCascadeTracker>()
         && tracker.depth_this_tick >= MAX_NEIGHBOR_CASCADE_DEPTH
     {
@@ -113,6 +104,16 @@ pub(crate) fn evaluate_neighbor_support_collapse(
     let _zone = vox_tracy::zone_span("neighbor_support_check");
     let mut collapses = Vec::new();
     {
+        let Some(mirror_handle) = world.get_resource::<MirrorHandle>() else {
+            return;
+        };
+        let Some(catalog) = world.get_resource::<WorldConditionCatalog>() else {
+            return;
+        };
+        let empty_tags = HashMap::new();
+        let block_tags = world
+            .get_resource::<BlockTagLookup>()
+            .map_or(&empty_tags, |lookup| lookup.0.as_ref());
         let mirror = mirror_handle.0.read();
         for offset in NEIGHBOR_OFFSETS {
             let neighbor = [
@@ -127,7 +128,7 @@ pub(crate) fn evaluate_neighbor_support_collapse(
             if block_id == 0 {
                 continue;
             }
-            if let Some(action) = catalog.check_support(block_id, neighbor, &mirror, &block_tags) {
+            if let Some(action) = catalog.check_support(block_id, neighbor, &mirror, block_tags) {
                 let replacement = match action {
                     SupportLostAction::Break => 0,
                     SupportLostAction::Replace(id) => id,

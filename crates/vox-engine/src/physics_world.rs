@@ -1,15 +1,16 @@
-use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::thread::{self, JoinHandle};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
 
 use bevy_ecs::prelude::*;
 use glam::Vec3;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::prelude::*;
 
 use crate::ecs::{FixedTimeAccumulator, PreviousTransform, Transform};
+use crate::job_system::{JobPriority, JobSystem};
 use crate::physics_math::{
     ivec3_to_rapier, pose_to_translation, rapier_to_vec3, translation_to_pose, vec3_to_rapier,
 };
@@ -113,61 +114,35 @@ struct VoxelColliderEntry {
     collider_handle: Option<ColliderHandle>,
 }
 
-struct VoxelColliderBuildRequest {
-    coord: ChunkCoordinate,
-    edit_seq: u32,
-    solid_bits: Box<[u32; 1024]>,
-}
-
 struct VoxelColliderBuildResult {
     coord: ChunkCoordinate,
     edit_seq: u32,
     collider: Option<Collider>,
 }
 
-struct VoxelColliderBuilderWorker {
-    request_sender: Option<SyncSender<VoxelColliderBuildRequest>>,
-    result_receiver: Mutex<Receiver<VoxelColliderBuildResult>>,
-    thread_handle: Option<JoinHandle<()>>,
+#[derive(Default)]
+struct ColliderJobQueue {
+    state: Mutex<ColliderJobState>,
+    idle: Condvar,
 }
 
-impl VoxelColliderBuilderWorker {
-    fn spawn() -> Self {
-        let (request_sender, request_receiver) = mpsc::sync_channel::<VoxelColliderBuildRequest>(64);
-        let (result_sender, result_receiver) = mpsc::channel::<VoxelColliderBuildResult>();
-        let thread_handle = thread::Builder::new()
-            .name("vox-rapier-build".to_owned())
-            .spawn(move || {
-                crate::voxel_hydrology_stream::lower_background_thread_priority();
-                vox_tracy::set_thread_name("vox-rapier-build");
-                while let Ok(request) = request_receiver.recv() {
-                    let collider = build_voxel_collider_from_bits(request.coord, &request.solid_bits);
-                    if result_sender
-                        .send(VoxelColliderBuildResult {
-                            coord: request.coord,
-                            edit_seq: request.edit_seq,
-                            collider,
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .expect("Failed to spawn vox-rapier-build thread");
-        Self {
-            request_sender: Some(request_sender),
-            result_receiver: Mutex::new(result_receiver),
-            thread_handle: Some(thread_handle),
-        }
-    }
+#[derive(Default)]
+struct ColliderJobState {
+    completed: VecDeque<VoxelColliderBuildResult>,
+    in_flight_jobs: usize,
+    stopping: bool,
 }
 
-impl Drop for VoxelColliderBuilderWorker {
+struct ColliderJobGuard {
+    queue: Arc<ColliderJobQueue>,
+}
+
+impl Drop for ColliderJobGuard {
     fn drop(&mut self) {
-        self.request_sender.take();
-        if let Some(handle) = self.thread_handle.take() {
-            let _ = handle.join();
+        let mut state = self.queue.state.lock();
+        state.in_flight_jobs = state.in_flight_jobs.saturating_sub(1);
+        if state.in_flight_jobs == 0 {
+            self.queue.idle.notify_all();
         }
     }
 }
@@ -176,8 +151,15 @@ impl Drop for VoxelColliderBuilderWorker {
 pub struct VoxelColliderCache {
     entries: HashMap<ChunkCoordinate, VoxelColliderEntry>,
     in_flight: HashMap<ChunkCoordinate, u32>,
-    worker: Option<VoxelColliderBuilderWorker>,
+    job_system: Option<Arc<JobSystem>>,
+    jobs: Arc<ColliderJobQueue>,
     pub last_rebuild_microseconds: u64,
+}
+
+impl Drop for VoxelColliderCache {
+    fn drop(&mut self) {
+        self.shutdown_jobs();
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -736,6 +718,24 @@ impl VoxelColliderCache {
         rebuilt_count
     }
 
+    pub(crate) fn configure_job_system(&mut self, job_system: Arc<JobSystem>) {
+        let mut state = self.jobs.state.lock();
+        state.stopping = false;
+        drop(state);
+        self.job_system = Some(job_system);
+    }
+
+    pub(crate) fn shutdown_jobs(&mut self) {
+        let mut state = self.jobs.state.lock();
+        state.stopping = true;
+        while state.in_flight_jobs > 0 {
+            self.jobs.idle.wait(&mut state);
+        }
+        state.completed.clear();
+        drop(state);
+        self.in_flight.clear();
+    }
+
     pub(crate) fn sync_from_mirror_async(
         &mut self,
         physics_world: &mut PhysicsWorld,
@@ -752,53 +752,43 @@ impl VoxelColliderCache {
         let retain_radius = max_radius_chunks + 1;
         let retain_radius_sq = (retain_radius as i64) * (retain_radius as i64);
 
-        if self.worker.is_none() {
-            self.worker = Some(VoxelColliderBuilderWorker::spawn());
-        }
-
         let mut applied_count = 0usize;
-        if let Some(worker) = self.worker.as_ref() {
-            let receiver = worker.result_receiver.lock();
-            while let Ok(result) = receiver.try_recv() {
-                if self
-                    .in_flight
-                    .get(&result.coord)
-                    .copied()
-                    == Some(result.edit_seq)
-                {
-                    self.in_flight.remove(&result.coord);
-                }
-                let page_matches = mirror
-                    .pages
-                    .get(&result.coord)
-                    .map(|&index| &mirror.pool[index])
-                    .is_some_and(|page| {
-                        page.state == MirrorPageState::Materialized
-                            && page.edit_seq == result.edit_seq
-                    });
-                if !page_matches || !is_within_any_focus(result.coord, focus_chunks, retain_radius_sq)
-                {
-                    continue;
-                }
-                if let Some(previous) = self.entries.remove(&result.coord)
-                    && let Some(handle) = previous.collider_handle
-                {
-                    physics_world.remove_collider(handle);
-                }
-                let collider_handle = result
-                    .collider
-                    .map(|collider| physics_world.collider_set.insert(collider));
-                self.entries.insert(
-                    result.coord,
-                    VoxelColliderEntry {
-                        last_edit_seq: result.edit_seq,
-                        collider_handle,
-                    },
-                );
-                applied_count += 1;
-                if start_time.elapsed().as_micros() as u64 >= apply_budget_microseconds {
-                    break;
-                }
+        loop {
+            let Some(result) = self.jobs.state.lock().completed.pop_front() else {
+                break;
+            };
+            if self.in_flight.get(&result.coord).copied() == Some(result.edit_seq) {
+                self.in_flight.remove(&result.coord);
+            }
+            let page_matches = mirror
+                .pages
+                .get(&result.coord)
+                .map(|&index| &mirror.pool[index])
+                .is_some_and(|page| {
+                    page.state == MirrorPageState::Materialized
+                        && page.edit_seq == result.edit_seq
+                });
+            if !page_matches || !is_within_any_focus(result.coord, focus_chunks, retain_radius_sq) {
+                continue;
+            }
+            if let Some(previous) = self.entries.remove(&result.coord)
+                && let Some(handle) = previous.collider_handle
+            {
+                physics_world.remove_collider(handle);
+            }
+            let collider_handle = result
+                .collider
+                .map(|collider| physics_world.collider_set.insert(collider));
+            self.entries.insert(
+                result.coord,
+                VoxelColliderEntry {
+                    last_edit_seq: result.edit_seq,
+                    collider_handle,
+                },
+            );
+            applied_count += 1;
+            if start_time.elapsed().as_micros() as u64 >= apply_budget_microseconds {
+                break;
             }
         }
 
@@ -850,7 +840,7 @@ impl VoxelColliderCache {
         }
 
         dirty_candidates.sort_unstable_by_key(|(dist_sq, _, _)| *dist_sq);
-        let dispatch_limit = dispatch_budget.max(1);
+        let dispatch_limit = dispatch_budget;
         let mut dispatched_count = 0usize;
         let mut built_immediate = false;
 
@@ -881,18 +871,57 @@ impl VoxelColliderCache {
                 continue;
             };
             let page = &mirror.pool[page_index];
-            if let Some(sender) = self
-                .worker
-                .as_ref()
-                .and_then(|worker| worker.request_sender.as_ref())
-                && sender
-                    .try_send(VoxelColliderBuildRequest {
+            let solid_bits = page.solid.clone();
+            if let Some(job_system) = self.job_system.as_ref() {
+                let accepted = {
+                    let mut state = self.jobs.state.lock();
+                    if state.stopping {
+                        false
+                    } else {
+                        state.in_flight_jobs += 1;
+                        true
+                    }
+                };
+                if !accepted {
+                    break;
+                }
+                let queue = Arc::clone(&self.jobs);
+                let submitted = job_system.submit(JobPriority::Interactive, move || {
+                    let _zone = vox_tracy::zone_span("job_build_voxel_collider");
+                    let _guard = ColliderJobGuard {
+                        queue: Arc::clone(&queue),
+                    };
+                    let collider = build_voxel_collider_from_bits(coord, &solid_bits);
+                    let mut state = queue.state.lock();
+                    if !state.stopping {
+                        state.completed.push_back(VoxelColliderBuildResult {
+                            coord,
+                            edit_seq,
+                            collider,
+                        });
+                    }
+                });
+                if submitted {
+                    self.in_flight.insert(coord, edit_seq);
+                    dispatched_count += 1;
+                } else {
+                    let mut state = self.jobs.state.lock();
+                    state.in_flight_jobs = state.in_flight_jobs.saturating_sub(1);
+                    if state.in_flight_jobs == 0 {
+                        self.jobs.idle.notify_all();
+                    }
+                }
+            } else {
+                let collider = build_voxel_collider_from_bits(coord, &solid_bits);
+                self.jobs
+                    .state
+                    .lock()
+                    .completed
+                    .push_back(VoxelColliderBuildResult {
                         coord,
                         edit_seq,
-                        solid_bits: page.solid.clone(),
-                    })
-                    .is_ok()
-            {
+                        collider,
+                    });
                 self.in_flight.insert(coord, edit_seq);
                 dispatched_count += 1;
             }

@@ -38,7 +38,7 @@ use crate::tick_schedule::SimulationClock;
 use crate::voxel_edit::{EditChunkTarget, EditManager, UnconfirmedEdit, voxel_chunk_and_index};
 use crate::voxel_engine::{GenerationTask, StructureInstanceRef, WorldLifecycleEvent};
 use crate::voxel_fluid::FluidManager;
-use crate::voxel_fluid_worker::{FluidBridge, spawn_fluid_worker};
+use crate::voxel_fluid_worker::{FluidBridge, start_fluid_simulation};
 use crate::voxel_mirror::MirrorManager;
 use crate::voxel_multiblock::{
     MultiblockAssetsView, MultiblockRegistry, STRUCTURE_HANDLER_INVALID, SpawnedStructure,
@@ -1344,7 +1344,7 @@ fn save_fluids_round_trip_through_the_fluid_thread() {
     let expected = filled_fluid().capture_chunks(|_, _| false);
     let bridge = Arc::new(FluidBridge::new());
     let job_system = Arc::new(JobSystem::new(2));
-    let worker = spawn_fluid_worker(
+    let worker = start_fluid_simulation(
         Arc::clone(&bridge),
         Arc::new(parking_lot::RwLock::new(MirrorManager::new(4, 2))),
         0,
@@ -1366,8 +1366,7 @@ fn save_fluids_round_trip_through_the_fluid_thread() {
     let captured = bridge
         .request_capture()
         .recv_timeout(Duration::from_secs(10));
-    bridge.request_stop();
-    worker.join().unwrap();
+    worker.stop_and_wait();
     job_system.shutdown();
     assert_eq!(captured.unwrap(), expected);
 }

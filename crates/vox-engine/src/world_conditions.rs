@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bevy_ecs::prelude::Resource;
 use serde_json::Value;
@@ -111,19 +112,25 @@ impl Default for CompiledBlockRules {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
-pub struct WorldConditionCatalog {
+#[derive(Clone, Debug, Default)]
+struct CompiledConditionData {
     conditions: Vec<WorldCondition>,
     block_rules_by_id: Vec<Option<CompiledBlockRules>>,
     has_support_rules: bool,
+}
+
+#[derive(Resource, Clone, Debug, Default)]
+pub struct WorldConditionCatalog {
+    data: Arc<CompiledConditionData>,
     current_day_fraction: f32,
-    provenance_snapshot: Option<std::sync::Arc<parking_lot::RwLock<crate::block_provenance::BlockProvenanceSnapshot>>>,
+    provenance_snapshot:
+        Option<Arc<parking_lot::RwLock<crate::block_provenance::BlockProvenanceSnapshot>>>,
 }
 
 impl WorldConditionCatalog {
     pub fn from_assets(assets: &VoxelAssets) -> Self {
         let mut catalog = Self::default();
-        catalog
+        Arc::make_mut(&mut catalog.data)
             .block_rules_by_id
             .resize(assets.registry.len().max(1), None);
 
@@ -156,7 +163,7 @@ impl WorldConditionCatalog {
                     && let Some(cond) = parse_world_condition_json(cond_val, &block_names)
                 {
                     compiled.support_condition_id = Some(catalog.register_condition(cond));
-                    catalog.has_support_rules = true;
+                    Arc::make_mut(&mut catalog.data).has_support_rules = true;
                 }
                 if let Some(action_str) = support_obj.get("on_lost").and_then(Value::as_str) {
                     if action_str == "break" {
@@ -209,34 +216,37 @@ impl WorldConditionCatalog {
                 compiled.random_tickers = tickers_arr.clone();
             }
             let idx = block_id as usize;
-            if idx >= catalog.block_rules_by_id.len() {
-                catalog.block_rules_by_id.resize(idx + 1, None);
+            let data = Arc::make_mut(&mut catalog.data);
+            if idx >= data.block_rules_by_id.len() {
+                data.block_rules_by_id.resize(idx + 1, None);
             }
-            catalog.block_rules_by_id[idx] = Some(compiled);
+            data.block_rules_by_id[idx] = Some(compiled);
         }
 
         catalog
     }
 
     pub fn register_condition(&mut self, condition: WorldCondition) -> u32 {
-        let id = self.conditions.len() as u32;
-        self.conditions.push(condition);
+        let data = Arc::make_mut(&mut self.data);
+        let id = data.conditions.len() as u32;
+        data.conditions.push(condition);
         id
     }
 
     pub fn set_block_rules(&mut self, block_id: u32, rules: CompiledBlockRules) {
+        let data = Arc::make_mut(&mut self.data);
         if rules.support_condition_id.is_some() {
-            self.has_support_rules = true;
+            data.has_support_rules = true;
         }
         let idx = block_id as usize;
-        if idx >= self.block_rules_by_id.len() {
-            self.block_rules_by_id.resize(idx + 1, None);
+        if idx >= data.block_rules_by_id.len() {
+            data.block_rules_by_id.resize(idx + 1, None);
         }
-        self.block_rules_by_id[idx] = Some(rules);
+        data.block_rules_by_id[idx] = Some(rules);
     }
 
     pub fn block_rules(&self, block_id: u32) -> Option<&CompiledBlockRules> {
-        self.block_rules_by_id.get(block_id as usize)?.as_ref()
+        self.data.block_rules_by_id.get(block_id as usize)?.as_ref()
     }
 
     pub fn blast_resistance(&self, block_id: u32) -> f32 {
@@ -246,11 +256,11 @@ impl WorldConditionCatalog {
     }
 
     pub fn has_any_support_rules(&self) -> bool {
-        self.has_support_rules
+        self.data.has_support_rules
     }
 
     pub fn block_rules_slice(&self) -> &[Option<CompiledBlockRules>] {
-        &self.block_rules_by_id
+        &self.data.block_rules_by_id
     }
 
     pub fn set_day_fraction(&mut self, day_fraction: f32) {
@@ -259,7 +269,7 @@ impl WorldConditionCatalog {
 
     pub fn set_provenance_snapshot(
         &mut self,
-        snapshot: std::sync::Arc<parking_lot::RwLock<crate::block_provenance::BlockProvenanceSnapshot>>,
+        snapshot: Arc<parking_lot::RwLock<crate::block_provenance::BlockProvenanceSnapshot>>,
     ) {
         self.provenance_snapshot = Some(snapshot);
     }
@@ -273,7 +283,7 @@ impl WorldConditionCatalog {
         day_fraction: f32,
     ) -> bool {
         let _zone = vox_tracy::zone_span("world_condition_eval");
-        let Some(condition) = self.conditions.get(condition_id as usize) else {
+        let Some(condition) = self.data.conditions.get(condition_id as usize) else {
             return false;
         };
         eval_condition_node(
@@ -742,5 +752,30 @@ mod tests {
         assert!(catalog.evaluate_with_time(wrap_id, [0, 0, 0], &mirror, &block_tags, 0.25));
         assert!(!catalog.evaluate_with_time(wrap_id, [0, 0, 0], &mirror, &block_tags, 0.50));
         assert!(!catalog.evaluate_with_time(wrap_id, [0, 0, 0], &mirror, &block_tags, 0.74));
+    }
+
+    #[test]
+    fn catalog_clone_shares_compiled_data_until_mutated() {
+        let mut original = WorldConditionCatalog::default();
+        original.set_block_rules(
+            5,
+            CompiledBlockRules {
+                blast_resistance: 3.5,
+                ..Default::default()
+            },
+        );
+        let mut cloned = original.clone();
+        assert!(Arc::ptr_eq(&original.data, &cloned.data));
+
+        cloned.set_block_rules(
+            5,
+            CompiledBlockRules {
+                blast_resistance: 9.0,
+                ..Default::default()
+            },
+        );
+        assert!(!Arc::ptr_eq(&original.data, &cloned.data));
+        assert_eq!(original.blast_resistance(5), 3.5);
+        assert_eq!(cloned.blast_resistance(5), 9.0);
     }
 }

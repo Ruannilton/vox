@@ -3231,7 +3231,8 @@ mod tests {
         assets.can_use_cpu_worldgen_parity = true;
         let streamed = Mutex::new(MultiblockRegistry::new(assets));
         let (wake_sender, wake_receiver) = std::sync::mpsc::channel();
-        let mut stream = LargeAreaStream::spawn(move || {
+        let job_system = Arc::new(crate::job_system::JobSystem::new(2));
+        let mut stream = LargeAreaStream::spawn(Arc::clone(&job_system), move || {
             let _ = wake_sender.send(());
         });
         while !chunks
@@ -3245,6 +3246,8 @@ mod tests {
                 .expect("area pronta");
             stream.collect(&streamed);
         }
+        drop(stream);
+        job_system.shutdown();
         assert!(streamed.lock().missing_large_areas(&chunks).is_empty());
 
         let mut assets = large_area_assets(0);
