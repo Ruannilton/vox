@@ -1507,11 +1507,12 @@ impl EcsWorld {
             .map(|controller| controller.body_min.to_array())
             .unwrap_or([0.0; 3]);
         let player_entity_bits = self.player_entity.map_or(0, Entity::to_bits);
-        let conditions_snapshot = self
-            .world
-            .get_resource::<crate::world_conditions::WorldConditionCatalog>()
-            .cloned()
-            .unwrap_or_default();
+        let conditions_snapshot = (!pending.mouse_press_requests.is_empty()).then(|| {
+            self.world
+                .get_resource::<crate::world_conditions::WorldConditionCatalog>()
+                .cloned()
+                .unwrap_or_default()
+        });
         let block_tags_snapshot = self
             .world
             .get_resource::<BlockTagLookup>()
@@ -1561,29 +1562,31 @@ impl EcsWorld {
                     .manager
                     .cycle_selected_block(assets, pending.cycle_block_delta);
             }
-            for button in pending.mouse_press_requests {
-                gameplay_state.manager.mouse_press_at_body_with_rules(
-                    voxel_engine,
-                    assets,
-                    button,
-                    player_body_min,
-                    PLAYER_SIZE,
-                    player_entity_bits,
-                    &conditions_snapshot,
-                    &block_tags_snapshot,
-                    |event| {
-                        wasm_manager
-                            .as_ref()
-                            .map(|mgr| mgr.eval_before_block_place(event))
-                            .unwrap_or_else(vox_mod_abi::EditGuardVerdict::allow)
-                    },
-                    |event| {
-                        wasm_manager
-                            .as_ref()
-                            .map(|mgr| mgr.eval_before_block_break(event))
-                            .unwrap_or_else(vox_mod_abi::EditGuardVerdict::allow)
-                    },
-                );
+            if let Some(ref conditions_snapshot) = conditions_snapshot {
+                for button in pending.mouse_press_requests {
+                    gameplay_state.manager.mouse_press_at_body_with_rules(
+                        voxel_engine,
+                        assets,
+                        button,
+                        player_body_min,
+                        PLAYER_SIZE,
+                        player_entity_bits,
+                        conditions_snapshot,
+                        &block_tags_snapshot,
+                        |event| {
+                            wasm_manager
+                                .as_ref()
+                                .map(|mgr| mgr.eval_before_block_place(event))
+                                .unwrap_or_else(vox_mod_abi::EditGuardVerdict::allow)
+                        },
+                        |event| {
+                            wasm_manager
+                                .as_ref()
+                                .map(|mgr| mgr.eval_before_block_break(event))
+                                .unwrap_or_else(vox_mod_abi::EditGuardVerdict::allow)
+                        },
+                    );
+                }
             }
             if let Some(mgr) = wasm_manager {
                 self.world.insert_resource(mgr);
