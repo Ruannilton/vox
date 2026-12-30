@@ -29,7 +29,7 @@ impl ApplicationHandler for VoxApp {
             return;
         }
 
-        let Ok(engine_state) = EngineState::new(self, event_loop) else {
+        let Ok(mut engine_state) = EngineState::new(self, event_loop) else {
             error!("Falha ao inicializar EngineState");
             self.record_failure();
             event_loop.exit();

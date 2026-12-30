@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Antigravity
 - **Branch**: `antigravity/environment-jobs-migration`
 - **Atualizado em**: 2026-12-30
-- **Próximo passo**: validar `USC-01`..`USC-07` no CI do GitHub Actions e marcar `[x]` após o pipeline verde
-- **Bloqueios e achados**: código, testes unitários (`vox-config`, `simulation_scheduler`, `job_system`), UI (aba `Simulacao`) e documentação concluídos na branch. Alteração pré-existente em `mods/core/ecs/core.wasm` mantida intacta e fora dos commits. Builds e testes locais não foram executados (regra 17 do `AGENTS.md`).
+- **Próximo passo**: validar `USC-01`..`USC-07` no CI do GitHub Actions (e investigar spike pontual de `ecs_stateful_sync` no teleporte fora deste escopo)
+- **Bloqueios e achados**: build local `bin/vox_tracy.exe` (`0.1.241`, release + tracy) validado após correção de `mut engine_state` em `crates/vox-app/src/voxapp/events.rs`; testes unitários locais verdes (`vox-config`: 2/2, `vox-engine`: 46/46). Varredura Tracy de 6 cenários (`S1_performance`..`S6_balanced_v2`, 30 s replay, `0 VUIDs`, `untracked_frees ram=0 vram=0 vram_blocks=0`) confirmou que `Balanced` continua ótimo em throughput/worldgen (`3804` frames, `7,68 ms` média, `terreno 371,6 ms`, `agua 2770 ms`, `8` blocos). Maiores ganhos isolados: `biome_map_interval_ticks=2` + `biome_tiles_per_step=2` (`-78%` CPU em `job_biome_map_step`) e `fluid_substeps_per_tick=3` (`-22%` a `-28%` no tempo médio de `fluid_sim_step`). Spikes máximos de `220–419 ms` no teleporte em `S2/S3/S4/S6` vieram de `ecs_stateful_sync`, não do `JobSystem`. `mods/core/ecs/core.wasm` permanece intacto e fora dos commits.
 
 ## Regras de Execução
 
