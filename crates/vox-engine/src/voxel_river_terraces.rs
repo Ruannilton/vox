@@ -7,6 +7,7 @@ use crate::voxel_hydrology::{
 };
 
 const TEXEL_COLUMNS: i32 = HYDRO_REGION_SIZE / HYDRO_TILE_RES as i32;
+const TERRACE_GROUND_BATCH_SIZE: usize = 64;
 const MIN_POOL_REACH: u32 = 2;
 const MAX_POOL_REACH: u32 = 12;
 const MAX_POOL_CUT: i32 = 2;
@@ -161,14 +162,10 @@ impl RiverGrid {
             .collect();
         let mut lowest_ground = vec![i32::MAX; self.samples.len()];
         if let Some(job_system) = job_system {
-            let batch_size = needed
-                .len()
-                .div_ceil(job_system.worker_count() * 2)
-                .max(1);
             let measured = job_system.parallel_map(
                 JobPriority::Background,
                 &needed,
-                batch_size,
+                TERRACE_GROUND_BATCH_SIZE,
                 |&index| (index, self.lowest_ground(index, sample_height)),
             );
             for (index, ground) in measured {

@@ -12,6 +12,7 @@ use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate};
 
 pub(crate) const SETTLED_LEVELS_PER_VOXEL: i32 = 64;
 const REGION_COLUMNS: usize = (HYDRO_REGION_SIZE * HYDRO_REGION_SIZE) as usize;
+const SETTLEMENT_ROWS_PER_BAND: usize = 8;
 const MIN_POOL_VOLUME: i64 = 2 * SETTLED_LEVELS_PER_VOXEL as i64;
 const MIN_FILM_LEVELS: i32 = SETTLED_LEVELS_PER_VOXEL / 16;
 const NO_COLUMN: u32 = u32::MAX;
@@ -202,10 +203,11 @@ impl SettlementDomain {
         let mut terrain_tops = vec![0i32; column_count];
         let mut generated_volumes = vec![0i64; column_count];
         let mut is_ocean = vec![false; column_count];
-        let band_count = job_system.map_or(1, |system| {
-            (system.worker_count() * 2).min(depth.max(1))
-        });
-        let rows_per_band = depth.div_ceil(band_count.max(1));
+        let rows_per_band = if job_system.is_some() {
+            SETTLEMENT_ROWS_PER_BAND.min(depth.max(1))
+        } else {
+            depth.max(1)
+        };
         let columns_per_band = rows_per_band * width;
         let mut row_bands: Vec<(usize, &mut [i32], &mut [i64], &mut [bool])> = terrain_tops
             .chunks_mut(columns_per_band)
