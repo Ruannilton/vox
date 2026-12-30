@@ -26,7 +26,6 @@ pub struct JobSystem {
     shared_state: Arc<SharedState>,
     workers: Mutex<Vec<JoinHandle<()>>>,
     worker_count: usize,
-    max_background_workers: usize,
 }
 
 struct SharedState {
@@ -34,6 +33,7 @@ struct SharedState {
     wake_signal: Condvar,
     interactive_queued: AtomicUsize,
     high_priority_queued: AtomicUsize,
+    background_worker_limit: AtomicUsize,
 }
 
 struct DelayedJob {
@@ -297,6 +297,7 @@ impl JobSystem {
             wake_signal: Condvar::new(),
             interactive_queued: AtomicUsize::new(0),
             high_priority_queued: AtomicUsize::new(0),
+            background_worker_limit: AtomicUsize::new(max_background_workers),
         });
         let mut workers = Vec::with_capacity(resolved_worker_count);
         for worker_index in 0..resolved_worker_count {
@@ -317,7 +318,6 @@ impl JobSystem {
             shared_state,
             workers: Mutex::new(workers),
             worker_count: resolved_worker_count,
-            max_background_workers,
         }
     }
 
@@ -334,7 +334,31 @@ impl JobSystem {
     }
 
     pub fn background_worker_limit(&self) -> usize {
-        self.max_background_workers
+        self.shared_state
+            .background_worker_limit
+            .load(Ordering::Acquire)
+    }
+
+    pub fn set_background_worker_limit(&self, configured_limit: u32) {
+        let resolved_limit = if configured_limit == 0 {
+            (self.worker_count / 2).max(1)
+        } else {
+            (configured_limit as usize).clamp(1, self.worker_count)
+        };
+        let wake_workers = {
+            let mut queues = self.shared_state.queues.lock();
+            let previous_limit = queues.max_background_workers;
+            queues.max_background_workers = resolved_limit;
+            self.shared_state
+                .background_worker_limit
+                .store(resolved_limit, Ordering::Release);
+            !queues.shutdown_requested
+                && resolved_limit > previous_limit
+                && !queues.background.is_empty()
+        };
+        if wake_workers {
+            self.shared_state.wake_signal.notify_all();
+        }
     }
 
     pub fn submit<F>(&self, priority: JobPriority, job: F) -> bool
@@ -411,7 +435,7 @@ impl JobSystem {
         }
         let _zone = vox_tracy::zone_span("job_dispatch");
         let max_helpers = if priority == JobPriority::Background {
-            self.max_background_workers.saturating_sub(1)
+            self.background_worker_limit().saturating_sub(1)
         } else {
             self.worker_count
         };
@@ -536,7 +560,7 @@ impl JobSystem {
         let _zone = vox_tracy::zone_span("job_dispatch");
         let item_count = items.len();
         let max_helpers = if priority == JobPriority::Background {
-            self.max_background_workers.saturating_sub(1)
+            self.background_worker_limit().saturating_sub(1)
         } else {
             self.worker_count
         };
@@ -1185,6 +1209,58 @@ mod tests {
             assert!(!result.timed_out(), "nested background job deadlocked");
         }
         drop(finished);
+        job_system.shutdown();
+    }
+
+    #[test]
+    fn set_background_worker_limit_updates_live_and_wakes_queued_background() {
+        let job_system = JobSystem::new(4);
+        assert_eq!(job_system.background_worker_limit(), 2);
+        job_system.set_background_worker_limit(1);
+        assert_eq!(job_system.background_worker_limit(), 1);
+
+        let started = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        for _ in 0..2 {
+            let started_signal = Arc::clone(&started);
+            let release_signal = Arc::clone(&release);
+            assert!(job_system.submit(JobPriority::Background, move || {
+                {
+                    let mut count = started_signal.0.lock();
+                    *count += 1;
+                    started_signal.1.notify_all();
+                }
+                let mut open = release_signal.0.lock();
+                while !*open {
+                    release_signal.1.wait(&mut open);
+                }
+            }));
+        }
+
+        {
+            let mut count = started.0.lock();
+            while *count < 1 {
+                started.1.wait(&mut count);
+            }
+            let wait = started.1.wait_for(&mut count, Duration::from_millis(40));
+            assert!(wait.timed_out());
+            assert_eq!(*count, 1);
+        }
+
+        job_system.set_background_worker_limit(0);
+        assert_eq!(job_system.background_worker_limit(), 2);
+        {
+            let mut count = started.0.lock();
+            while *count < 2 {
+                let wait = started.1.wait_for(&mut count, Duration::from_secs(2));
+                assert!(!wait.timed_out());
+            }
+        }
+        {
+            let mut open = release.0.lock();
+            *open = true;
+            release.1.notify_all();
+        }
         job_system.shutdown();
     }
 }

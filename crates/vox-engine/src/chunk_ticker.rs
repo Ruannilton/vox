@@ -13,6 +13,7 @@ use vox_mod_abi::{
 use vox_save::region_of_chunk;
 
 use crate::ecs::{PlayerTag, Transform};
+use crate::simulation_scheduler::{ScheduledSystem, SimulationScheduler};
 use crate::spatial_index::SpatialEntityGrid;
 use crate::stateful_voxel::StructureInstance;
 use crate::tick_schedule::{
@@ -185,22 +186,38 @@ impl ChunkTickerRegistry {
         &self.tickers
     }
 
+    #[cfg(test)]
     fn take_due_tickers(
         &mut self,
         tick: u64,
         chunk_count: usize,
         visit_count: usize,
     ) -> Vec<(ChunkTickerDesc, usize)> {
+        self.take_due_tickers_with_interval(tick, chunk_count, visit_count, TICK_PERIOD_FAST)
+    }
+
+    fn take_due_tickers_with_interval(
+        &mut self,
+        tick: u64,
+        chunk_count: usize,
+        visit_count: usize,
+        run_interval_ticks: u64,
+    ) -> Vec<(ChunkTickerDesc, usize)> {
+        let effective_interval = run_interval_ticks.max(1);
         self.tickers
             .iter()
             .zip(self.ticker_cursors.iter_mut())
             .filter(|(desc, _)| {
-                period_elapsed_since_last_run(tick, u64::from(desc.period_ticks), TICK_PERIOD_FAST)
+                period_elapsed_since_last_run(
+                    tick,
+                    u64::from(desc.period_ticks),
+                    effective_interval,
+                )
             })
             .map(|(desc, cursor)| {
                 let start_cursor = *cursor % chunk_count;
                 *cursor = (start_cursor + visit_count) % chunk_count;
-                let run_interval = u64::from(desc.period_ticks).max(TICK_PERIOD_FAST);
+                let run_interval = u64::from(desc.period_ticks).max(effective_interval);
                 let revisit_ticks = run_interval * chunk_count as u64 / visit_count as u64;
                 let due_ticker = ChunkTickerDesc {
                     period_ticks: revisit_ticks as u32,
@@ -456,6 +473,7 @@ pub fn deterministic_sample_seed(
 
 pub(crate) fn chunk_ticker_step_system(
     clock: Res<SimulationClock>,
+    scheduler: Option<Res<SimulationScheduler>>,
     frame_ctx: Res<WasmFrameContext>,
     mirror_handle: Option<Res<MirrorHandle>>,
     spatial_grid: Option<Res<SpatialEntityGrid>>,
@@ -505,7 +523,15 @@ pub(crate) fn chunk_ticker_step_system(
         if !candidate_chunks.is_empty() {
             let chunk_count = candidate_chunks.len();
             let visit_count = chunk_count.min(MAX_TICKER_CHUNKS_PER_TICK);
-            let due_tickers = registry.take_due_tickers(tick, chunk_count, visit_count);
+            let run_interval = scheduler.as_ref().map_or(TICK_PERIOD_FAST, |scheduler| {
+                scheduler.period_ticks(ScheduledSystem::ChunkTickers)
+            });
+            let due_tickers = registry.take_due_tickers_with_interval(
+                tick,
+                chunk_count,
+                visit_count,
+                run_interval,
+            );
 
             let mut structures_by_chunk: HashMap<ChunkCoordinate, Vec<(bevy_ecs::prelude::Entity, StructureInstance)>> =
                 HashMap::new();

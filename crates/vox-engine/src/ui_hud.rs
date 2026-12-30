@@ -2,7 +2,15 @@ use tracing::info;
 
 use crate::config::{
     AoMode, CloudMode, Config, DirectLightMode, GiMode, GiQuality, LightingMode, ParticleMode,
-    RenderQualityPreset, ShadowMode, SurfaceCacheFilterMode,
+    RenderQualityPreset, SCHEDULER_BIOME_MAP_INTERVAL_TICKS_MAX,
+    SCHEDULER_BIOME_TILES_PER_STEP_MAX, SCHEDULER_CHUNK_TICKER_INTERVAL_TICKS_MAX,
+    SCHEDULER_COLLIDER_DISPATCH_BUDGET_MAX, SCHEDULER_COLLIDER_INTERVAL_TICKS_MAX,
+    SCHEDULER_FLUID_AUDIT_INTERVAL_TICKS_MAX, SCHEDULER_FLUID_INTERVAL_TICKS_MAX,
+    SCHEDULER_FLUID_SUBSTEPS_PER_TICK_MAX, SCHEDULER_HYDROLOGY_INTERVAL_TICKS_MAX,
+    SCHEDULER_HYDROLOGY_ROWS_PER_BAND_MAX, SCHEDULER_HYDROLOGY_ROWS_PER_BAND_MIN,
+    SCHEDULER_LARGE_AREAS_INTERVAL_TICKS_MAX, SCHEDULER_WIND_INTERVAL_TICKS_MAX,
+    SCHEDULER_WIND_PAGES_PER_TICK_MAX, SchedulerPreset, ShadowMode, SimulationSchedulerConfig,
+    SurfaceCacheFilterMode,
 };
 use crate::world_save::WorldSaveStatus;
 
@@ -79,8 +87,16 @@ pub struct UiMenuActions {
     pub day_fraction: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SettingsMenuTab {
+    #[default]
+    Graphics,
+    Simulation,
+}
+
 pub struct UiHudState {
     mode_active: bool,
+    menu_tab: SettingsMenuTab,
     selector_open: bool,
     selector_just_opened: bool,
     selector_tab: SelectorTab,
@@ -104,6 +120,7 @@ impl UiHudState {
     pub fn new() -> Self {
         Self {
             mode_active: false,
+            menu_tab: SettingsMenuTab::Graphics,
             selector_open: false,
             selector_just_opened: false,
             selector_tab: SelectorTab::Blocks,
@@ -583,10 +600,11 @@ impl UiHudState {
     }
 
     pub fn build_menu_window(
-        &self,
+        &mut self,
         egui_ctx: &egui::Context,
         config: &mut Config,
         day_fraction: f32,
+        job_worker_count: usize,
     ) -> UiMenuActions {
         let mut actions = UiMenuActions::default();
         if !self.mode_active {
@@ -597,6 +615,20 @@ impl UiHudState {
             .resizable(false)
             .collapsible(false)
             .show(egui_ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.menu_tab, SettingsMenuTab::Graphics, "Graficos");
+                    ui.selectable_value(
+                        &mut self.menu_tab,
+                        SettingsMenuTab::Simulation,
+                        "Simulacao",
+                    );
+                });
+                ui.separator();
+
+                if self.menu_tab == SettingsMenuTab::Simulation {
+                    draw_scheduler_settings(ui, &mut config.scheduler, job_worker_count);
+                    ui.separator();
+                } else {
                 let current_preset = config.detect_quality_preset();
                 let preset_label = match current_preset {
                     Some(RenderQualityPreset::Unlit) => "Unlit",
@@ -789,6 +821,7 @@ impl UiHudState {
                 });
 
                 ui.separator();
+                }
                 if ui.button("Salvar no vox.ini").clicked() {
                     actions.save_requested = true;
                 }
@@ -838,6 +871,173 @@ pub fn display_item_name(full_name: &str) -> &str {
     match full_name.split_once(':') {
         Some((_, suffix)) if !suffix.is_empty() => suffix,
         _ => full_name,
+    }
+}
+
+fn scheduler_preset_label(preset: SchedulerPreset) -> &'static str {
+    match preset {
+        SchedulerPreset::Performance => "Performance",
+        SchedulerPreset::Balanced => "Equilibrado",
+        SchedulerPreset::HighFidelity => "Alta Fidelidade",
+    }
+}
+
+fn draw_tick_interval_slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    ticks: &mut u32,
+    max_ticks: u32,
+) {
+    ui.add(
+        egui::Slider::new(ticks, 1..=max_ticks)
+            .text(label)
+            .custom_formatter(|value, _| {
+                let rounded = value.round().max(1.0) as u32;
+                let hertz = 60.0 / f64::from(rounded);
+                format!("{rounded} ticks ({hertz:.1} Hz)")
+            }),
+    );
+}
+
+fn draw_scheduler_settings(
+    ui: &mut egui::Ui,
+    scheduler: &mut SimulationSchedulerConfig,
+    job_worker_count: usize,
+) {
+    let worker_count = job_worker_count.max(1);
+    let current_preset = scheduler.detect_preset();
+    let preset_label = current_preset.map_or("Customizado", scheduler_preset_label);
+    egui::ComboBox::from_label("Preset de Simulacao")
+        .selected_text(preset_label)
+        .show_ui(ui, |ui| {
+            for preset in [
+                SchedulerPreset::Performance,
+                SchedulerPreset::Balanced,
+                SchedulerPreset::HighFidelity,
+            ] {
+                if ui
+                    .selectable_label(current_preset == Some(preset), scheduler_preset_label(preset))
+                    .clicked()
+                {
+                    scheduler.apply_preset(preset);
+                }
+            }
+        });
+
+    let auto_workers = (worker_count / 2).max(1);
+    ui.add(
+        egui::Slider::new(&mut scheduler.background_workers, 0..=worker_count as u32)
+            .text("Workers Background")
+            .custom_formatter(|value, _| {
+                let count = value.round() as u32;
+                if count == 0 {
+                    format!("Auto ({auto_workers} de {worker_count})")
+                } else {
+                    format!("{count} de {worker_count}")
+                }
+            }),
+    );
+
+    ui.separator();
+    ui.label("Fluidos (Agua)");
+    draw_tick_interval_slider(
+        ui,
+        "Intervalo",
+        &mut scheduler.fluid_interval_ticks,
+        SCHEDULER_FLUID_INTERVAL_TICKS_MAX,
+    );
+    ui.add(
+        egui::Slider::new(
+            &mut scheduler.fluid_substeps_per_tick,
+            1..=SCHEDULER_FLUID_SUBSTEPS_PER_TICK_MAX,
+        )
+        .text("Substeps/passo"),
+    );
+    draw_tick_interval_slider(
+        ui,
+        "Auditoria",
+        &mut scheduler.fluid_audit_interval_ticks,
+        SCHEDULER_FLUID_AUDIT_INTERVAL_TICKS_MAX,
+    );
+
+    ui.separator();
+    ui.label("Vento (Campo 3D)");
+    draw_tick_interval_slider(
+        ui,
+        "Intervalo",
+        &mut scheduler.wind_interval_ticks,
+        SCHEDULER_WIND_INTERVAL_TICKS_MAX,
+    );
+    ui.add(
+        egui::Slider::new(
+            &mut scheduler.wind_pages_per_tick,
+            1..=SCHEDULER_WIND_PAGES_PER_TICK_MAX,
+        )
+        .text("Paginas/tick"),
+    );
+
+    ui.separator();
+    ui.label("Mapa de Biomas");
+    draw_tick_interval_slider(
+        ui,
+        "Intervalo",
+        &mut scheduler.biome_map_interval_ticks,
+        SCHEDULER_BIOME_MAP_INTERVAL_TICKS_MAX,
+    );
+    ui.add(
+        egui::Slider::new(
+            &mut scheduler.biome_tiles_per_step,
+            1..=SCHEDULER_BIOME_TILES_PER_STEP_MAX,
+        )
+        .text("Tiles/passo"),
+    );
+
+    ui.separator();
+    ui.label("Colisores (Fisica)");
+    draw_tick_interval_slider(
+        ui,
+        "Intervalo",
+        &mut scheduler.collider_interval_ticks,
+        SCHEDULER_COLLIDER_INTERVAL_TICKS_MAX,
+    );
+    ui.add(
+        egui::Slider::new(
+            &mut scheduler.collider_dispatch_budget,
+            1..=SCHEDULER_COLLIDER_DISPATCH_BUDGET_MAX,
+        )
+        .text("Chunks/passo"),
+    );
+
+    ui.separator();
+    ui.label("Hidrologia, Areas Grandes e Tickers");
+    draw_tick_interval_slider(
+        ui,
+        "Hidrologia",
+        &mut scheduler.hydrology_interval_ticks,
+        SCHEDULER_HYDROLOGY_INTERVAL_TICKS_MAX,
+    );
+    ui.add(
+        egui::Slider::new(
+            &mut scheduler.hydrology_settlement_rows_per_band,
+            SCHEDULER_HYDROLOGY_ROWS_PER_BAND_MIN..=SCHEDULER_HYDROLOGY_ROWS_PER_BAND_MAX,
+        )
+        .text("Linhas/banda"),
+    );
+    draw_tick_interval_slider(
+        ui,
+        "Areas Grandes (WFC)",
+        &mut scheduler.large_areas_interval_ticks,
+        SCHEDULER_LARGE_AREAS_INTERVAL_TICKS_MAX,
+    );
+    draw_tick_interval_slider(
+        ui,
+        "Tickers de Mundo",
+        &mut scheduler.chunk_ticker_interval_ticks,
+        SCHEDULER_CHUNK_TICKER_INTERVAL_TICKS_MAX,
+    );
+
+    if ui.button("Restaurar Padroes").clicked() {
+        *scheduler = SimulationSchedulerConfig::default();
     }
 }
 
@@ -1178,7 +1378,7 @@ mod tests {
         let mut shapes = Vec::new();
         for _ in 0..3 {
             let output = context.run(raw_input.clone(), |ctx| {
-                let _ = hud.build_menu_window(ctx, &mut config, 0.5);
+                let _ = hud.build_menu_window(ctx, &mut config, 0.5, 4);
             });
             shapes = output.shapes;
         }

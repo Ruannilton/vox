@@ -840,7 +840,7 @@ impl VoxelColliderCache {
         }
 
         dirty_candidates.sort_unstable_by_key(|(dist_sq, _, _)| *dist_sq);
-        let dispatch_limit = dispatch_budget.max(1);
+        let dispatch_limit = dispatch_budget;
         let mut dispatched_count = 0usize;
         let mut built_immediate = false;
 

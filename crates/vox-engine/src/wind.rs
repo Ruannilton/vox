@@ -176,6 +176,16 @@ impl WindState {
         self.tracker.configure_job_system(job_system);
     }
 
+    pub(crate) fn apply_scheduler_config(
+        &mut self,
+        config: &vox_config::SimulationSchedulerConfig,
+    ) {
+        self.tracker.configure_schedule(
+            u64::from(config.wind_interval_ticks),
+            config.wind_pages_per_tick as usize,
+        );
+    }
+
     pub(crate) fn stop_jobs(&mut self) {
         self.tracker.stop_jobs();
     }

@@ -38,6 +38,14 @@ impl ApplicationHandler for VoxApp {
 
         self.ecs
             .configure_job_system(std::sync::Arc::clone(&engine_state.job_system));
+        self.ecs.apply_scheduler_config(&self.config.scheduler);
+        engine_state
+            .atmosphere
+            .apply_scheduler_config(&self.config.scheduler);
+        engine_state
+            .job_system
+            .set_background_worker_limit(self.config.scheduler.background_workers);
+        self.active_scheduler_config = self.config.scheduler.clone();
         self.ecs
             .load_wasm_mods(&engine_state.voxel_engine, &engine_state.voxel_assets);
         self.ecs.configure_mob_species(&engine_state.voxel_assets);

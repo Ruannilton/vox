@@ -150,7 +150,13 @@ pub(crate) fn settle_generated_water(
     sea_level: i32,
     sample_height: impl Fn(i32, i32) -> i32 + Sync,
 ) -> Vec<Arc<SettledWaterTile>> {
-    settle_generated_water_with_jobs(tiles, sea_level, sample_height, None)
+    settle_generated_water_with_jobs(
+        tiles,
+        sea_level,
+        sample_height,
+        None,
+        SETTLEMENT_ROWS_PER_BAND,
+    )
 }
 
 pub(crate) fn settle_generated_water_with_jobs(
@@ -158,8 +164,10 @@ pub(crate) fn settle_generated_water_with_jobs(
     sea_level: i32,
     sample_height: impl Fn(i32, i32) -> i32 + Sync,
     job_system: Option<&JobSystem>,
+    rows_per_band: usize,
 ) -> Vec<Arc<SettledWaterTile>> {
-    let Some(mut domain) = SettlementDomain::from_tiles(tiles, sea_level, sample_height, job_system)
+    let Some(mut domain) =
+        SettlementDomain::from_tiles(tiles, sea_level, sample_height, job_system, rows_per_band)
     else {
         return Vec::new();
     };
@@ -178,6 +186,7 @@ impl SettlementDomain {
         sea_level: i32,
         sample_height: impl Fn(i32, i32) -> i32 + Sync,
         job_system: Option<&JobSystem>,
+        rows_per_band: usize,
     ) -> Option<Self> {
         let _zone = vox_tracy::zone_span("water_settlement_terrain");
         let axis_bounds = |axis: usize| {
@@ -204,7 +213,12 @@ impl SettlementDomain {
         let mut generated_volumes = vec![0i64; column_count];
         let mut is_ocean = vec![false; column_count];
         let rows_per_band = if job_system.is_some() {
-            SETTLEMENT_ROWS_PER_BAND.min(depth.max(1))
+            let effective_rows = if rows_per_band == 0 {
+                SETTLEMENT_ROWS_PER_BAND
+            } else {
+                rows_per_band
+            };
+            effective_rows.clamp(1, depth.max(1))
         } else {
             depth.max(1)
         };

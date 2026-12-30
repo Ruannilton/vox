@@ -42,6 +42,7 @@ pub mod physics_math;
 pub mod physics_world;
 pub mod player;
 pub mod render_graph_bridge;
+pub mod simulation_scheduler;
 pub mod slang_linker;
 pub mod spatial_index;
 pub mod stateful_voxel;

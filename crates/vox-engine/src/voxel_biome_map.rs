@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::mem::size_of;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ash::vk;
 use parking_lot::{Condvar, Mutex};
@@ -75,6 +76,8 @@ struct BiomeMapState {
     stopping: bool,
     in_flight: bool,
     has_more_tiles: bool,
+    interval_ticks: u64,
+    tiles_per_step: usize,
     updates: VecDeque<BiomeMapUpdate>,
     weights: Option<BiomeWeights>,
 }
@@ -262,9 +265,21 @@ impl VoxelBiomeMap {
             (updates, should_submit)
         };
         if should_submit {
-            submit_biome_map_job(shared);
+            submit_biome_map_job(shared, 0);
         }
         updates
+    }
+
+    pub(crate) fn apply_scheduler_config(
+        &mut self,
+        config: &vox_config::SimulationSchedulerConfig,
+    ) {
+        let Some(shared) = self.shared.as_ref() else {
+            return;
+        };
+        let mut state = shared.state.lock();
+        state.interval_ticks = u64::from(config.biome_map_interval_ticks.max(1));
+        state.tiles_per_step = config.biome_tiles_per_step.max(1) as usize;
     }
 
     pub(crate) fn stop(&mut self) {
@@ -482,13 +497,23 @@ pub(crate) fn copy_with_shader_barriers(
     }
 }
 
-fn submit_biome_map_job(shared: &Arc<SharedBiomeMap>) {
+fn submit_biome_map_job(shared: &Arc<SharedBiomeMap>, delay_ms: u64) {
     let worker_shared = Arc::clone(shared);
-    let submitted = shared
-        .job_system
-        .submit(JobPriority::Background, move || {
-            run_biome_map_step(worker_shared);
-        });
+    let submitted = if delay_ms > 0 {
+        shared.job_system.submit_after(
+            Duration::from_millis(delay_ms),
+            JobPriority::Background,
+            move || {
+                run_biome_map_step(worker_shared);
+            },
+        )
+    } else {
+        shared
+            .job_system
+            .submit(JobPriority::Background, move || {
+                run_biome_map_step(worker_shared);
+            })
+    };
     if !submitted {
         let mut state = shared.state.lock();
         state.in_flight = false;
@@ -502,7 +527,7 @@ fn run_biome_map_step(shared: Arc<SharedBiomeMap>) {
         shared: Arc::clone(&shared),
         armed: true,
     };
-    let camera_block = {
+    let (camera_block, tiles_per_step) = {
         let state = shared.state.lock();
         if state.stopping {
             drop(state);
@@ -512,7 +537,7 @@ fn run_biome_map_step(shared: Arc<SharedBiomeMap>) {
             panic_guard.armed = false;
             return;
         }
-        state.camera_block
+        (state.camera_block, state.tiles_per_step.max(1))
     };
     let Some(camera_block) = camera_block else {
         let mut state = shared.state.lock();
@@ -530,19 +555,20 @@ fn run_biome_map_step(shared: Arc<SharedBiomeMap>) {
         let mut updates = Vec::new();
         let has_more_tiles = if worker.builds_tiles {
             updates = worker.builder.move_window(camera_block);
-            updates.extend(
-                worker
-                    .builder
-                    .next_tile(camera_block)
-                    .map(BiomeMapUpdate::Tile),
-            );
+            for _ in 0..tiles_per_step {
+                if let Some(tile) = worker.builder.next_tile(camera_block) {
+                    updates.push(BiomeMapUpdate::Tile(tile));
+                } else {
+                    break;
+                }
+            }
             worker.builder.finished.contains(&false)
         } else {
             false
         };
         (weights, updates, has_more_tiles)
     };
-    let should_resubmit = {
+    let resubmit_delay = {
         let mut state = shared.state.lock();
         if weights.is_some() {
             state.weights = weights;
@@ -556,10 +582,10 @@ fn run_biome_map_step(shared: Arc<SharedBiomeMap>) {
             shared.idle.notify_all();
         }
         panic_guard.armed = false;
-        needs_more
+        needs_more.then(|| state.interval_ticks.saturating_sub(1) * 1000 / 60)
     };
-    if should_resubmit {
-        submit_biome_map_job(&shared);
+    if let Some(delay_ms) = resubmit_delay {
+        submit_biome_map_job(&shared, delay_ms);
     }
 }
 

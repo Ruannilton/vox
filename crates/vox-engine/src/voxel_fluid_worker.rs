@@ -60,6 +60,7 @@ struct SettledRegions {
 
 struct FluidStepPacer {
     substep_interval: Duration,
+    max_substeps: usize,
     next_substep: Instant,
 }
 
@@ -422,6 +423,24 @@ impl FluidSimulationHandle {
     pub(crate) fn is_finished(&self) -> bool {
         self.driver.schedule.lock().stopping
             || self.driver.bridge.stop_requested.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn apply_scheduler_config(
+        &self,
+        config: &vox_config::SimulationSchedulerConfig,
+    ) {
+        let step_interval =
+            Duration::from_secs_f64(f64::from(config.fluid_interval_ticks.max(1)) / 60.0);
+        let audit_interval =
+            Duration::from_secs_f64(f64::from(config.fluid_audit_interval_ticks.max(1)) / 60.0);
+        let substeps = config.fluid_substeps_per_tick.max(1) as usize;
+        {
+            let mut sim_state = self.driver.sim_state.lock();
+            sim_state.step_interval = step_interval;
+            sim_state.audit_interval = audit_interval;
+            sim_state.pacer.reconfigure(step_interval, substeps);
+        }
+        schedule_fluid_now(&self.driver);
     }
 
     pub(crate) fn stop_and_wait(&self) {
@@ -1377,8 +1396,15 @@ impl FluidStepPacer {
     fn new(step_interval: Duration, now: Instant) -> Self {
         Self {
             substep_interval: step_interval / FLUID_SUBSTEPS_PER_TICK as u32,
+            max_substeps: FLUID_SUBSTEPS_PER_TICK,
             next_substep: now,
         }
+    }
+
+    fn reconfigure(&mut self, step_interval: Duration, max_substeps: usize) {
+        let clamped_substeps = max_substeps.max(1);
+        self.max_substeps = clamped_substeps;
+        self.substep_interval = step_interval / clamped_substeps as u32;
     }
 
     fn reset(&mut self, now: Instant) {
@@ -1388,7 +1414,7 @@ impl FluidStepPacer {
     fn take_due_substeps(&mut self, now: Instant) -> usize {
         let mut due_substeps = 0;
         while self.next_substep <= now {
-            if due_substeps == FLUID_SUBSTEPS_PER_TICK {
+            if due_substeps == self.max_substeps {
                 self.next_substep = now + self.substep_interval;
                 break;
             }

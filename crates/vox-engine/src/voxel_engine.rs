@@ -411,6 +411,7 @@ pub struct VoxelEngine {
     worker: Option<JoinHandle<()>>,
     fluid_worker: Option<crate::voxel_fluid_worker::FluidSimulationHandle>,
     job_system: Arc<JobSystem>,
+    large_area_delay_ms: Arc<std::sync::atomic::AtomicU64>,
     hydrology_stream: Option<Arc<HydrologyStream>>,
     hydrology_worker: Option<HydrologyJobHandle>,
     gpu_ring_publish_id: [u64; MAX_FRAMES_IN_FLIGHT as usize],
@@ -421,6 +422,21 @@ pub struct VoxelEngine {
 impl VoxelEngine {
     pub fn job_system(&self) -> Arc<JobSystem> {
         Arc::clone(&self.job_system)
+    }
+
+    pub fn apply_scheduler_config(&self, config: &vox_config::SimulationSchedulerConfig) {
+        self.job_system
+            .set_background_worker_limit(config.background_workers);
+        if let Some(fluid_worker) = self.fluid_worker.as_ref() {
+            fluid_worker.apply_scheduler_config(config);
+        }
+        if let Some(hydrology_worker) = self.hydrology_worker.as_ref() {
+            hydrology_worker.apply_scheduler_config(config);
+        }
+        let large_area_delay_ms =
+            u64::from(config.large_areas_interval_ticks.saturating_sub(1)) * 1000 / 60;
+        self.large_area_delay_ms
+            .store(large_area_delay_ms, Ordering::Relaxed);
     }
 
     pub fn fluid_bridge(&self) -> Arc<crate::voxel_fluid_worker::FluidBridge> {
@@ -598,6 +614,7 @@ impl VoxelEngine {
         let area_shared = Arc::clone(&shared);
         let large_areas =
             LargeAreaStream::spawn(Arc::clone(&job_system), move || worker_wake(&area_shared));
+        let large_area_delay_ms = large_areas.delay_handle();
         let biome_wake_shared = Arc::clone(&shared);
         shared
             .biome_probe_bridge
@@ -689,7 +706,7 @@ impl VoxelEngine {
             )
         });
 
-        Self {
+        let engine = Self {
             shared,
             block_physics_tables,
             raycast_pending_requests: Mutex::new(HashSet::new()),
@@ -697,6 +714,7 @@ impl VoxelEngine {
             worker: Some(worker),
             fluid_worker,
             job_system,
+            large_area_delay_ms,
             hydrology_stream,
             hydrology_worker,
             gpu_ring_publish_id: [0; MAX_FRAMES_IN_FLIGHT as usize],
@@ -704,7 +722,9 @@ impl VoxelEngine {
             region_load_radius: (config.lod_radius_coarse_unload as i32)
                 .max(config.full_radius_unload as i32 + STRUCTURE_REACH_CHUNKS)
                 + 1,
-        }
+        };
+        engine.apply_scheduler_config(&config.scheduler);
+        engine
     }
 
     pub fn capture_for_reload(&self) -> ReloadWorldCapture {

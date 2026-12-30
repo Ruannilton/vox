@@ -84,6 +84,8 @@ pub(crate) struct WindFieldTracker {
     applied_tick: u64,
     fields: WindFieldPair,
     solver: WindFieldSolver,
+    scan_interval_ticks: u64,
+    pages_per_tick: usize,
 }
 
 struct CachedPage {
@@ -201,6 +203,11 @@ impl WindFieldTracker {
         self.solver.configure_job_system(job_system);
     }
 
+    pub(crate) fn configure_schedule(&mut self, scan_interval_ticks: u64, pages_per_tick: usize) {
+        self.scan_interval_ticks = scan_interval_ticks.max(1);
+        self.pages_per_tick = pages_per_tick.max(1);
+    }
+
     pub(crate) fn stop_jobs(&mut self) {
         self.solver.cancel_and_wait();
     }
@@ -229,10 +236,16 @@ impl WindFieldTracker {
         mirror: &MirrorManager,
         waits_for_field: bool,
     ) -> WindFieldPair {
+        let scan_interval = if self.scan_interval_ticks == 0 {
+            SCAN_INTERVAL_TICKS
+        } else {
+            self.scan_interval_ticks
+        };
+        let blend_ticks = scan_interval.clamp(10, BLEND_TICKS);
         self.receive(tick, waits_for_field);
         self.follow(focus, velocity);
         if tick >= self.next_scan_tick {
-            self.next_scan_tick = tick + SCAN_INTERVAL_TICKS;
+            self.next_scan_tick = tick + scan_interval;
             self.scan(mirror);
         }
         self.refresh_pages(mirror);
@@ -241,7 +254,7 @@ impl WindFieldTracker {
         }
         if self.fields.current.is_some() {
             let elapsed = tick.saturating_sub(self.applied_tick) as f32;
-            self.fields.blend = (elapsed / BLEND_TICKS as f32).min(1.0);
+            self.fields.blend = (elapsed / blend_ticks as f32).min(1.0);
         }
         self.fields.clone()
     }
@@ -293,7 +306,12 @@ impl WindFieldTracker {
     }
 
     fn refresh_pages(&mut self, mirror: &MirrorManager) {
-        let kept = self.stale_pages.len().saturating_sub(PAGES_REFRESHED_PER_TICK);
+        let pages_per_tick = if self.pages_per_tick == 0 {
+            PAGES_REFRESHED_PER_TICK
+        } else {
+            self.pages_per_tick
+        };
+        let kept = self.stale_pages.len().saturating_sub(pages_per_tick);
         for coordinate in self.stale_pages.split_off(kept) {
             let Some(page) = materialized_page(mirror, coordinate) else {
                 continue;
@@ -312,7 +330,14 @@ impl WindFieldTracker {
         let (Some(origin), Some(sector)) = (self.origin, self.sector) else {
             return;
         };
-        if self.fields.current.is_some() && tick < self.applied_tick + BLEND_TICKS {
+        let scan_interval = if self.scan_interval_ticks == 0 {
+            SCAN_INTERVAL_TICKS
+        } else {
+            self.scan_interval_ticks
+        };
+        let blend_ticks = scan_interval.clamp(10, BLEND_TICKS);
+        let apply_delay_ticks = scan_interval.clamp(10, APPLY_DELAY_TICKS);
+        if self.fields.current.is_some() && tick < self.applied_tick + blend_ticks {
             return;
         }
         let _zone = vox_tracy::zone_span("wind_field_request");
@@ -325,7 +350,7 @@ impl WindFieldTracker {
         };
         let identifier = self.solver.submit(input);
         self.pending = Some(PendingField {
-            apply_tick: tick + APPLY_DELAY_TICKS,
+            apply_tick: tick + apply_delay_ticks,
             identifier,
         });
         self.needs_field = false;

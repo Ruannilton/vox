@@ -881,7 +881,8 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 
 - **API (`crates/vox-engine/src/job_system.rs`)**:
   - `JobPriority`: `Interactive`, `Simulation` e `Background`.
-  - `JobSystem`: `new(worker_count)`, `default_for_machine()`, `with_max_workers(max_worker_count)`, `worker_count()`, `background_worker_limit()`, `submit(priority, job) -> bool`, `submit_after(delay, priority, job) -> bool`, `parallel_map(priority, items, minimum_batch_size, map_item)`, `parallel_for_each_mut(priority, items, minimum_batch_size, process_item)` e `shutdown()` (também chamado em `Drop`).
+  - `JobSystem`: `new(worker_count)`, `default_for_machine()`, `with_max_workers(max_worker_count)`, `worker_count()`, `background_worker_limit()`, `set_background_worker_limit(limit)`, `submit(priority, job) -> bool`, `submit_after(delay, priority, job) -> bool`, `parallel_map(priority, items, minimum_batch_size, map_item)`, `parallel_for_each_mut(priority, items, minimum_batch_size, process_item)` e `shutdown()` (também chamado em `Drop`).
+  - `SimulationScheduler` (`simulation_scheduler.rs`) e `[scheduler]` (`vox.ini` / aba `Simulacao` em `Configuracoes`): presets `performance`, `balanced` (padrão) e `high_fidelity`, ajuste ao vivo de `background_workers`, intervalos em ticks (@ 60 Hz) e orçamentos por passo, com salvamento em `vox.ini` via `save_render_features`.
 - **Migração de empacotamento de fluidos (`voxel_fluid_worker.rs`)**:
   - Constantes `PACK_PARALLEL_THRESHOLD = 3` e `PACK_PARALLEL_MIN_BATCH = 1`.
   - Cada página densa é empacotada por `pack_single_fluid_page` (zone Tracy `job_pack_fluid_page`) chamando `pack_fluid_page_y_to_x`; o resultado volta ordenado para commit na thread `vox-fluid-sim`.

@@ -86,6 +86,7 @@ pub(crate) struct VoxApp {
     last_hotbar_drop_slot: i32,
     active_feature_signature: u32,
     active_streaming_signature: StreamingPoolSignature,
+    active_scheduler_config: vox_engine::config::SimulationSchedulerConfig,
     pending_streaming_reconfig: bool,
     start_instant: Instant,
     last_frame_instant: Instant,
@@ -114,6 +115,7 @@ impl VoxApp {
         let cursor_capture_desired = config.cli.replay_path.is_none();
         let active_feature_signature = config.config.render_features.topology_signature();
         let active_streaming_signature = config.config.streaming_pool_signature();
+        let active_scheduler_config = config.config.scheduler.clone();
         let mut ecs = EcsWorld::new();
         ecs.configure_world_clock(&config.config, &config.cli);
         let tracy_capture = TracyCaptureSession::start(&config.cli, &config.tracy_dir);
@@ -139,6 +141,7 @@ impl VoxApp {
             last_hotbar_drop_slot: -1,
             active_feature_signature,
             active_streaming_signature,
+            active_scheduler_config,
             pending_streaming_reconfig: false,
             start_instant: Instant::now(),
             last_frame_instant: Instant::now(),
@@ -391,6 +394,14 @@ impl VoxApp {
             self.world_save.is_some(),
             Arc::clone(&engine_state.job_system),
         );
+        engine_state
+            .voxel_engine
+            .apply_scheduler_config(&new_config.scheduler);
+        engine_state
+            .atmosphere
+            .apply_scheduler_config(&new_config.scheduler);
+        self.ecs.apply_scheduler_config(&new_config.scheduler);
+        self.active_scheduler_config = new_config.scheduler.clone();
         let loaded_regions = self
             .world_save
             .as_mut()
@@ -683,9 +694,11 @@ impl VoxApp {
         if let Some(allocator) = allocator_guard.as_ref() {
             let ui_hud = &mut self.ui_hud;
             let config = &mut self.config;
+            let job_worker_count = engine_state.job_system.worker_count();
             if let Err(err) =
                 ui_system.begin_and_build(window, allocator, self.cursor_captured, |ctx| {
-                    menu_actions = ui_hud.build_menu_window(ctx, config, day_fraction);
+                    menu_actions =
+                        ui_hud.build_menu_window(ctx, config, day_fraction, job_worker_count);
                     selector_actions = ui_hud.build_selector_modal(
                         ctx,
                         &selector_blocks,
@@ -754,6 +767,20 @@ impl VoxApp {
         }
         if let Some(species_id) = selector_actions.selected_mob_species {
             self.ecs.set_selected_mob_species(species_id);
+        }
+
+        if self.config.scheduler != self.active_scheduler_config {
+            self.config.fluid_sim_hz =
+                (60 / self.config.scheduler.fluid_interval_ticks.max(1)).clamp(1, 60);
+            engine_state
+                .job_system
+                .set_background_worker_limit(self.config.scheduler.background_workers);
+            voxel_engine.apply_scheduler_config(&self.config.scheduler);
+            engine_state
+                .atmosphere
+                .apply_scheduler_config(&self.config.scheduler);
+            self.ecs.apply_scheduler_config(&self.config.scheduler);
+            self.active_scheduler_config = self.config.scheduler.clone();
         }
 
         if menu_actions.save_requested {

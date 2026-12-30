@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 use tracing::info;
@@ -61,6 +61,8 @@ struct HydrologyDriver {
     blocks: Mutex<HashMap<Block, BlockWater>>,
     schedule: Mutex<HydrologyScheduleState>,
     idle_condvar: Condvar,
+    step_delay_ms: AtomicU64,
+    settlement_rows_per_band: AtomicUsize,
 }
 
 struct HydrologyScheduleState {
@@ -165,6 +167,20 @@ impl HydrologyStream {
 }
 
 impl HydrologyJobHandle {
+    pub(crate) fn apply_scheduler_config(
+        &self,
+        config: &vox_config::SimulationSchedulerConfig,
+    ) {
+        let delay_ms = u64::from(config.hydrology_interval_ticks.saturating_sub(1)) * 1000 / 60;
+        self.driver
+            .step_delay_ms
+            .store(delay_ms, Ordering::Relaxed);
+        self.driver.settlement_rows_per_band.store(
+            config.hydrology_settlement_rows_per_band.max(4) as usize,
+            Ordering::Relaxed,
+        );
+    }
+
     pub(crate) fn stop_and_wait(&self) {
         self.driver.stream.request_stop();
         self.driver.stream.set_camera_listener(None);
@@ -211,6 +227,8 @@ pub(crate) fn start_hydrology_stream(
             stopping: false,
         }),
         idle_condvar: Condvar::new(),
+        step_delay_ms: AtomicU64::new(0),
+        settlement_rows_per_band: AtomicUsize::new(8),
     });
     let camera_driver: Weak<HydrologyDriver> = Arc::downgrade(&driver);
     stream.set_camera_listener(Some(Arc::new(move || {
@@ -273,16 +291,23 @@ pub(crate) fn settle_carved_tiles(
     tiles: &[Arc<HydroTile>],
     terrain: &GeneratedTerrain,
 ) -> Vec<Arc<SettledWaterTile>> {
-    settle_carved_tiles_with_jobs(tiles, terrain, None)
+    settle_carved_tiles_with_jobs(tiles, terrain, None, 8)
 }
 
 pub(crate) fn settle_carved_tiles_with_jobs(
     tiles: &[Arc<HydroTile>],
     terrain: &GeneratedTerrain,
     job_system: Option<&JobSystem>,
+    rows_per_band: usize,
 ) -> Vec<Arc<SettledWaterTile>> {
     let _zone = vox_tracy::zone_span("water_settlement");
-    settle_generated_water_with_jobs(tiles, terrain.sea_level, &terrain.sample_height, job_system)
+    settle_generated_water_with_jobs(
+        tiles,
+        terrain.sea_level,
+        &terrain.sample_height,
+        job_system,
+        rows_per_band,
+    )
 }
 
 pub(crate) fn lower_background_thread_priority() {
@@ -372,11 +397,13 @@ fn run_hydrology_step(driver: Arc<HydrologyDriver>, camera: [i32; 2], step: Bloc
                     .lock()
                     .get(&block)
                     .map(|water| water.hydro_tiles.clone());
+                let rows_per_band = driver.settlement_rows_per_band.load(Ordering::Relaxed);
                 let settled_tiles = hydro_tiles.map(|tiles| {
                     settle_carved_tiles_with_jobs(
                         &tiles,
                         &driver.terrain,
                         Some(&driver.job_system),
+                        rows_per_band,
                     )
                 });
                 let mut blocks = driver.blocks.lock();
@@ -428,11 +455,22 @@ fn run_hydrology_step(driver: Arc<HydrologyDriver>, camera: [i32; 2], step: Bloc
     };
     if let Some((next_camera, next_step)) = follow_up {
         let next_driver = Arc::clone(&driver);
-        let submitted = driver
-            .job_system
-            .submit(JobPriority::Background, move || {
-                run_hydrology_step(next_driver, next_camera, next_step);
-            });
+        let delay_ms = driver.step_delay_ms.load(Ordering::Relaxed);
+        let submitted = if delay_ms > 0 {
+            driver.job_system.submit_after(
+                Duration::from_millis(delay_ms),
+                JobPriority::Background,
+                move || {
+                    run_hydrology_step(next_driver, next_camera, next_step);
+                },
+            )
+        } else {
+            driver
+                .job_system
+                .submit(JobPriority::Background, move || {
+                    run_hydrology_step(next_driver, next_camera, next_step);
+                })
+        };
         if !submitted {
             let mut schedule = driver.schedule.lock();
             schedule.in_flight = false;

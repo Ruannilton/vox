@@ -43,6 +43,36 @@ pub const SUBVOXEL_MAX_INSTANCES_DEFAULT: u32 = 32768;
 pub const SUBVOXEL_RENDER_RADIUS_DEFAULT: u32 = 6;
 pub const SUBVOXEL_EXACT_COLLIDER_REBUILD_BUDGET_DEFAULT: u32 = 4;
 
+pub const SCHEDULER_BACKGROUND_WORKERS_DEFAULT: u32 = 0;
+pub const SCHEDULER_BACKGROUND_WORKERS_MAX: u32 = 8;
+pub const SCHEDULER_WIND_INTERVAL_TICKS_DEFAULT: u32 = 30;
+pub const SCHEDULER_WIND_INTERVAL_TICKS_MAX: u32 = 600;
+pub const SCHEDULER_WIND_PAGES_PER_TICK_DEFAULT: u32 = 8;
+pub const SCHEDULER_WIND_PAGES_PER_TICK_MAX: u32 = 64;
+pub const SCHEDULER_FLUID_INTERVAL_TICKS_DEFAULT: u32 = 3;
+pub const SCHEDULER_FLUID_INTERVAL_TICKS_MAX: u32 = 60;
+pub const SCHEDULER_FLUID_AUDIT_INTERVAL_TICKS_DEFAULT: u32 = 15;
+pub const SCHEDULER_FLUID_AUDIT_INTERVAL_TICKS_MAX: u32 = 600;
+pub const SCHEDULER_FLUID_SUBSTEPS_PER_TICK_DEFAULT: u32 = 4;
+pub const SCHEDULER_FLUID_SUBSTEPS_PER_TICK_MAX: u32 = 8;
+pub const SCHEDULER_BIOME_MAP_INTERVAL_TICKS_DEFAULT: u32 = 1;
+pub const SCHEDULER_BIOME_MAP_INTERVAL_TICKS_MAX: u32 = 60;
+pub const SCHEDULER_BIOME_TILES_PER_STEP_DEFAULT: u32 = 1;
+pub const SCHEDULER_BIOME_TILES_PER_STEP_MAX: u32 = 16;
+pub const SCHEDULER_COLLIDER_INTERVAL_TICKS_DEFAULT: u32 = 1;
+pub const SCHEDULER_COLLIDER_INTERVAL_TICKS_MAX: u32 = 30;
+pub const SCHEDULER_COLLIDER_DISPATCH_BUDGET_DEFAULT: u32 = 4;
+pub const SCHEDULER_COLLIDER_DISPATCH_BUDGET_MAX: u32 = 16;
+pub const SCHEDULER_HYDROLOGY_INTERVAL_TICKS_DEFAULT: u32 = 1;
+pub const SCHEDULER_HYDROLOGY_INTERVAL_TICKS_MAX: u32 = 60;
+pub const SCHEDULER_HYDROLOGY_ROWS_PER_BAND_DEFAULT: u32 = 8;
+pub const SCHEDULER_HYDROLOGY_ROWS_PER_BAND_MIN: u32 = 4;
+pub const SCHEDULER_HYDROLOGY_ROWS_PER_BAND_MAX: u32 = 64;
+pub const SCHEDULER_LARGE_AREAS_INTERVAL_TICKS_DEFAULT: u32 = 1;
+pub const SCHEDULER_LARGE_AREAS_INTERVAL_TICKS_MAX: u32 = 60;
+pub const SCHEDULER_CHUNK_TICKER_INTERVAL_TICKS_DEFAULT: u32 = 3;
+pub const SCHEDULER_CHUNK_TICKER_INTERVAL_TICKS_MAX: u32 = 60;
+
 const SUBVOXEL_SLOT_GPU_BYTES: u64 = 10_768;
 const SUBVOXEL_HASH_CAPACITY: u64 = 65_536;
 
@@ -554,6 +584,107 @@ pub struct Config {
     pub cloud_coverage: u32,
     pub cloud_speed: u32,
     pub wind_push: bool,
+    pub scheduler: SimulationSchedulerConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchedulerPreset {
+    Performance,
+    Balanced,
+    HighFidelity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SimulationSchedulerConfig {
+    pub background_workers: u32,
+    pub wind_interval_ticks: u32,
+    pub wind_pages_per_tick: u32,
+    pub fluid_interval_ticks: u32,
+    pub fluid_audit_interval_ticks: u32,
+    pub fluid_substeps_per_tick: u32,
+    pub biome_map_interval_ticks: u32,
+    pub biome_tiles_per_step: u32,
+    pub collider_interval_ticks: u32,
+    pub collider_dispatch_budget: u32,
+    pub hydrology_interval_ticks: u32,
+    pub hydrology_settlement_rows_per_band: u32,
+    pub large_areas_interval_ticks: u32,
+    pub chunk_ticker_interval_ticks: u32,
+}
+
+impl Default for SimulationSchedulerConfig {
+    fn default() -> Self {
+        Self::for_preset(SchedulerPreset::Balanced)
+    }
+}
+
+impl SimulationSchedulerConfig {
+    pub fn for_preset(preset: SchedulerPreset) -> Self {
+        match preset {
+            SchedulerPreset::Performance => Self {
+                background_workers: 2,
+                wind_interval_ticks: 60,
+                wind_pages_per_tick: 4,
+                fluid_interval_ticks: 6,
+                fluid_audit_interval_ticks: 30,
+                fluid_substeps_per_tick: 2,
+                biome_map_interval_ticks: 4,
+                biome_tiles_per_step: 1,
+                collider_interval_ticks: 2,
+                collider_dispatch_budget: 2,
+                hydrology_interval_ticks: 4,
+                hydrology_settlement_rows_per_band: 8,
+                large_areas_interval_ticks: 4,
+                chunk_ticker_interval_ticks: 6,
+            },
+            SchedulerPreset::Balanced => Self {
+                background_workers: SCHEDULER_BACKGROUND_WORKERS_DEFAULT,
+                wind_interval_ticks: SCHEDULER_WIND_INTERVAL_TICKS_DEFAULT,
+                wind_pages_per_tick: SCHEDULER_WIND_PAGES_PER_TICK_DEFAULT,
+                fluid_interval_ticks: SCHEDULER_FLUID_INTERVAL_TICKS_DEFAULT,
+                fluid_audit_interval_ticks: SCHEDULER_FLUID_AUDIT_INTERVAL_TICKS_DEFAULT,
+                fluid_substeps_per_tick: SCHEDULER_FLUID_SUBSTEPS_PER_TICK_DEFAULT,
+                biome_map_interval_ticks: SCHEDULER_BIOME_MAP_INTERVAL_TICKS_DEFAULT,
+                biome_tiles_per_step: SCHEDULER_BIOME_TILES_PER_STEP_DEFAULT,
+                collider_interval_ticks: SCHEDULER_COLLIDER_INTERVAL_TICKS_DEFAULT,
+                collider_dispatch_budget: SCHEDULER_COLLIDER_DISPATCH_BUDGET_DEFAULT,
+                hydrology_interval_ticks: SCHEDULER_HYDROLOGY_INTERVAL_TICKS_DEFAULT,
+                hydrology_settlement_rows_per_band: SCHEDULER_HYDROLOGY_ROWS_PER_BAND_DEFAULT,
+                large_areas_interval_ticks: SCHEDULER_LARGE_AREAS_INTERVAL_TICKS_DEFAULT,
+                chunk_ticker_interval_ticks: SCHEDULER_CHUNK_TICKER_INTERVAL_TICKS_DEFAULT,
+            },
+            SchedulerPreset::HighFidelity => Self {
+                background_workers: 6,
+                wind_interval_ticks: 15,
+                wind_pages_per_tick: 16,
+                fluid_interval_ticks: 1,
+                fluid_audit_interval_ticks: 10,
+                fluid_substeps_per_tick: 4,
+                biome_map_interval_ticks: 1,
+                biome_tiles_per_step: 2,
+                collider_interval_ticks: 1,
+                collider_dispatch_budget: 8,
+                hydrology_interval_ticks: 1,
+                hydrology_settlement_rows_per_band: 16,
+                large_areas_interval_ticks: 1,
+                chunk_ticker_interval_ticks: 1,
+            },
+        }
+    }
+
+    pub fn detect_preset(&self) -> Option<SchedulerPreset> {
+        [
+            SchedulerPreset::Performance,
+            SchedulerPreset::Balanced,
+            SchedulerPreset::HighFidelity,
+        ]
+        .into_iter()
+        .find(|&preset| *self == Self::for_preset(preset))
+    }
+
+    pub fn apply_preset(&mut self, preset: SchedulerPreset) {
+        *self = Self::for_preset(preset);
+    }
 }
 
 #[derive(Debug, Error)]
@@ -645,6 +776,7 @@ impl Default for Config {
             cloud_coverage: CLOUD_COVERAGE_DEFAULT,
             cloud_speed: CLOUD_SPEED_DEFAULT,
             wind_push: true,
+            scheduler: SimulationSchedulerConfig::default(),
         };
         configuration.requested_distances = configuration.current_distances();
         configuration
@@ -1023,13 +1155,64 @@ impl Config {
             ],
             line_ending,
         );
-        let updated = update_ini_section_keys(
+        let scheduler = &self.scheduler;
+        let bg_workers_text = scheduler.background_workers.to_string();
+        let wind_interval_text = scheduler.wind_interval_ticks.to_string();
+        let wind_pages_text = scheduler.wind_pages_per_tick.to_string();
+        let fluid_interval_text = scheduler.fluid_interval_ticks.to_string();
+        let fluid_audit_text = scheduler.fluid_audit_interval_ticks.to_string();
+        let fluid_substeps_text = scheduler.fluid_substeps_per_tick.to_string();
+        let biome_interval_text = scheduler.biome_map_interval_ticks.to_string();
+        let biome_tiles_text = scheduler.biome_tiles_per_step.to_string();
+        let collider_interval_text = scheduler.collider_interval_ticks.to_string();
+        let collider_budget_text = scheduler.collider_dispatch_budget.to_string();
+        let hydrology_interval_text = scheduler.hydrology_interval_ticks.to_string();
+        let hydrology_rows_text = scheduler.hydrology_settlement_rows_per_band.to_string();
+        let large_areas_interval_text = scheduler.large_areas_interval_ticks.to_string();
+        let chunk_ticker_interval_text = scheduler.chunk_ticker_interval_ticks.to_string();
+        let preset_text = match scheduler.detect_preset() {
+            Some(preset) => scheduler_preset_name(preset),
+            None => "custom",
+        };
+        let scheduler_pairs = [
+            ("preset", preset_text),
+            ("background_workers", bg_workers_text.as_str()),
+            ("wind_interval_ticks", wind_interval_text.as_str()),
+            ("wind_pages_per_tick", wind_pages_text.as_str()),
+            ("fluid_interval_ticks", fluid_interval_text.as_str()),
+            ("fluid_audit_interval_ticks", fluid_audit_text.as_str()),
+            ("fluid_substeps_per_tick", fluid_substeps_text.as_str()),
+            ("biome_map_interval_ticks", biome_interval_text.as_str()),
+            ("biome_tiles_per_step", biome_tiles_text.as_str()),
+            ("collider_interval_ticks", collider_interval_text.as_str()),
+            ("collider_dispatch_budget", collider_budget_text.as_str()),
+            ("hydrology_interval_ticks", hydrology_interval_text.as_str()),
+            (
+                "hydrology_settlement_rows_per_band",
+                hydrology_rows_text.as_str(),
+            ),
+            (
+                "large_areas_interval_ticks",
+                large_areas_interval_text.as_str(),
+            ),
+            (
+                "chunk_ticker_interval_ticks",
+                chunk_ticker_interval_text.as_str(),
+            ),
+        ];
+        let streaming_updated = update_ini_section_keys(
             &graphics_updated,
             "streaming",
             &[
                 ("shadow_distance", shadow_distance_text.as_str()),
                 ("vision_limit", vision_limit_text.as_str()),
             ],
+            line_ending,
+        );
+        let updated = update_ini_section_keys(
+            &streaming_updated,
+            "scheduler",
+            &scheduler_pairs,
             line_ending,
         );
         replace_file(path, &updated)
@@ -1202,6 +1385,9 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
     let mut explicit_gi_mode = false;
     let mut legacy_direct_restir: Option<bool> = None;
     let mut explicit_graphics = false;
+    let mut explicit_fluid_sim_hz = false;
+    let mut explicit_scheduler_fluid_interval = false;
+    let mut explicit_scheduler_preset = false;
     for (line_index, line_raw) in text.lines().enumerate() {
         let mut line = line_raw.trim();
         if let Some(comment_index) = line.find(';') {
@@ -1524,7 +1710,67 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
                 parse_bool_value(value_raw, path, line_index, &full_key)?;
             continue;
         }
+        if full_key == "scheduler.preset" {
+            explicit_scheduler_preset = true;
+            match value_raw {
+                "performance" => configuration.scheduler.apply_preset(SchedulerPreset::Performance),
+                "balanced" => configuration.scheduler.apply_preset(SchedulerPreset::Balanced),
+                "high_fidelity" => {
+                    configuration
+                        .scheduler
+                        .apply_preset(SchedulerPreset::HighFidelity);
+                }
+                "custom" => {}
+                _ => {
+                    return Err(ConfigError::Invalid(format!(
+                        "{}:{}: valor malformado '{}' para '[scheduler] preset'",
+                        path,
+                        line_index + 1,
+                        value_raw
+                    )));
+                }
+            }
+            continue;
+        }
+        if full_key == "fluids.sim_hz" {
+            explicit_fluid_sim_hz = true;
+        }
+        if full_key == "scheduler.fluid_interval_ticks" {
+            explicit_scheduler_fluid_interval = true;
+        }
         let target_field: &mut u32 = match full_key.as_str() {
+            "scheduler.background_workers" => &mut configuration.scheduler.background_workers,
+            "scheduler.wind_interval_ticks" => &mut configuration.scheduler.wind_interval_ticks,
+            "scheduler.wind_pages_per_tick" => &mut configuration.scheduler.wind_pages_per_tick,
+            "scheduler.fluid_interval_ticks" => &mut configuration.scheduler.fluid_interval_ticks,
+            "scheduler.fluid_audit_interval_ticks" => {
+                &mut configuration.scheduler.fluid_audit_interval_ticks
+            }
+            "scheduler.fluid_substeps_per_tick" => {
+                &mut configuration.scheduler.fluid_substeps_per_tick
+            }
+            "scheduler.biome_map_interval_ticks" => {
+                &mut configuration.scheduler.biome_map_interval_ticks
+            }
+            "scheduler.biome_tiles_per_step" => &mut configuration.scheduler.biome_tiles_per_step,
+            "scheduler.collider_interval_ticks" => {
+                &mut configuration.scheduler.collider_interval_ticks
+            }
+            "scheduler.collider_dispatch_budget" => {
+                &mut configuration.scheduler.collider_dispatch_budget
+            }
+            "scheduler.hydrology_interval_ticks" => {
+                &mut configuration.scheduler.hydrology_interval_ticks
+            }
+            "scheduler.hydrology_settlement_rows_per_band" => {
+                &mut configuration.scheduler.hydrology_settlement_rows_per_band
+            }
+            "scheduler.large_areas_interval_ticks" => {
+                &mut configuration.scheduler.large_areas_interval_ticks
+            }
+            "scheduler.chunk_ticker_interval_ticks" => {
+                &mut configuration.scheduler.chunk_ticker_interval_ticks
+            }
             "fluids.sim_hz" => &mut configuration.fluid_sim_hz,
             "fluids.max_dense_pages" => &mut configuration.fluid_max_dense_pages,
             "fluids.gpu_fluid_slots" => &mut configuration.fluid_gpu_slots,
@@ -1588,6 +1834,10 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
     }
     if !explicit_graphics {
         adopt_matching_preset_graphics(&mut configuration.render_features);
+    }
+    if explicit_fluid_sim_hz && !explicit_scheduler_fluid_interval && !explicit_scheduler_preset {
+        configuration.scheduler.fluid_interval_ticks =
+            (60 / configuration.fluid_sim_hz.max(1)).clamp(1, SCHEDULER_FLUID_INTERVAL_TICKS_MAX);
     }
     configuration.lighting_direct_restir = configuration.render_features.direct_restir_active();
     Ok(())
@@ -1806,6 +2056,7 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
             configuration.fluid_sim_hz
         )));
     }
+    validate_scheduler_config(&configuration.scheduler)?;
     if configuration.fluid_max_dense_pages < 16 || configuration.fluid_max_dense_pages > 2048 {
         return Err(ConfigError::Invalid(format!(
             "[fluids] max_dense_pages = {} fora do intervalo valido 16..2048",
@@ -2062,6 +2313,111 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
     Ok(())
 }
 
+fn scheduler_preset_name(preset: SchedulerPreset) -> &'static str {
+    match preset {
+        SchedulerPreset::Performance => "performance",
+        SchedulerPreset::Balanced => "balanced",
+        SchedulerPreset::HighFidelity => "high_fidelity",
+    }
+}
+
+fn validate_scheduler_config(scheduler: &SimulationSchedulerConfig) -> Result<(), ConfigError> {
+    let checks: [(&str, u32, u32, u32); 14] = [
+        (
+            "[scheduler] background_workers",
+            scheduler.background_workers,
+            0,
+            SCHEDULER_BACKGROUND_WORKERS_MAX,
+        ),
+        (
+            "[scheduler] wind_interval_ticks",
+            scheduler.wind_interval_ticks,
+            1,
+            SCHEDULER_WIND_INTERVAL_TICKS_MAX,
+        ),
+        (
+            "[scheduler] wind_pages_per_tick",
+            scheduler.wind_pages_per_tick,
+            1,
+            SCHEDULER_WIND_PAGES_PER_TICK_MAX,
+        ),
+        (
+            "[scheduler] fluid_interval_ticks",
+            scheduler.fluid_interval_ticks,
+            1,
+            SCHEDULER_FLUID_INTERVAL_TICKS_MAX,
+        ),
+        (
+            "[scheduler] fluid_audit_interval_ticks",
+            scheduler.fluid_audit_interval_ticks,
+            1,
+            SCHEDULER_FLUID_AUDIT_INTERVAL_TICKS_MAX,
+        ),
+        (
+            "[scheduler] fluid_substeps_per_tick",
+            scheduler.fluid_substeps_per_tick,
+            1,
+            SCHEDULER_FLUID_SUBSTEPS_PER_TICK_MAX,
+        ),
+        (
+            "[scheduler] biome_map_interval_ticks",
+            scheduler.biome_map_interval_ticks,
+            1,
+            SCHEDULER_BIOME_MAP_INTERVAL_TICKS_MAX,
+        ),
+        (
+            "[scheduler] biome_tiles_per_step",
+            scheduler.biome_tiles_per_step,
+            1,
+            SCHEDULER_BIOME_TILES_PER_STEP_MAX,
+        ),
+        (
+            "[scheduler] collider_interval_ticks",
+            scheduler.collider_interval_ticks,
+            1,
+            SCHEDULER_COLLIDER_INTERVAL_TICKS_MAX,
+        ),
+        (
+            "[scheduler] collider_dispatch_budget",
+            scheduler.collider_dispatch_budget,
+            1,
+            SCHEDULER_COLLIDER_DISPATCH_BUDGET_MAX,
+        ),
+        (
+            "[scheduler] hydrology_interval_ticks",
+            scheduler.hydrology_interval_ticks,
+            1,
+            SCHEDULER_HYDROLOGY_INTERVAL_TICKS_MAX,
+        ),
+        (
+            "[scheduler] hydrology_settlement_rows_per_band",
+            scheduler.hydrology_settlement_rows_per_band,
+            SCHEDULER_HYDROLOGY_ROWS_PER_BAND_MIN,
+            SCHEDULER_HYDROLOGY_ROWS_PER_BAND_MAX,
+        ),
+        (
+            "[scheduler] large_areas_interval_ticks",
+            scheduler.large_areas_interval_ticks,
+            1,
+            SCHEDULER_LARGE_AREAS_INTERVAL_TICKS_MAX,
+        ),
+        (
+            "[scheduler] chunk_ticker_interval_ticks",
+            scheduler.chunk_ticker_interval_ticks,
+            1,
+            SCHEDULER_CHUNK_TICKER_INTERVAL_TICKS_MAX,
+        ),
+    ];
+    for (name, value, minimum, maximum) in checks {
+        if !(minimum..=maximum).contains(&value) {
+            return Err(ConfigError::Invalid(format!(
+                "{name} = {value} fora do intervalo valido {minimum}..={maximum}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn is_valid_ini_section(section: &str) -> bool {
     matches!(
         section,
@@ -2078,6 +2434,7 @@ fn is_valid_ini_section(section: &str) -> bool {
             | "save"
             | "graphics"
             | "world"
+            | "scheduler"
     )
 }
 
@@ -3056,5 +3413,59 @@ mod tests {
 
         base.auto_fit_memory = false;
         assert!(base.apply_pending_vision_limit(tight_budget).is_err());
+    }
+
+    #[test]
+    fn scheduler_presets_parse_legacy_sim_hz_and_validation() {
+        let default_config = Config::default();
+        assert_eq!(
+            default_config.scheduler.detect_preset(),
+            Some(SchedulerPreset::Balanced)
+        );
+
+        let parsed = Config::parse_from_str(
+            "[scheduler]\npreset=performance\nfluid_interval_ticks=4\n",
+            "scheduler_override",
+        )
+        .unwrap();
+        assert_eq!(parsed.scheduler.background_workers, 2);
+        assert_eq!(parsed.scheduler.fluid_interval_ticks, 4);
+        assert_eq!(parsed.scheduler.detect_preset(), None);
+
+        let legacy_fluid = Config::parse_from_str("[fluids]\nsim_hz=10\n", "legacy_fluid").unwrap();
+        assert_eq!(legacy_fluid.scheduler.fluid_interval_ticks, 6);
+
+        let invalid = Config::parse_from_str("[scheduler]\nfluid_interval_ticks=0\n", "bad");
+        assert!(invalid.is_err());
+
+        let invalid_rows = Config::parse_from_str(
+            "[scheduler]\nhydrology_settlement_rows_per_band=2\n",
+            "bad_rows",
+        );
+        assert!(invalid_rows.is_err());
+    }
+
+    #[test]
+    fn scheduler_roundtrip_saves_and_reloads_from_ini() {
+        let temp_path = std::env::temp_dir().join(format!(
+            "vox_scheduler_roundtrip_{}.ini",
+            std::process::id()
+        ));
+        let initial = "; scheduler comment\n[streaming]\nvision=8\ngeneration=9\nunload=10\n";
+        fs::write(&temp_path, initial).expect("escrever ini temporario");
+
+        let mut config = Config::load(Some(&temp_path)).expect("carregar ini");
+        config.scheduler.apply_preset(SchedulerPreset::HighFidelity);
+        config.scheduler.wind_interval_ticks = 22;
+        config
+            .save_render_features(&temp_path)
+            .expect("salvar config");
+
+        let saved_text = fs::read_to_string(&temp_path).expect("ler ini salvo");
+        assert!(saved_text.contains("; scheduler comment"));
+        assert!(saved_text.contains("[scheduler]"));
+        let reloaded = Config::load(Some(&temp_path)).expect("recarregar ini");
+        assert_eq!(reloaded.scheduler, config.scheduler);
+        let _ = fs::remove_file(&temp_path);
     }
 }

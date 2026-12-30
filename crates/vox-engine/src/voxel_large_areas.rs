@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use parking_lot::{Condvar, Mutex};
 
@@ -29,6 +31,7 @@ pub(crate) struct LargeAreaStream {
     exchange: Arc<AreaExchange>,
     requested: HashSet<StructureCell>,
     ready_columns: HashSet<[i32; 2]>,
+    dispatch_delay_ms: Arc<AtomicU64>,
 }
 
 struct AreaJobGuard {
@@ -50,7 +53,12 @@ impl LargeAreaStream {
             exchange,
             requested: HashSet::new(),
             ready_columns: HashSet::new(),
+            dispatch_delay_ms: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub(crate) fn delay_handle(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.dispatch_delay_ms)
     }
 
     pub(crate) fn is_ready(
@@ -97,7 +105,8 @@ impl LargeAreaStream {
                 continue;
             }
             let exchange = Arc::clone(&self.exchange);
-            let submitted = self.job_system.submit(JobPriority::Background, move || {
+            let delay_ms = self.dispatch_delay_ms.load(Ordering::Relaxed);
+            let work = move || {
                 let _guard = AreaJobGuard {
                     exchange: Arc::clone(&exchange),
                 };
@@ -115,7 +124,16 @@ impl LargeAreaStream {
                 queue.finished.push(area);
                 drop(queue);
                 (exchange.on_area_finished.lock())();
-            });
+            };
+            let submitted = if delay_ms > 0 {
+                self.job_system.submit_after(
+                    Duration::from_millis(delay_ms),
+                    JobPriority::Background,
+                    work,
+                )
+            } else {
+                self.job_system.submit(JobPriority::Background, work)
+            };
             if !submitted {
                 self.requested.remove(&cell);
                 let mut queue = self.exchange.queue.lock();

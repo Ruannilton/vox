@@ -26,7 +26,7 @@ use crate::particle_emitters::{
 use crate::physics::{JUMP_HEIGHT_VOXELS, PhysicsRayResult};
 use crate::physics_world::{
     FrozenInUnknownChunk, GameCollisionEvent, PHYSICS_GRAVITY_Y, PHYSICS_TERMINAL_VELOCITY_Y,
-    PhysicsWorld, VOXEL_COLLIDER_REBUILD_BUDGET_PER_FRAME, VoxelColliderCache,
+    PhysicsWorld, VoxelColliderCache,
     on_remove_physics_handle, spawn_physics_bodies_system, step_physics_world_system,
     sync_ecs_to_physics_system, sync_physics_to_ecs_system,
 };
@@ -412,6 +412,7 @@ impl EcsWorld {
         world.insert_resource(crate::subvoxel_render::SubvoxelRenderBuffer::default());
         world.insert_resource(crate::physics_world::SubvoxelColliderCache::default());
         world.insert_resource(WindState::default());
+        world.insert_resource(crate::simulation_scheduler::SimulationScheduler::default());
         let component_registry = ComponentRegistry::with_native_components(&mut world);
         world.insert_resource(component_registry);
 
@@ -461,11 +462,19 @@ impl EcsWorld {
                 crate::voxel_explosion::explosion_wavefront_system,
                 crate::block_behaviors::fuel_burner_tick_system,
                 crate::block_behaviors::light_animator_system,
+            )
+                .chain()
+                .in_set(FixedTickSet::Fast),
+        );
+        fixed_schedule.add_systems(
+            (
                 crate::chunk_ticker::chunk_ticker_step_system,
                 crate::flora_tickers::flora_ticker_apply_system,
             )
                 .chain()
-                .in_set(FixedTickSet::Fast),
+                .run_if(crate::simulation_scheduler::on_scheduled_system(
+                    crate::simulation_scheduler::ScheduledSystem::ChunkTickers,
+                )),
         );
         fixed_schedule.add_systems(
             crate::mob_lifecycle::mob_growth_system.in_set(FixedTickSet::Medium),
@@ -937,6 +946,18 @@ impl EcsWorld {
             .configure_job_system(job_system);
     }
 
+    pub fn apply_scheduler_config(
+        &mut self,
+        config: &vox_config::SimulationSchedulerConfig,
+    ) {
+        self.world
+            .resource_mut::<crate::simulation_scheduler::SimulationScheduler>()
+            .apply_config(config);
+        self.world
+            .resource_mut::<WindState>()
+            .apply_scheduler_config(config);
+    }
+
     pub fn shutdown_background_jobs(&mut self) {
         self.world.resource_mut::<WindState>().stop_jobs();
         self.world
@@ -1009,6 +1030,20 @@ impl EcsWorld {
                 focus_chunks.push(chunk);
             }
         }
+        let collider_budget = {
+            let current_tick = self.world.resource::<SimulationClock>().tick;
+            let scheduler = self
+                .world
+                .resource::<crate::simulation_scheduler::SimulationScheduler>();
+            let budget =
+                scheduler.budget(crate::simulation_scheduler::ScheduledSystem::PhysicsColliders);
+            let due = current_tick == 0
+                || scheduler.is_due(
+                    crate::simulation_scheduler::ScheduledSystem::PhysicsColliders,
+                    current_tick,
+                );
+            if due { budget } else { 0 }
+        };
         let rebuilt_chunks = {
             let mirror = voxel_engine.mirror().read();
             self.world
@@ -1019,7 +1054,7 @@ impl EcsWorld {
                         &mirror,
                         &focus_chunks,
                         2,
-                        VOXEL_COLLIDER_REBUILD_BUDGET_PER_FRAME,
+                        collider_budget,
                         600,
                     )
                 })

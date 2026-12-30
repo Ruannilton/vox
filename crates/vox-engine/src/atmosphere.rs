@@ -161,6 +161,10 @@ impl WorldAtmosphere {
         self.emitters.reset();
     }
 
+    pub fn apply_scheduler_config(&mut self, config: &vox_config::SimulationSchedulerConfig) {
+        self.biome_map.apply_scheduler_config(config);
+    }
+
     pub fn stop_background_jobs(&mut self) {
         self.biome_map.stop();
     }

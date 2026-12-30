@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Antigravity
 - **Branch**: `antigravity/environment-jobs-migration`
 - **Atualizado em**: 2026-12-30
-- **Próximo passo**: `USC-01`
-- **Bloqueios e achados**: alteração pré-existente em `mods/core/ecs/core.wasm` mantida intacta e fora dos commits. Builds e testes locais não serão executados (regra 17 do `AGENTS.md`).
+- **Próximo passo**: validar `USC-01`..`USC-07` no CI do GitHub Actions e marcar `[x]` após o pipeline verde
+- **Bloqueios e achados**: código, testes unitários (`vox-config`, `simulation_scheduler`, `job_system`), UI (aba `Simulacao`) e documentação concluídos na branch. Alteração pré-existente em `mods/core/ecs/core.wasm` mantida intacta e fora dos commits. Builds e testes locais não foram executados (regra 17 do `AGENTS.md`).
 
 ## Regras de Execução
 
