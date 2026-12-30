@@ -458,9 +458,10 @@ impl FluidSimulationHandle {
         #[cfg(debug_assertions)]
         {
             let mut sim_state = self.driver.sim_state.lock();
-            if !sim_state.final_journal_captured {
-                sim_state.journal_capture.capture_final(&sim_state.fluid);
-                sim_state.final_journal_captured = true;
+            let state = &mut *sim_state;
+            if !state.final_journal_captured {
+                state.journal_capture.capture_final(&state.fluid);
+                state.final_journal_captured = true;
             }
         }
     }

@@ -176,7 +176,7 @@ jobs:
       - name: Configurar Gungraun e Valgrind
         uses: gungraun/setup-gungraun@v1
         with:
-          version: "0.20.2"
+          runner-version: "0.20.2"
 
       - name: Executar microbenchmarks CPU (vox-framegraph e vox-vpack)
         run: cargo bench --manifest-path benches/Cargo.toml

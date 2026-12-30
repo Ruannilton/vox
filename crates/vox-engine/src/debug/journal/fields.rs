@@ -116,6 +116,12 @@ impl ToJournalValue for Entity {
     }
 }
 
+impl ToJournalValue for &str {
+    fn journal_value(&self) -> JournalValue {
+        JournalValue::Text((*self).to_owned())
+    }
+}
+
 pub(crate) fn linear_array(element: ElementKind, components: u8, bytes: &[u8]) -> JournalValue {
     JournalValue::Array(JournalArray {
         element,
