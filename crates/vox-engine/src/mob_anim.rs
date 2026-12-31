@@ -1,10 +1,12 @@
-use bevy_ecs::prelude::{Component, Has, Query, Res};
+use bevy_ecs::prelude::{Component, Has, Query, Res, ResMut};
 use glam::{Quat, Vec3};
+use vox_vpack::audio::{AudioCatalog, AudioEventKind};
 use vox_vpack::bbmodel::{
-    ParsedAnimationClip, quat_from_euler_deg_xyz, quat_nlerp, sample_clip_time,
+    AnimationLoopMode, MobAnimAudioMarker, ParsedAnimationClip, quat_from_euler_deg_xyz, quat_nlerp, sample_clip_time,
     sample_stop_motion_frame, sample_vec3_keyframes,
 };
 
+use crate::audio_events::{AudioCatalogHandle, AudioRequest, AudioRequestQueue, AudioTrigger};
 use crate::ecs::{FixedTimeAccumulator, Transform};
 use crate::mob::{
     MOB_ACTION_ATTACK, MOB_ACTION_CHASE, MOB_ACTION_DRINK, MOB_ACTION_FLEE, MOB_ACTION_GRAZE,
@@ -71,6 +73,8 @@ pub(crate) fn mob_animation_controller_system(
     fixed_time: Res<FixedTimeAccumulator>,
     catalog: Res<MobSpeciesCatalog>,
     frame_data: Res<MobRenderFrameData>,
+    audio_catalog: Option<Res<AudioCatalogHandle>>,
+    mut audio_requests: Option<ResMut<AudioRequestQueue>>,
     mut query: Query<(
         &MobSpeciesId,
         &Transform,
@@ -109,7 +113,8 @@ pub(crate) fn mob_animation_controller_system(
                 Some((clip_index, matches!(*key, "walk" | "flee" | "run" | "swim")))
             })
             .unwrap_or((0, false));
-        if target_index != state.active_clip_index {
+        let has_changed_clip = target_index != state.active_clip_index;
+        if has_changed_clip {
             state.previous_clip_index = state.active_clip_index;
             state.previous_clip_time = state.clip_time;
             state.active_clip_index = target_index;
@@ -126,7 +131,34 @@ pub(crate) fn mob_animation_controller_system(
 
         if intent.frozen == 0 {
             let speed = state.playback_speed;
+            let clip_start = state.clip_time;
             state.clip_time += dt * speed;
+            if let Some(clip) = archetype.clips.get(target_index as usize)
+                && let Some(audio_catalog) = audio_catalog.as_deref()
+                && let Some(audio_requests) = audio_requests.as_deref_mut()
+            {
+                let species_target = u32::from(species_id.0);
+                if has_changed_clip
+                    && audio_catalog
+                        .0
+                        .resolve(AudioEventKind::MobAnimationStart.id(), species_target)
+                        .is_some()
+                {
+                    audio_requests.push(AudioRequest::event(
+                        AudioEventKind::MobAnimationStart,
+                        species_target,
+                        transform.position,
+                        1.0,
+                    ));
+                }
+                for marker in crossed_audio_markers(clip, clip_start, state.clip_time) {
+                    audio_requests.push(AudioRequest {
+                        trigger: marker_trigger(&audio_catalog.0, marker, species_target),
+                        position: Some(transform.position.to_array()),
+                        intensity: marker.intensity,
+                    });
+                }
+            }
             state.previous_clip_time += dt;
             if state.has_previous {
                 state.blend_alpha = (state.blend_alpha + dt / MOB_ANIM_CROSSFADE_SECONDS).min(1.0);
@@ -331,6 +363,41 @@ fn sample_bone_clip_delta(
     (Vec3::ZERO, Quat::IDENTITY, 1.0)
 }
 
+fn crossed_audio_markers(
+    clip: &ParsedAnimationClip,
+    start_seconds: f32,
+    end_seconds: f32,
+) -> impl Iterator<Item = &MobAnimAudioMarker> {
+    let is_looping = clip.loop_mode == AnimationLoopMode::Loop && clip.duration > 1.0e-5;
+    clip.audio_markers.iter().filter(move |marker| {
+        if !is_looping {
+            return (start_seconds..end_seconds).contains(&marker.time_seconds);
+        }
+        let occurrences = |seconds: f32| {
+            ((seconds - marker.time_seconds) / clip.duration)
+                .ceil()
+                .max(0.0)
+        };
+        occurrences(end_seconds) > occurrences(start_seconds)
+    })
+}
+
+fn marker_trigger(
+    catalog: &AudioCatalog,
+    marker: &MobAnimAudioMarker,
+    species_target: u32,
+) -> AudioTrigger {
+    if let Some(sound) = catalog.sound_index(&marker.event) {
+        return AudioTrigger::Sound(sound);
+    }
+    AudioTrigger::Event {
+        event: catalog
+            .event_id(&marker.event)
+            .unwrap_or_else(|| AudioEventKind::MobAnimationMarker.id()),
+        target: species_target,
+    }
+}
+
 fn wrap_angle(angle: f32) -> f32 {
     let two_pi = std::f32::consts::TAU;
     let mut a = (angle + std::f32::consts::PI) % two_pi;
@@ -346,6 +413,47 @@ mod tests {
     use crate::mob_baker::BakedBoneRest;
     use crate::voxel_types::MobArchetypeGpu;
     use vox_vpack::bbmodel::{AnimationLoopMode, BoneAnimTrack, BoneKeyframe, StopMotionKeyframe, StopMotionTrack};
+
+    fn clip_with_marker(loop_mode: AnimationLoopMode, time_seconds: f32) -> ParsedAnimationClip {
+        ParsedAnimationClip {
+            duration: 1.0,
+            loop_mode,
+            audio_markers: vec![MobAnimAudioMarker {
+                time_seconds,
+                event: "core:step".to_owned(),
+                intensity: 1.0,
+            }],
+            ..ParsedAnimationClip::default()
+        }
+    }
+
+    fn count_crossings(clip: &ParsedAnimationClip, ticks: u32) -> usize {
+        (0..ticks)
+            .map(|tick| {
+                let start = tick as f32 / 16.0;
+                crossed_audio_markers(clip, start, start + 1.0 / 16.0).count()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn audio_markers_fire_once_per_loop() {
+        for time_seconds in [0.0, 0.25, 0.3, 0.99] {
+            let clip = clip_with_marker(AnimationLoopMode::Loop, time_seconds);
+            assert_eq!(count_crossings(&clip, 16), 1, "{time_seconds}");
+            assert_eq!(count_crossings(&clip, 48), 3, "{time_seconds}");
+        }
+    }
+
+    #[test]
+    fn audio_markers_fire_once_when_the_clip_does_not_loop() {
+        for loop_mode in [AnimationLoopMode::Once, AnimationLoopMode::Hold] {
+            for time_seconds in [0.0, 0.5, 1.0] {
+                let clip = clip_with_marker(loop_mode, time_seconds);
+                assert_eq!(count_crossings(&clip, 64), 1, "{time_seconds}");
+            }
+        }
+    }
 
     #[test]
     fn evaluates_crossfade_and_procedural_offsets() {
@@ -398,6 +506,7 @@ mod tests {
                         fps: 8.0,
                         keyframes: vec![StopMotionKeyframe { time: 0.0, frame_index: 1 }],
                     }],
+                    audio_markers: Vec::new(),
                 },
                 ParsedAnimationClip {
                     name: "walk".to_owned(),
@@ -411,6 +520,7 @@ mod tests {
                         scales: Vec::new(),
                     }],
                     stop_motion_tracks: Vec::new(),
+                    audio_markers: Vec::new(),
                 },
             ],
             bounds_radius: 1.0,

@@ -78,6 +78,7 @@ const SUBVOXEL_HASH_CAPACITY: u64 = 65_536;
 
 pub const AUTOSAVE_MINUTES_DEFAULT: u32 = 5;
 pub const AUTOSAVE_MINUTES_MAX: u32 = 60;
+pub const AUDIO_VOLUME_PERCENT_MAX: u32 = 100;
 pub const WORLD_DAY_LENGTH_MINUTES_DEFAULT: u32 = 20;
 pub const WORLD_DAY_LENGTH_MINUTES_MIN: u32 = 5;
 pub const WORLD_DAY_LENGTH_MINUTES_MAX: u32 = 120;
@@ -118,6 +119,25 @@ pub(crate) const RENDER_QUALITY_PRESETS: [RenderQualityPreset; 6] = [
     RenderQualityPreset::HighGi,
     RenderQualityPreset::Ultra,
 ];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AcousticQuality {
+    Off,
+    Occlusion,
+    #[default]
+    Full,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioConfig {
+    pub master: u32,
+    pub ambience: u32,
+    pub effects: u32,
+    pub mobs: u32,
+    pub music: u32,
+    pub ui: u32,
+    pub quality: AcousticQuality,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextureFilterMode {
@@ -577,6 +597,7 @@ pub struct Config {
     pub subvoxel_render_radius: u32,
     pub subvoxel_exact_collider_rebuild_budget: u32,
     pub autosave_minutes: u32,
+    pub audio: AudioConfig,
     pub world_day_length_minutes: u32,
     pub world_fixed_time: Option<f32>,
     pub cloud_height: u32,
@@ -693,6 +714,20 @@ pub enum ConfigError {
     Invalid(String),
 }
 
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            master: 80,
+            ambience: 80,
+            effects: 100,
+            mobs: 100,
+            music: 70,
+            ui: 80,
+            quality: AcousticQuality::Full,
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         let mut configuration = Self {
@@ -769,6 +804,7 @@ impl Default for Config {
             subvoxel_render_radius: SUBVOXEL_RENDER_RADIUS_DEFAULT,
             subvoxel_exact_collider_rebuild_budget: SUBVOXEL_EXACT_COLLIDER_REBUILD_BUDGET_DEFAULT,
             autosave_minutes: AUTOSAVE_MINUTES_DEFAULT,
+            audio: AudioConfig::default(),
             world_day_length_minutes: WORLD_DAY_LENGTH_MINUTES_DEFAULT,
             world_fixed_time: None,
             cloud_height: CLOUD_HEIGHT_DEFAULT,
@@ -1209,10 +1245,34 @@ impl Config {
             ],
             line_ending,
         );
-        let updated = update_ini_section_keys(
+        let scheduler_updated = update_ini_section_keys(
             &streaming_updated,
             "scheduler",
             &scheduler_pairs,
+            line_ending,
+        );
+        let audio = &self.audio;
+        let volume_texts = [
+            audio.master,
+            audio.ambience,
+            audio.effects,
+            audio.mobs,
+            audio.music,
+            audio.ui,
+        ]
+        .map(|volume| volume.to_string());
+        let updated = update_ini_section_keys(
+            &scheduler_updated,
+            "audio",
+            &[
+                ("master", volume_texts[0].as_str()),
+                ("ambience", volume_texts[1].as_str()),
+                ("effects", volume_texts[2].as_str()),
+                ("mobs", volume_texts[3].as_str()),
+                ("music", volume_texts[4].as_str()),
+                ("ui", volume_texts[5].as_str()),
+                ("quality", acoustic_quality_name(audio.quality)),
+            ],
             line_ending,
         );
         replace_file(path, &updated)
@@ -1732,6 +1792,10 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
             }
             continue;
         }
+        if full_key == "audio.quality" {
+            configuration.audio.quality = parse_acoustic_quality(value_raw, path, line_index)?;
+            continue;
+        }
         if full_key == "fluids.sim_hz" {
             explicit_fluid_sim_hz = true;
         }
@@ -1805,6 +1869,12 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
             "compute.batches_in_flight" => &mut configuration.batches_in_flight,
             "sync.frames_in_flight" => &mut configuration.frames_in_flight,
             "save.autosave_minutes" => &mut configuration.autosave_minutes,
+            "audio.master" => &mut configuration.audio.master,
+            "audio.ambience" => &mut configuration.audio.ambience,
+            "audio.effects" => &mut configuration.audio.effects,
+            "audio.mobs" => &mut configuration.audio.mobs,
+            "audio.music" => &mut configuration.audio.music,
+            "audio.ui" => &mut configuration.audio.ui,
             _ => {
                 warn!(
                     "{}:{}: chave desconhecida '[{}] {}'; ignorada",
@@ -1943,6 +2013,21 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
             "compute.batches_in_flight = {} fora do intervalo valido 1..8",
             configuration.batches_in_flight
         )));
+    }
+    let audio = &configuration.audio;
+    for (key, volume) in [
+        ("master", audio.master),
+        ("ambience", audio.ambience),
+        ("effects", audio.effects),
+        ("mobs", audio.mobs),
+        ("music", audio.music),
+        ("ui", audio.ui),
+    ] {
+        if volume > AUDIO_VOLUME_PERCENT_MAX {
+            return Err(ConfigError::Invalid(format!(
+                "audio.{key} = {volume} fora do intervalo valido 0..{AUDIO_VOLUME_PERCENT_MAX}"
+            )));
+        }
     }
     if configuration.autosave_minutes > AUTOSAVE_MINUTES_MAX {
         return Err(ConfigError::Invalid(format!(
@@ -2435,11 +2520,34 @@ fn is_valid_ini_section(section: &str) -> bool {
             | "graphics"
             | "world"
             | "scheduler"
+            | "audio"
     )
 }
 
 fn allowed_device_budget(device_local_budget_bytes: u64) -> u64 {
     (device_local_budget_bytes * CONFIG_BUDGET_MARGIN_NUMERATOR) / CONFIG_BUDGET_MARGIN_DENOMINATOR
+}
+
+fn parse_acoustic_quality(
+    value_raw: &str,
+    path: &str,
+    line_index: usize,
+) -> Result<AcousticQuality, ConfigError> {
+    [
+        AcousticQuality::Off,
+        AcousticQuality::Occlusion,
+        AcousticQuality::Full,
+    ]
+    .into_iter()
+    .find(|quality| acoustic_quality_name(*quality) == value_raw)
+    .ok_or_else(|| {
+        ConfigError::Invalid(format!(
+            "{}:{}: valor malformado '{}' para '[audio] quality' (esperado off, occlusion ou full)",
+            path,
+            line_index + 1,
+            value_raw
+        ))
+    })
 }
 
 fn parse_bool_value(
@@ -2548,6 +2656,14 @@ pub(crate) fn cloud_mode_name(mode: CloudMode) -> &'static str {
 
 pub(crate) fn ground_fog_name(enabled: bool) -> &'static str {
     if enabled { "on" } else { "off" }
+}
+
+pub(crate) fn acoustic_quality_name(quality: AcousticQuality) -> &'static str {
+    match quality {
+        AcousticQuality::Off => "off",
+        AcousticQuality::Occlusion => "occlusion",
+        AcousticQuality::Full => "full",
+    }
 }
 
 pub(crate) fn wind_push_name(enabled: bool) -> &'static str {
@@ -3330,6 +3446,21 @@ mod tests {
         let fitted = cfg.fit_to_memory_budget(tight).unwrap();
         assert!(fitted.distance_reduced_by_memory());
         assert!(!fitted.vision_limit_pending_restart());
+    }
+
+    #[test]
+    fn audio_volumes_and_quality_parse_and_range() {
+        let parsed = Config::parse_from_str(
+            "[audio]\nmaster=0\nmusic=100\nquality=occlusion\n",
+            "teste",
+        )
+        .unwrap();
+        assert_eq!(parsed.audio.master, 0);
+        assert_eq!(parsed.audio.music, 100);
+        assert_eq!(parsed.audio.effects, AudioConfig::default().effects);
+        assert_eq!(parsed.audio.quality, AcousticQuality::Occlusion);
+        assert!(Config::parse_from_str("[audio]\nmaster=101\n", "teste").is_err());
+        assert!(Config::parse_from_str("[audio]\nquality=alta\n", "teste").is_err());
     }
 
     #[test]

@@ -14,6 +14,7 @@ use vox_vpack::{
     worldgen_column_cpu, worldgen_column_topographic_cpu,
 };
 
+use crate::audio_zones::{StructureVolume, ZoneVolume};
 use crate::flora_tickers::NativeTickerCatalog;
 use crate::structure_roads::RoadBlueprint;
 use crate::structure_terrain_fit::{GroundSample, compute_terrain_fit};
@@ -107,6 +108,8 @@ struct StructureBoxEntry {
     cell: Option<StructureCell>,
     definition_index: u32,
     flags: u32,
+    anchor: [i32; 3],
+    rotation_yaw: u32,
     bounds: AabbI32,
 }
 
@@ -1876,6 +1879,8 @@ impl MultiblockRegistry {
                 cell,
                 definition_index,
                 flags,
+                anchor,
+                rotation_yaw,
                 bounds,
             };
             for &chunk in &self.instances[slot_index as usize].intersecting_chunks {
@@ -1995,6 +2000,47 @@ impl MultiblockRegistry {
             }
         }
         None
+    }
+
+    pub(crate) fn structure_volumes_near(
+        &self,
+        world_voxel: [i32; 3],
+        is_wanted: impl Fn(u32) -> bool,
+    ) -> Vec<StructureVolume> {
+        let (center, _) = voxel_chunk_and_index(world_voxel);
+        let mut volumes: Vec<StructureVolume> = Vec::new();
+        for offset in 0..27 {
+            let chunk = [
+                center[0] + offset % 3 - 1,
+                center[1] + offset / 3 % 3 - 1,
+                center[2] + offset / 9 - 1,
+            ];
+            for entry in self.structure_boxes_by_chunk.get(&chunk).into_iter().flatten() {
+                let is_known = volumes.iter().any(|known| {
+                    known.anchor == entry.anchor
+                        && known.definition_index == entry.definition_index
+                });
+                if is_known || !is_wanted(entry.definition_index) {
+                    continue;
+                }
+                let Some(definition) = self
+                    .assets
+                    .structure_definitions
+                    .get(entry.definition_index as usize)
+                else {
+                    continue;
+                };
+                volumes.push(StructureVolume {
+                    definition_index: entry.definition_index,
+                    bounds: ZoneVolume::from_voxels(entry.bounds.min_point, entry.bounds.max_point),
+                    anchor: entry.anchor,
+                    rotation_yaw: entry.rotation_yaw,
+                    size: definition.size,
+                    anchor_offset: definition.anchor_offset,
+                });
+            }
+        }
+        volumes
     }
 
     pub(crate) fn is_covered_by_large_area(&mut self, anchor: [i32; 3]) -> bool {

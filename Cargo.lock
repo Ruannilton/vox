@@ -8990,6 +8990,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vk-mem",
+ "vox-audio",
  "vox-config",
  "vox-framegraph",
  "vox-journal",

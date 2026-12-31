@@ -5,7 +5,9 @@ mod travel;
 
 use bevy_ecs::prelude::{Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
 use glam::Vec3;
+use vox_vpack::audio::AudioEventKind;
 
+use crate::audio_events::{AudioRequest, AudioRequestQueue};
 use crate::ecs::{FluidHandle, PendingWorldCommands, PlayerTag, Transform};
 use crate::mob::{
     MOB_ACTION_FLEE, MobAnimationIntent, MobBrainOverride, MobBrainState, MobDiet, MobFear,
@@ -482,6 +484,7 @@ pub(crate) fn mob_attack_resolution_system(
     clock: Res<SimulationClock>,
     mut attacks: ResMut<MobAttackQueue>,
     mut message_bus: Option<ResMut<DynamicMessageBus>>,
+    mut audio_requests: Option<ResMut<AudioRequestQueue>>,
     mut mob_query: AttackResolutionMobQuery<'_, '_>,
 ) {
     if attacks.attacks.is_empty() {
@@ -522,6 +525,14 @@ pub(crate) fn mob_attack_resolution_system(
             );
         }
         let has_killed = vitals.health <= 0.0;
+        if let Some(audio_requests) = audio_requests.as_deref_mut() {
+            audio_requests.push(AudioRequest::event(
+                AudioEventKind::MobAttack,
+                attacker_species_id,
+                attacker_position,
+                1.0,
+            ));
+        }
         if let Some(bus) = message_bus.as_deref_mut() {
             push_mob_message(
                 bus,

@@ -1033,6 +1033,22 @@ pub fn native_component_catalog() -> Vec<ComponentSchemaAsset> {
             ],
         ),
         native_schema(
+            "vox:audio_trigger_box",
+            "AudioTriggerBox",
+            "Caixa de Som",
+            "Áudio",
+            &["block", "mob"],
+            vec![
+                native_field("minimum", ComponentFieldKind::Vec3F32, json!([-4.0, -4.0, -4.0])),
+                native_field("maximum", ComponentFieldKind::Vec3F32, json!([4.0, 4.0, 4.0])),
+                native_field("fade_blocks", ComponentFieldKind::F32, json!(1.0)),
+                native_field("zone_id", ComponentFieldKind::U32, json!(0)),
+                native_field("enter_sound_id", ComponentFieldKind::U32, json!(0)),
+                native_field("exit_sound_id", ComponentFieldKind::U32, json!(0)),
+                native_field("priority", ComponentFieldKind::I32, json!(0)),
+            ],
+        ),
+        native_schema(
             "vox:wind_source",
             "WindSource",
             "Fonte de Vento",

@@ -1,7 +1,7 @@
 use tracing::info;
 
 use crate::config::{
-    AoMode, CloudMode, Config, DirectLightMode, GiMode, GiQuality, LightingMode, ParticleMode,
+    AUDIO_VOLUME_PERCENT_MAX, AcousticQuality, AoMode, AudioConfig, CloudMode, Config, DirectLightMode, GiMode, GiQuality, LightingMode, ParticleMode,
     RenderQualityPreset, SCHEDULER_BIOME_MAP_INTERVAL_TICKS_MAX,
     SCHEDULER_BIOME_TILES_PER_STEP_MAX, SCHEDULER_CHUNK_TICKER_INTERVAL_TICKS_MAX,
     SCHEDULER_COLLIDER_DISPATCH_BUDGET_MAX, SCHEDULER_COLLIDER_INTERVAL_TICKS_MAX,
@@ -92,6 +92,7 @@ enum SettingsMenuTab {
     #[default]
     Graphics,
     Simulation,
+    Audio,
 }
 
 pub struct UiHudState {
@@ -622,11 +623,15 @@ impl UiHudState {
                         SettingsMenuTab::Simulation,
                         "Simulacao",
                     );
+                    ui.selectable_value(&mut self.menu_tab, SettingsMenuTab::Audio, "Som");
                 });
                 ui.separator();
 
                 if self.menu_tab == SettingsMenuTab::Simulation {
                     draw_scheduler_settings(ui, &mut config.scheduler, job_worker_count);
+                    ui.separator();
+                } else if self.menu_tab == SettingsMenuTab::Audio {
+                    draw_audio_settings(ui, &mut config.audio);
                     ui.separator();
                 } else {
                 let current_preset = config.detect_quality_preset();
@@ -880,6 +885,39 @@ fn scheduler_preset_label(preset: SchedulerPreset) -> &'static str {
         SchedulerPreset::Balanced => "Equilibrado",
         SchedulerPreset::HighFidelity => "Alta Fidelidade",
     }
+}
+
+fn draw_audio_settings(ui: &mut egui::Ui, audio: &mut AudioConfig) {
+    for (label, volume) in [
+        ("Volume geral", &mut audio.master),
+        ("Ambiente", &mut audio.ambience),
+        ("Efeitos", &mut audio.effects),
+        ("Criaturas", &mut audio.mobs),
+        ("Musica", &mut audio.music),
+        ("Interface", &mut audio.ui),
+    ] {
+        ui.add(
+            egui::Slider::new(volume, 0..=AUDIO_VOLUME_PERCENT_MAX)
+                .text(label)
+                .suffix("%"),
+        );
+    }
+    let quality_label = |quality| match quality {
+        AcousticQuality::Off => "Desligada",
+        AcousticQuality::Occlusion => "Paredes abafam o som",
+        AcousticQuality::Full => "Completa (eco e portas)",
+    };
+    egui::ComboBox::from_label("Acustica do ambiente")
+        .selected_text(quality_label(audio.quality))
+        .show_ui(ui, |ui| {
+            for quality in [
+                AcousticQuality::Off,
+                AcousticQuality::Occlusion,
+                AcousticQuality::Full,
+            ] {
+                ui.selectable_value(&mut audio.quality, quality, quality_label(quality));
+            }
+        });
 }
 
 fn draw_tick_interval_slider(

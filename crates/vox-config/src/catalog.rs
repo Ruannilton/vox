@@ -1,7 +1,7 @@
 use crate::config::{
-    CLOUD_COVERAGE_MAX, CLOUD_COVERAGE_MIN, CLOUD_HEIGHT_MAX, CLOUD_HEIGHT_MIN, CLOUD_SPEED_MAX,
+    AUDIO_VOLUME_PERCENT_MAX, CLOUD_COVERAGE_MAX, CLOUD_COVERAGE_MIN, CLOUD_HEIGHT_MAX, CLOUD_HEIGHT_MIN, CLOUD_SPEED_MAX,
     CLOUD_SPEED_MIN, CLOUD_THICKNESS_MAX, CLOUD_THICKNESS_MIN, Config, ConfigError,
-    RENDER_QUALITY_PRESETS, RenderQualityPreset, ao_mode_name, cloud_mode_name,
+    RENDER_QUALITY_PRESETS, RenderQualityPreset, acoustic_quality_name, ao_mode_name, cloud_mode_name,
     derive_and_validate, direct_light_mode_name, gi_mode_name, gi_quality_name,
     ground_fog_name, lighting_mode_name, parse_ini, particle_mode_name, shadow_mode_name, wind_push_name,
     surface_cache_filter_name, texture_filter_name,
@@ -101,6 +101,12 @@ const CLOUD_MODES: &[SettingChoice] = &[
 const GROUND_FOG_MODES: &[SettingChoice] = &[choice("off", "Desligada"), choice("on", "Ligada")];
 
 const WIND_PUSH_MODES: &[SettingChoice] = &[choice("off", "Desligado"), choice("on", "Ligado")];
+
+const ACOUSTIC_QUALITIES: &[SettingChoice] = &[
+    choice("off", "Desligada"),
+    choice("occlusion", "Paredes abafam o som"),
+    choice("full", "Completa (eco e portas)"),
+];
 
 const PARTICLE_MODES: &[SettingChoice] = &[
     choice("off", "Desligadas"),
@@ -542,6 +548,55 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         SettingGroup::World,
         SettingKind::Choice(WIND_PUSH_MODES),
     ),
+    basic(
+        "audio",
+        "master",
+        "Volume geral (%)",
+        SettingGroup::Audio,
+        integer(0, AUDIO_VOLUME_PERCENT_MAX, 5),
+    ),
+    basic(
+        "audio",
+        "ambience",
+        "Volume do ambiente (%)",
+        SettingGroup::Audio,
+        integer(0, AUDIO_VOLUME_PERCENT_MAX, 5),
+    ),
+    basic(
+        "audio",
+        "effects",
+        "Volume dos efeitos (%)",
+        SettingGroup::Audio,
+        integer(0, AUDIO_VOLUME_PERCENT_MAX, 5),
+    ),
+    basic(
+        "audio",
+        "mobs",
+        "Volume das criaturas (%)",
+        SettingGroup::Audio,
+        integer(0, AUDIO_VOLUME_PERCENT_MAX, 5),
+    ),
+    basic(
+        "audio",
+        "music",
+        "Volume da música (%)",
+        SettingGroup::Audio,
+        integer(0, AUDIO_VOLUME_PERCENT_MAX, 5),
+    ),
+    basic(
+        "audio",
+        "ui",
+        "Volume da interface (%)",
+        SettingGroup::Audio,
+        integer(0, AUDIO_VOLUME_PERCENT_MAX, 5),
+    ),
+    basic(
+        "audio",
+        "quality",
+        "Acústica do ambiente",
+        SettingGroup::Audio,
+        SettingKind::Choice(ACOUSTIC_QUALITIES),
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -551,6 +606,7 @@ pub enum SettingGroup {
     World,
     Fluids,
     Performance,
+    Audio,
 }
 
 impl SettingGroup {
@@ -561,6 +617,7 @@ impl SettingGroup {
             SettingGroup::World => "Mundo",
             SettingGroup::Fluids => "Líquidos",
             SettingGroup::Performance => "Desempenho",
+            SettingGroup::Audio => "Som",
         }
     }
 }
@@ -726,6 +783,15 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("compute", "batches_in_flight") => SettingValue::Integer(configuration.batches_in_flight),
         ("sync", "frames_in_flight") => SettingValue::Integer(configuration.frames_in_flight),
         ("save", "autosave_minutes") => SettingValue::Integer(configuration.autosave_minutes),
+        ("audio", "master") => SettingValue::Integer(configuration.audio.master),
+        ("audio", "ambience") => SettingValue::Integer(configuration.audio.ambience),
+        ("audio", "effects") => SettingValue::Integer(configuration.audio.effects),
+        ("audio", "mobs") => SettingValue::Integer(configuration.audio.mobs),
+        ("audio", "music") => SettingValue::Integer(configuration.audio.music),
+        ("audio", "ui") => SettingValue::Integer(configuration.audio.ui),
+        ("audio", "quality") => {
+            choice_value(acoustic_quality_name(configuration.audio.quality))
+        }
         ("graphics", "clouds") => choice_value(cloud_mode_name(features.clouds)),
         ("graphics", "ground_fog") => choice_value(ground_fog_name(features.ground_fog)),
         ("graphics", "particles") => choice_value(particle_mode_name(features.particles)),

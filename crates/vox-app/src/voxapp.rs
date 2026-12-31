@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use ash::vk::{self};
 use tracing::{error, info, warn};
 use vox_engine::atmosphere::AtmosphereInput;
+use vox_engine::audio_runtime::GameAudio;
 use vox_engine::bench_runner::BenchRunner;
 use vox_engine::camera_chunk_tracker::CameraChunkTracker;
 use vox_engine::cli::CliOptions;
@@ -110,6 +111,7 @@ pub(crate) struct VoxApp {
     bench_runner: Option<BenchRunner>,
     simulated_elapsed_seconds: f64,
     tracy_capture: Option<TracyCaptureSession>,
+    audio: Option<GameAudio>,
     #[cfg(debug_assertions)]
     debug_api: Option<DebugApi>,
 }
@@ -167,6 +169,7 @@ impl VoxApp {
             bench_runner: None,
             simulated_elapsed_seconds: 0.0,
             tracy_capture,
+            audio: None,
             #[cfg(debug_assertions)]
             debug_api: None,
         }
@@ -265,6 +268,9 @@ impl VoxApp {
         self.ecs.destroy_player(voxel_engine);
         self.ecs.shutdown_wasm_mods();
         self.ecs.shutdown_background_jobs();
+        if let Some(mut audio) = self.audio.take() {
+            audio.shutdown();
+        }
         engine_state.atmosphere.stop_background_jobs();
 
         voxel_engine.stop_workers();
@@ -488,6 +494,7 @@ impl VoxApp {
             debug_api.service_main(&mut MainView {
                 ecs: &mut self.ecs,
                 config: &self.config,
+                audio: self.audio.as_ref(),
                 snapshot: self.last_snapshot,
                 engine_version: crate::ENGINE_VERSION,
                 uptime: self.start_instant.elapsed(),
