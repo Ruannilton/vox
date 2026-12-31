@@ -51,6 +51,9 @@ pub(crate) fn render_block_audio_section(
             ));
         }
     }
+    content = content.child(render_help(
+        "O som do vento na folhagem só toca em blocos que deixam o vento passar, como folhas.",
+    ));
     render_audio_section(app, "block-audio", "Áudio", content, cx)
 }
 
@@ -421,7 +424,7 @@ fn render_open_button(id: String, index: usize, cx: &mut Context<VoxModStudioApp
         "Abrir na aba Áudio",
         false,
         true,
-        move |this: &mut VoxModStudioApp, _, cx| this.open_audio_asset(index, cx),
+        move |this: &mut VoxModStudioApp, window, cx| this.open_audio_asset(index, window, cx),
         cx,
     )
     .into_any_element()

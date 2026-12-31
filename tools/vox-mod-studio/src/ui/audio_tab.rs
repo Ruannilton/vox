@@ -170,7 +170,11 @@ fn render_audio_list(app: &VoxModStudioApp, cx: &mut Context<VoxModStudioApp>) -
             assets().count(),
             "Novo item",
             &editor.filter_input,
-            "Nada aqui ainda. Use o + para criar.",
+            if has_filter {
+                "Nenhum item corresponde ao filtro."
+            } else {
+                "Nada aqui ainda. Use o + para criar."
+            },
             entries,
             has_filter,
             |this: &mut VoxModStudioApp, _, cx| this.add_audio_asset(cx),

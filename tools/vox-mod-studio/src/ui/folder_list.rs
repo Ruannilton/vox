@@ -545,10 +545,11 @@ fn folder_section_id(collection: FolderCollection, folder: &str) -> String {
 
 pub(crate) fn folder_popover(id: &'static str, pos: Point<Pixels>, window: &Window) -> Stateful<Div> {
     let highest_top = (window.viewport_size().height - px(FOLDER_POPOVER_MAX_HEIGHT)).max(px(0.0));
+    let highest_left = (window.viewport_size().width - px(FOLDER_POPOVER_WIDTH)).max(px(0.0));
     div()
         .id(id)
         .absolute()
-        .left(pos.x)
+        .left(pos.x.min(highest_left))
         .top(pos.y.min(highest_top))
         .w(px(FOLDER_POPOVER_WIDTH))
         .p(px(SPACE_1))

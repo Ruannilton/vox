@@ -37,6 +37,8 @@ use crate::ui::mobs_tab::{parse_mob_rig_for_key, sorted_mob_keys};
 const SAMPLE_CHOICE_PREFIX: &str = "asset:";
 const PATCH_CHOICE_PREFIX: &str = "patch:";
 const VALUE_TOLERANCE: f64 = 1e-5;
+const LONGEST_SECONDS: f32 = 600.0;
+const COMFORTABLE_SECONDS: f32 = 30.0;
 const DISPLAY_TOLERANCE: f32 = 1e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +103,7 @@ pub(crate) struct AudioEditorState {
     saved_paths: BTreeMap<String, String>,
     numbers: Vec<NumericSliderField>,
     slider_subscriptions: Vec<Subscription>,
+    name_before_edit: String,
     synced_context: Option<AudioContext>,
     player: AudioPreviewPlayer,
     cache: ClipCache,
@@ -123,11 +126,13 @@ impl AudioEditorState {
         let mut subscriptions = vec![cx.subscribe_in(
             &name_input,
             window,
-            |this, input, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
+            |this, input, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
                     this.rename_selected_audio(&text, cx);
                 }
+                InputEvent::Blur | InputEvent::PressEnter { .. } => this.remember_audio_name(),
+                _ => {}
             },
         )];
         for input in [&filter_input, &choice_input] {
@@ -144,7 +149,7 @@ impl AudioEditorState {
                 spec.default,
                 NumericSliderConfig {
                     min: spec.min,
-                    max: spec.max,
+                    max: comfortable_maximum(spec),
                     step: spec.step,
                     is_integer: spec.is_integer,
                 },
@@ -203,6 +208,7 @@ impl AudioEditorState {
             saved_paths: BTreeMap::new(),
             numbers,
             slider_subscriptions,
+            name_before_edit: String::new(),
             synced_context: None,
             player: AudioPreviewPlayer::default(),
             cache: ClipCache::default(),
@@ -306,7 +312,15 @@ impl VoxModStudioApp {
         cx.notify();
     }
 
-    pub(crate) fn open_audio_asset(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(crate) fn open_audio_asset(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.audio_editor
+            .filter_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
         self.stop_audio_preview(cx);
         self.active_tab = StudioTab::Audio;
         self.active_popover = None;
@@ -888,6 +902,7 @@ impl VoxModStudioApp {
         let mut markers = self.selected_clip_markers();
         markers.push(marker.clone());
         self.write_markers(markers, Some(&marker));
+        self.audio_editor.request_sync();
         cx.notify();
     }
 
@@ -897,6 +912,7 @@ impl VoxModStudioApp {
             markers.remove(index);
             self.write_markers(markers, None);
             self.audio_editor.selected_marker = 0;
+            self.audio_editor.request_sync();
         }
         cx.notify();
     }
@@ -1207,6 +1223,13 @@ impl VoxModStudioApp {
         self.mark_project_dirty();
     }
 
+    fn remember_audio_name(&mut self) {
+        self.audio_editor.name_before_edit = self
+            .selected_audio()
+            .map(|asset| asset.name().to_string())
+            .unwrap_or_default();
+    }
+
     fn rename_selected_audio(&mut self, text: &str, cx: &mut Context<Self>) {
         let index = self.audio_editor.selected;
         let Some(asset) = self.selected_audio() else {
@@ -1217,23 +1240,34 @@ impl VoxModStudioApp {
             cx.notify();
             return;
         }
-        let previous_path = asset.relative_path().to_string();
-        let previous_item = asset.item_name().to_string();
-        match rename_audio_asset(&mut self.project, index, text) {
-            Ok(item) => {
-                let path = self.project.sounds[index].relative_path().to_string();
-                let saved_paths = &mut self.audio_editor.saved_paths;
-                let saved_path = saved_paths.remove(&previous_path).unwrap_or(previous_path);
-                if saved_path != path {
-                    saved_paths.insert(path, saved_path);
+        match self.move_audio_asset(index, text) {
+            Ok(()) => self.audio_editor.name_error = None,
+            Err(message) => {
+                let original_name = self.audio_editor.name_before_edit.clone();
+                let is_half_typed = self.project.sounds[index].name() != original_name;
+                if is_half_typed && !original_name.is_empty() {
+                    let _ = self.move_audio_asset(index, &original_name);
                 }
-                self.follow_item_rename(FolderCollection::Sounds, index, &previous_item, &item);
-                self.audio_editor.name_error = None;
-                self.mark_project_dirty();
+                self.audio_editor.name_error = Some(message);
             }
-            Err(message) => self.audio_editor.name_error = Some(message),
         }
         cx.notify();
+    }
+
+    fn move_audio_asset(&mut self, index: usize, text: &str) -> Result<(), String> {
+        let asset = &self.project.sounds[index];
+        let previous_path = asset.relative_path().to_string();
+        let previous_item = asset.item_name().to_string();
+        let item = rename_audio_asset(&mut self.project, index, text)?;
+        let path = self.project.sounds[index].relative_path().to_string();
+        let saved_paths = &mut self.audio_editor.saved_paths;
+        let saved_path = saved_paths.remove(&previous_path).unwrap_or(previous_path);
+        if saved_path != path {
+            saved_paths.insert(path, saved_path);
+        }
+        self.follow_item_rename(FolderCollection::Sounds, index, &previous_item, &item);
+        self.mark_project_dirty();
+        Ok(())
     }
 
     fn sync_audio_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1246,6 +1280,7 @@ impl VoxModStudioApp {
             self.audio_editor
                 .name_input
                 .update(cx, |input, cx| input.set_value(name, window, cx));
+            self.remember_audio_name();
         }
         let markers = if self.active_tab == StudioTab::Mobs {
             self.selected_clip_markers()
@@ -1262,12 +1297,53 @@ impl VoxModStudioApp {
                 let value = self
                     .read_audio_number(spec, &markers)
                     .map_or(spec.default, |value| value as f32);
+                self.fit_audio_slider(number, spec, value, window, cx);
                 self.audio_editor
                     .number_mut(number)
                     .sync_value(value, window, cx);
             }
         }
         cx.notify();
+    }
+
+    fn fit_audio_slider(
+        &mut self,
+        number: usize,
+        spec: &AudioNumberSpec,
+        value: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content_range = match (spec.scope, spec.pointer.rsplit_once('/')) {
+            (AudioNumberScope::TriggerBox, Some(("/min" | "/max", axis))) => {
+                let size = self.selected_structure_size();
+                axis.parse::<usize>()
+                    .ok()
+                    .and_then(|axis| size.get(axis))
+                    .map(|&length| [0.0, length.saturating_sub(1).max(1) as f32])
+            }
+            (AudioNumberScope::Marker, _) if spec.pointer == "/time" => self
+                .selected_clip_duration()
+                .map(|duration| [0.0, duration.max(spec.step)]),
+            _ => None,
+        };
+        let field = self.audio_editor.number(number);
+        let [minimum, maximum] = content_range.unwrap_or([field.min, field.max]);
+        let range = [minimum.min(value), maximum.max(value)];
+        if range == [field.min, field.max] {
+            return;
+        }
+        let step = field.step;
+        let field = self.audio_editor.number_mut(number);
+        let slider = field.rebuild_slider(range[0], range[1], step, cx);
+        self.audio_editor.slider_subscriptions[number] =
+            subscribe_slider(&slider, number, window, cx);
+    }
+
+    fn selected_clip_duration(&self) -> Option<f32> {
+        let clip = self.selected_mob_anim_index?;
+        let rig = parse_mob_rig_for_key(&self.project, &self.selected_mob_name()?).0?;
+        rig.animations.get(clip).map(|clip| clip.duration)
     }
 
     fn audio_number_pointer(&self, spec: &AudioNumberSpec) -> String {
@@ -1470,6 +1546,15 @@ impl VoxModStudioApp {
         })
         .detach();
     }
+}
+
+fn comfortable_maximum(spec: &AudioNumberSpec) -> f32 {
+    let limit = if spec.max >= LONGEST_SECONDS && !spec.is_integer {
+        COMFORTABLE_SECONDS
+    } else {
+        spec.max
+    };
+    limit.max(spec.default)
 }
 
 fn first_of_kind(project: &ModProject, kind: AudioAssetKind) -> usize {

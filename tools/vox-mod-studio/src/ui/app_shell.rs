@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
@@ -4500,9 +4500,12 @@ impl VoxModStudioApp {
         cx.notify();
 
         let background = cx.background_executor().clone();
+        let mut last_frame = Instant::now();
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 background.timer(Duration::from_millis(16)).await;
+                let elapsed_seconds = last_frame.elapsed().as_secs_f32();
+                last_frame = Instant::now();
                 let keep_going = this
                     .update_in(cx, |this, _, cx| {
                         if !this.mob_anim_playing
@@ -4526,7 +4529,7 @@ impl VoxModStudioApp {
                             })
                             .map_or((0.0, Vec::new()), |clip| (clip.duration, clip.audio_markers));
                         let previous_time = this.mob_anim_time;
-                        let dt = 0.016 * this.mob_anim_speed();
+                        let dt = elapsed_seconds * this.mob_anim_speed();
                         this.mob_anim_time += dt;
                         if duration > 1e-5 && this.mob_anim_time >= duration {
                             if this.mob_anim_loop {
