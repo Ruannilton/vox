@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
@@ -5,6 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ash::vk;
 use tracing::{info, warn};
+use vox_framegraph::TransientMemoryReport;
 use vox_tracy::{TracyGpuContext, TracyGpuSpan, upload_monotonic_gpu_spans};
 
 use crate::gpu_perf_counters::GpuPerfCounters;
@@ -66,9 +68,11 @@ pub struct Telemetry {
     pub gfx_pools: Vec<vk::QueryPool>,
     gfx_slot_submitted: Vec<bool>,
     tracy_gpu: Option<TracyGpuContext>,
-    pending_gpu_spans: Vec<Vec<(u32, u32, TracyGpuSpan)>>,
+    pending_gpu_spans: Vec<Vec<(u32, u32, &'static str, TracyGpuSpan)>>,
     perf_counters: GpuPerfCounters,
     last_times_us: [f64; TELEMETRY_OPERATION_COUNT],
+    last_pass_times_us: BTreeMap<&'static str, f64>,
+    last_transient_report: Option<TransientMemoryReport>,
     heap_count: usize,
     heaps: [TelemetryHeapSample; vk::MAX_MEMORY_HEAPS],
     telemetry_dir: PathBuf,
@@ -144,6 +148,8 @@ impl Telemetry {
             pending_gpu_spans,
             perf_counters,
             last_times_us: [0.0; TELEMETRY_OPERATION_COUNT],
+            last_pass_times_us: BTreeMap::new(),
+            last_transient_report: None,
             heap_count,
             heaps: [TelemetryHeapSample::default(); vk::MAX_MEMORY_HEAPS],
             telemetry_dir,
@@ -183,6 +189,18 @@ impl Telemetry {
         Some(self.last_times_us[TelemetryOperation::FrameTotal as usize] / 1000.0)
     }
 
+    pub fn last_pass_times_us(&self) -> &BTreeMap<&'static str, f64> {
+        &self.last_pass_times_us
+    }
+
+    pub fn set_transient_memory_report(&mut self, report: TransientMemoryReport) {
+        self.last_transient_report = Some(report);
+    }
+
+    pub fn last_transient_report(&self) -> Option<&TransientMemoryReport> {
+        self.last_transient_report.as_ref()
+    }
+
     pub fn reset_pool(
         &self,
         device: &ash::Device,
@@ -220,12 +238,13 @@ impl Telemetry {
                     query_index,
                 );
             }
-            if let (Some(tracy_gpu), Some(frame_spans)) = (
-                self.tracy_gpu.as_ref(),
-                self.pending_gpu_spans.get_mut(frame_index),
-            ) {
-                let span = tracy_gpu.begin_span(label);
-                frame_spans.push((query_index, end_query_index, span));
+            if let Some(frame_spans) = self.pending_gpu_spans.get_mut(frame_index) {
+                let span = self
+                    .tracy_gpu
+                    .as_ref()
+                    .map(|tracy_gpu| tracy_gpu.begin_span(label))
+                    .unwrap_or_else(TracyGpuSpan::empty);
+                frame_spans.push((query_index, end_query_index, label, span));
             }
         }
     }
@@ -250,7 +269,7 @@ impl Telemetry {
                 );
             }
             if let Some(frame_spans) = self.pending_gpu_spans.get_mut(frame_index) {
-                for (_, end_query, span) in frame_spans.iter_mut().rev() {
+                for (_, end_query, _, span) in frame_spans.iter_mut().rev() {
                     if *end_query == query_index {
                         span.end_zone();
                         break;
@@ -310,16 +329,19 @@ impl Telemetry {
         }
 
         if let Some(frame_spans) = self.pending_gpu_spans.get_mut(frame_index) {
-            let drained: Vec<(u32, u32, TracyGpuSpan)> = std::mem::take(frame_spans);
+            let drained: Vec<(u32, u32, &'static str, TracyGpuSpan)> = std::mem::take(frame_spans);
             if query_ok && !drained.is_empty() {
                 let mut completed = Vec::with_capacity(drained.len());
                 let mut latest_ts: Option<i64> = None;
-                for (start_query, end_query, span) in drained {
+                for (start_query, end_query, label, span) in drained {
                     let start = raw_values[start_query as usize];
                     let end = raw_values[end_query as usize];
                     if start[1] != 0 && end[1] != 0 && end[0] >= start[0] {
                         let start_ts = start[0] as i64;
                         let end_ts = end[0] as i64;
+                        let duration_us =
+                            ((end[0] - start[0]) as f64) * self.timestamp_period_ns / 1000.0;
+                        self.last_pass_times_us.insert(label, duration_us);
                         latest_ts = Some(latest_ts.map_or(end_ts, |prev| prev.max(end_ts)));
                         completed.push((span, start_ts, end_ts));
                     }
@@ -375,6 +397,7 @@ impl Telemetry {
         }
         self.collect_vram(gpu);
         let timestamp = timestamp_string();
+        let vma_detailed_json = collect_vma_detailed_json(gpu, self.heap_count);
         let json = format_snapshot_json(
             &timestamp,
             tick,
@@ -384,6 +407,7 @@ impl Telemetry {
             empty_chunks_active,
             slots_saved_total,
             &self.perf_counters.summary_json(),
+            &vma_detailed_json,
         );
         let _ = fs::create_dir_all(&self.telemetry_dir);
         let path = self
@@ -450,6 +474,7 @@ impl Telemetry {
                     (self.heaps[0].budget_bytes as f64) / 1_048_576.0,
                 );
             }
+            vox_tracy::plot_vram_categories();
             let _ = vox_tracy::sample_process_memory_bytes();
         }
     }
@@ -514,6 +539,52 @@ fn format_csv_row(
     row
 }
 
+fn collect_vma_detailed_json(gpu: &GpuContext, heap_count: usize) -> String {
+    let allocator_guard = gpu.allocator.lock();
+    let Some(allocator) = allocator_guard.as_ref() else {
+        return "{}".to_owned();
+    };
+    let Ok(stats) = allocator.calculate_statistics() else {
+        return "{}".to_owned();
+    };
+    let total = &stats.total;
+    let total_frag = if total.statistics.blockBytes > 0 {
+        total.statistics.blockBytes.saturating_sub(total.statistics.allocationBytes) as f64
+            / total.statistics.blockBytes as f64
+    } else {
+        0.0
+    };
+    let mut heaps_json = String::from("[");
+    for heap_index in 0..heap_count.min(stats.memoryHeap.len()) {
+        if heap_index > 0 {
+            heaps_json.push_str(", ");
+        }
+        let heap = &stats.memoryHeap[heap_index];
+        heaps_json.push_str(&format!(
+            "{{\"heap\": {}, \"blocks\": {}, \"allocations\": {}, \"block_bytes\": {}, \"allocation_bytes\": {}, \"unused_ranges\": {}, \"unused_range_max_bytes\": {}}}",
+            heap_index,
+            heap.statistics.blockCount,
+            heap.statistics.allocationCount,
+            heap.statistics.blockBytes,
+            heap.statistics.allocationBytes,
+            heap.unusedRangeCount,
+            heap.unusedRangeSizeMax,
+        ));
+    }
+    heaps_json.push(']');
+    format!(
+        "{{\"blocks\": {}, \"allocations\": {}, \"block_bytes\": {}, \"allocation_bytes\": {}, \"unused_ranges\": {}, \"fragmentation_ratio\": {:.4}, \"heaps\": {}}}",
+        total.statistics.blockCount,
+        total.statistics.allocationCount,
+        total.statistics.blockBytes,
+        total.statistics.allocationBytes,
+        total.unusedRangeCount,
+        total_frag,
+        heaps_json,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn format_snapshot_json(
     timestamp: &str,
     tick: u64,
@@ -523,6 +594,7 @@ fn format_snapshot_json(
     empty_chunks_active: u32,
     slots_saved_total: u64,
     hardware_counters_json: &str,
+    vma_detailed_json: &str,
 ) -> String {
     let mut out = String::from("{\n");
     out.push_str(&format!("  \"captured_at\": \"{}\",\n", timestamp));
@@ -572,7 +644,21 @@ fn format_snapshot_json(
         "  \"hardware_counters\": {},\n",
         hardware_counters_json
     ));
-    out.push_str("  \"vma_detailed_map\": {}\n");
+    let memory = vox_tracy::memory_summary();
+    out.push_str("  \"vram_by_category\": {");
+    for (index, (category, snapshot)) in memory.vram_by_category.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&format!(
+            "\"{}\": {{\"live_bytes\": {}, \"live_count\": {}}}",
+            category.name(),
+            snapshot.live_bytes,
+            snapshot.live_count
+        ));
+    }
+    out.push_str("},\n");
+    out.push_str(&format!("  \"vma_detailed_map\": {}\n", vma_detailed_json));
     out.push_str("}\n");
     out
 }
@@ -614,6 +700,7 @@ mod tests {
             12,
             345,
             "{\"enabled\": false, \"available\": false, \"lock_acquired\": false, \"counter_count\": 0}",
+            "{}",
         );
         let parsed: serde_json::Value = serde_json::from_str(&json).expect("json valido");
         assert!(parsed.get("times_us").is_some());

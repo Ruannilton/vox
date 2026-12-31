@@ -38,13 +38,22 @@ Execute `vox perf` a partir da raiz do repositório; ele compila o que mudou e r
 
 Parâmetros úteis:
 - `-OutputName <nome>`: nome da captura (salva em `bin/debug/<VERSION_STRING>/tracy/<nome>.tracy`; padrão `perf_YYYYMMDD_HHMMSS.tracy`).
-- `-DisableValidation`: a captura passa `--validation` ao `vox_tracy.exe` por padrão; com esta opção ela omite a flag e define `VK_LOADER_LAYERS_DISABLE=VK_LAYER_KHRONOS_validation`, para isolar o custo real da GPU/CPU sem a layer de validação.
-- `-BuildProfile dev|release`: perfil do Cargo (padrão `dev`).
+- `-BuildProfile dev|release`: perfil do Cargo (padrão `release`).
+- `-WithValidation`: ativa `--validation` (desligada por padrão no modo benchmark para isolar o custo real da GPU/CPU).
+- `-DisableValidation`: mantida por compatibilidade (já é o padrão).
+- `-Sampling`: compila com `tracy-sampling` (`sampling`, `system-tracing`, `context-switch-tracing`, `callstack-inlines`).
 - `-ShaderDebug`: compila os shaders com `-g2 -O0`.
 - `-SkipBuild`: reutiliza `bin/vox_tracy.exe` já compilado.
 - `-KillExisting`: encerra processo ouvindo na porta TCP `8086` antes da captura.
 - `-ReplayPath <caminho>` / `-ConfigPath <caminho>`: sobrescreve o replay ou o `.ini`.
 - `-TimeoutSeconds <n>`: tempo limite aguardando o app encerrar (padrão `90`; usar `180` na primeira captura de uma pasta nova, sem cache de pipelines do driver).
+
+## Arquitetura em 4 Camadas
+
+1. **Camada 0 (Nativa sem Tracy)**: `vox.exe --bench --replay <arq.jsonl> --bench-warmup-frames 120 --bench-frames 600 --bench-out bench_summary.json` (opcional `--fixed-dt 0.0166667`).
+2. **Camada 1 (Gate Tracy)**: `vox perf` (`release`, sem validation) → `extract_tracy_data.py` gera `metrics.json` → `vox perf compare <baseline.json> <atual.json>` retorna código não zero em regressão e alerta *thermal throttling* via `nvidia-smi`.
+3. **Camada 2 (Host & Sync)**: `gungraun` no job `bench-linux` do CI (`benches/`), `vox sys-capture` (`nsys.exe`, timeline CPU↔GPU/WDDM) e `samply` opcional.
+4. **Camada 3 (GPU & Shaders)**: `vox gpu-capture` (`ngfx-capture.exe`) com `--shader-debug` para inspecionar SOL %, SM occupancy e *warp stalls* por linha Slang (com labels `VK_EXT_debug_utils` automáticos nos passes e objetos). A instalação local do Nsight Graphics também inclui `ngfx-mcp.exe` para inspeção assistida. **Nota**: o RenderDoc não suporta Vulkan Ray Tracing — utilize-o apenas com RT desativado.
 
 ### Validação da Captura
 

@@ -57,7 +57,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-90 | **`extract_tracy_data.py` falha com `-nan(ind)`** | O Tracy no Windows exporta esse texto no desvio padrão de zonas com uma amostra; tratar como zero |
+| BLK-90 | ~~`extract_tracy_data.py` falha com `-nan(ind)`~~ | Resolvido em `profiling-suite` (`PRF-02`): `parse_finite_float` trata `nan`/`inf` como zero |
 
 ### Otimização
 

@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["benches"]
 members = [
     "crates/vox-mod-abi",
     "crates/vox-mod-macros",

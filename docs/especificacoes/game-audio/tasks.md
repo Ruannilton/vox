@@ -57,7 +57,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - [ ] **AUD-07 — Implementar `audio_zones.rs` e triggers por bounding box**
   - **Depende de**: `AUD-03`, `AUD-04`
-  - **Escopo**: criar `crates/vox-engine/src/audio_zones.rs` com pilha de prioridades, *crossfade* e histerese (1–2 blocos) para biomas de superfície/subterrâneos (`BiomeLookup`), `sky_fraction`, `MultiblockInstance.bounds` (`AabbI32`), áreas WFC, sub-volumes locais `trigger_boxes` em estruturas/dungeons e componente dinâmico `vox:audio_trigger_box`; emitir `vox:audio_zone_entered` / `vox:audio_zone_exited`.
+  - **Escopo**: criar `crates/vox-engine/src/audio_zones.rs` com pilha de prioridades, *crossfade* e histerese (1–2 blocos) para biomas de superfície/subterrâneos (`BiomeLookup`), `sky_fraction`, `MultiblockHeader.bounds` (`AabbI32`), áreas WFC, sub-volumes locais `trigger_boxes` em estruturas/dungeons e componente dinâmico `vox:audio_trigger_box`; emitir `vox:audio_zone_entered` / `vox:audio_zone_exited`.
   - **Validação**: testes unitários no CI cobrindo pilha de prioridades, histerese na borda e entrada/saída em `trigger_boxes` sobrepostos.
 
 ## Fase 3 — Acústica Espacial CPU no `JobSystem`
@@ -102,7 +102,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Validação**: módulo WASM de teste e testes de ABI/runtime verdes no CI.
 
 - [ ] **AUD-15 — Integrar `vox-config`, UI, launcher, debug API e teardown**
-  - **Depende de**: `AUD-09`, `AUD-10`
+  - **Depende de**: `AUD-07`, `AUD-09`, `AUD-10`
   - **Escopo**: volumes por categoria e qualidade acústica (`off` / `occlusion` / `full`) em `crates/vox-config`, menu e `tools/vox-launcher`; rota `/audio` na `debug-web-api` (vozes ativas, `RT60`, zona ativa, oclusão); zonas/plots Tracy; e ordem determinística de teardown em `crates/vox-app` (`cancel_and_wait` → `cpal` → `job_system.shutdown()` → `drop(audio_engine)` → `vox_tracy::tracing_shutdown()`).
   - **Validação**: testes `config` e `debug-web-api` verdes no CI.
 

@@ -5,6 +5,8 @@ use thiserror::Error;
 pub const DEFAULT_TRACY_SAVE_INTERVAL_SECS: u64 = 30;
 pub const MIN_TRACY_SAVE_INTERVAL_SECS: u64 = 1;
 pub const MAX_TRACY_SAVE_INTERVAL_SECS: u64 = 3600;
+pub const DEFAULT_BENCH_WARMUP_FRAMES: u32 = 120;
+pub const DEFAULT_BENCH_FRAMES: u32 = 600;
 
 #[cfg(debug_assertions)]
 const DEFAULT_DEBUG_API_PORT: u16 = 8690;
@@ -31,6 +33,11 @@ pub struct CliOptions {
     pub tracy_save_interval_secs: Option<u64>,
     pub tracy_output_dir: Option<PathBuf>,
     pub tracy_output_path: Option<PathBuf>,
+    pub bench_enabled: bool,
+    pub bench_warmup_frames: u32,
+    pub bench_frames: u32,
+    pub fixed_dt: Option<f32>,
+    pub bench_output_path: Option<PathBuf>,
     #[cfg(debug_assertions)]
     pub journal_enabled: bool,
     #[cfg(debug_assertions)]
@@ -66,6 +73,11 @@ impl Default for CliOptions {
             tracy_save_interval_secs: None,
             tracy_output_dir: None,
             tracy_output_path: None,
+            bench_enabled: false,
+            bench_warmup_frames: DEFAULT_BENCH_WARMUP_FRAMES,
+            bench_frames: DEFAULT_BENCH_FRAMES,
+            fixed_dt: None,
+            bench_output_path: None,
             #[cfg(debug_assertions)]
             journal_enabled: false,
             #[cfg(debug_assertions)]
@@ -98,6 +110,10 @@ pub enum CliError {
     InvalidTimeOfDay,
     #[error("Flag --tracy-save-interval exige um número inteiro entre 1 e 3600")]
     InvalidTracySaveInterval,
+    #[error("Flag {flag} exige um número inteiro não negativo")]
+    InvalidBenchNumber { flag: &'static str },
+    #[error("Flag --fixed-dt exige um número positivo finito em segundos")]
+    InvalidFixedDt,
 }
 
 impl CliOptions {
@@ -228,6 +244,51 @@ impl CliOptions {
                     options.tracy_output_path = Some(PathBuf::from(value));
                     options.tracy_headless = true;
                     options.tracy = true;
+                }
+                "--bench" => {
+                    options.bench_enabled = true;
+                }
+                "--bench-warmup-frames" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .and_then(|value| value.parse::<u32>().ok())
+                        .ok_or(CliError::InvalidBenchNumber {
+                            flag: "--bench-warmup-frames",
+                        })?;
+                    options.bench_warmup_frames = value;
+                    options.bench_enabled = true;
+                }
+                "--bench-frames" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .and_then(|value| value.parse::<u32>().ok())
+                        .filter(|&count| count > 0)
+                        .ok_or(CliError::InvalidBenchNumber {
+                            flag: "--bench-frames",
+                        })?;
+                    options.bench_frames = value;
+                    options.bench_enabled = true;
+                }
+                "--fixed-dt" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .and_then(|value| value.parse::<f32>().ok())
+                        .filter(|value| value.is_finite() && *value > 0.0)
+                        .ok_or(CliError::InvalidFixedDt)?;
+                    options.fixed_dt = Some(value);
+                }
+                "--bench-out" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .ok_or(CliError::MissingPathArgument {
+                            flag: "--bench-out",
+                        })?;
+                    options.bench_output_path = Some(PathBuf::from(value));
+                    options.bench_enabled = true;
                 }
                 #[cfg(debug_assertions)]
                 "--journal" => {
@@ -586,5 +647,42 @@ mod tests {
         ] {
             assert_eq!(parse(args), Err(CliError::InvalidDebugApiPort));
         }
+    }
+
+    #[test]
+    fn bench_flags_are_parsed_and_validated() {
+        let parsed = CliOptions::parse_from_args(
+            [
+                "--bench",
+                "--bench-warmup-frames",
+                "60",
+                "--bench-frames",
+                "300",
+                "--fixed-dt",
+                "0.0166667",
+                "--bench-out",
+                "out/bench_summary.json",
+            ]
+            .map(String::from),
+        )
+        .expect("flags bench validas");
+        assert!(parsed.bench_enabled);
+        assert_eq!(parsed.bench_warmup_frames, 60);
+        assert_eq!(parsed.bench_frames, 300);
+        assert!(parsed.fixed_dt.is_some());
+        assert_eq!(
+            parsed.bench_output_path,
+            Some(PathBuf::from("out/bench_summary.json"))
+        );
+        assert_eq!(
+            CliOptions::parse_from_args(["--bench-frames", "0"].map(String::from)),
+            Err(CliError::InvalidBenchNumber {
+                flag: "--bench-frames",
+            })
+        );
+        assert_eq!(
+            CliOptions::parse_from_args(["--fixed-dt", "-1.0"].map(String::from)),
+            Err(CliError::InvalidFixedDt)
+        );
     }
 }

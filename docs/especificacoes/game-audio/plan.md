@@ -17,7 +17,7 @@ Item `BLK-102` do backlog, seção `evolucao`. Atende a `ENG-10` dos [requisitos
   - **Mobs e animações**: `mob.action` (`idle`, `walk`, `graze`, `flee`, `chase`, `attack`, `drink`, `sleep`, `hurt`, `death`, `ambient`), `mob.anim.start` e **marcadores na timeline de animação** (`mob.anim.marker` disparados em `mob_anim.rs` ao cruzar `clip_time`).
   - **Fluidos e física**: `fluid.enter`, `fluid.exit`, `fluid.submerge`, `fluid.emerge`, `fluid.flow`, parametrizados por velocidade e energia.
   - **Vento e superfícies**: `wind.gust`, `wind.foliage_rustle` e `wind.aperture_whistle`, amostrando `WindFieldPair` sobre voxels próximos com tags `#foliage`/`#wind_whistle` e aberturas, agregados por célula.
-  - **Zonas e triggers (`audio_zones.rs`)**: `zone.enter`, `zone.exit` e camadas contínuas em pilha de prioridades com *crossfade* e histerese (1–2 blocos) para biomas de superfície/subterrâneos (`BiomeLookup`), exposição ao céu (`sky_fraction`), bounding boxes (`AabbI32`) de estruturas e áreas WFC (`MultiblockInstance.bounds`), **sub-volumes `trigger_boxes`** locais a estruturas/dungeons e componente dinâmico `vox:audio_trigger_box`.
+  - **Zonas e triggers (`audio_zones.rs`)**: `zone.enter`, `zone.exit` e camadas contínuas em pilha de prioridades com *crossfade* e histerese (1–2 blocos) para biomas de superfície/subterrâneos (`BiomeLookup`), exposição ao céu (`sky_fraction`), bounding boxes (`AabbI32`) de estruturas e áreas WFC (`MultiblockHeader.bounds`), **sub-volumes `trigger_boxes`** locais a estruturas/dungeons e componente dinâmico `vox:audio_trigger_box`.
   - **UI e Mods WASM**: eventos de UI e imports/comandos `audio_play` / `audio_trigger_event` na `vox-mod-abi` com *rate-limiting* por mod e região.
 - **Acústica espacial CPU-side no `JobSystem` (`audio_acoustics.rs`)**:
   - Cache incremental `Arc<AcousticPage>` por `PageRevision { generation, edit_seq }` do `MirrorManager` (padrão `WindFieldTracker`, layout y-contíguo `y | z<<5 | x<<10`, excluindo blocos permeáveis).
@@ -47,7 +47,7 @@ Item `BLK-102` do backlog, seção `evolucao`. Atende a `ENG-10` dos [requisitos
 ### Situação atual
 
 - A engine não possui subsistema de áudio nem dependência para saída/DSP.
-- Já existem e serão reaproveitados: `JobSystem` (`Interactive`, `Simulation`, `Background`, `submit_after`, `parallel_map`, `parallel_for_each_mut`), `MirrorManager` compartilhado via `Arc<parking_lot::RwLock<MirrorManager>>`, `WindFieldPair`, `BiomeLookup` (superfície e 5 biomas subterrâneos), `AabbI32` em `MultiblockInstance.bounds`, `MobAnimationState` em `mob_anim.rs`, estado submerso em `voxel_fluid` e `event_bindings.rs` / `DiskIndex` no `Vox Mod Studio`.
+- Já existem e serão reaproveitados: `JobSystem` (`Interactive`, `Simulation`, `Background`, `submit_after`, `parallel_map`, `parallel_for_each_mut`), `MirrorManager` compartilhado via `Arc<parking_lot::RwLock<MirrorManager>>`, `WindFieldPair`, `BiomeLookup` (superfície e 5 biomas subterrâneos), `AabbI32` em `MultiblockHeader.bounds`, `MobAnimationState` em `mob_anim.rs`, estado submerso em `voxel_fluid` e `event_bindings.rs` / `DiskIndex` no `Vox Mod Studio`.
 
 ### Módulos e arquivos afetados
 

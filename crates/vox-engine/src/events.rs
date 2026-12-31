@@ -26,6 +26,8 @@ pub enum EventType {
     AddBlock,
     RemoveBlock,
     Wait,
+    Marker,
+    WaitStreamingIdle,
     ToggleTelemetry,
     TelemetrySnapshot,
 }
@@ -60,9 +62,35 @@ pub struct Vec3iPayload {
     pub block_id: u32,
 }
 
+pub const MARKER_NAME_MAX_BYTES: usize = 48;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaitPayload {
     pub seconds: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarkerPayload {
+    pub name_bytes: [u8; MARKER_NAME_MAX_BYTES],
+    pub name_len: u8,
+}
+
+impl MarkerPayload {
+    pub fn from_name(name: &str) -> Self {
+        let mut name_bytes = [0u8; MARKER_NAME_MAX_BYTES];
+        let trimmed = name.as_bytes();
+        let copy_len = trimmed.len().min(MARKER_NAME_MAX_BYTES);
+        name_bytes[..copy_len].copy_from_slice(&trimmed[..copy_len]);
+        Self {
+            name_bytes,
+            name_len: copy_len as u8,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        let len = (self.name_len as usize).min(MARKER_NAME_MAX_BYTES);
+        std::str::from_utf8(&self.name_bytes[..len]).unwrap_or("")
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +101,7 @@ pub enum EventPayload {
     Vec3f(Vec3fPayload),
     Vec3i(Vec3iPayload),
     Wait(WaitPayload),
+    Marker(MarkerPayload),
     Empty,
 }
 
@@ -106,6 +135,8 @@ struct JsonEventLine {
     target: Option<Vec<f64>>,
     block_id: Option<u32>,
     seconds: Option<f64>,
+    name: Option<String>,
+    timeout_seconds: Option<f64>,
 }
 
 pub struct EventBus {
@@ -123,6 +154,7 @@ pub struct EventBus {
     replay_events: Vec<Event>,
     replay_cursor: usize,
     replay_hold_until: f64,
+    waiting_streaming_idle_until: Option<f64>,
     replay_dispatched: u64,
     replay_skipped: u64,
     replay_finished: bool,
@@ -153,6 +185,7 @@ impl EventBus {
             replay_events: Vec::new(),
             replay_cursor: 0,
             replay_hold_until: 0.0,
+            waiting_streaming_idle_until: None,
             replay_dispatched: 0,
             replay_skipped: 0,
             replay_finished: false,
@@ -258,10 +291,25 @@ impl EventBus {
     }
 
     pub fn replay_feed(&mut self, current_time_seconds: f64) {
+        self.replay_feed_with_streaming(current_time_seconds, true);
+    }
+
+    pub fn replay_feed_with_streaming(
+        &mut self,
+        current_time_seconds: f64,
+        streaming_idle: bool,
+    ) {
         if self.replay_events.is_empty() || self.replay_finished {
             return;
         }
         let _zone = vox_tracy::zone_span("replay_cursor");
+        if let Some(deadline) = self.waiting_streaming_idle_until {
+            if streaming_idle || current_time_seconds >= deadline {
+                self.waiting_streaming_idle_until = None;
+            } else {
+                return;
+            }
+        }
         while self.replay_cursor < self.replay_events.len() {
             let event = self.replay_events[self.replay_cursor];
             if event.timestamp_seconds > current_time_seconds {
@@ -280,8 +328,22 @@ impl EventBus {
                 event_type: event.event_type,
                 payload: event.payload,
             });
-            if let EventPayload::Wait(wait_payload) = event.payload {
-                self.replay_hold_until = event.timestamp_seconds + wait_payload.seconds;
+            match event.payload {
+                EventPayload::Wait(wait_payload) => {
+                    if event.event_type == EventType::WaitStreamingIdle {
+                        if !streaming_idle {
+                            self.waiting_streaming_idle_until =
+                                Some(current_time_seconds + wait_payload.seconds);
+                            break;
+                        }
+                    } else {
+                        self.replay_hold_until = event.timestamp_seconds + wait_payload.seconds;
+                    }
+                }
+                EventPayload::Marker(marker_payload) => {
+                    vox_tracy::message(&format!("phase:{}", marker_payload.as_str()));
+                }
+                _ => {}
             }
         }
 
@@ -453,9 +515,23 @@ impl EventBus {
                     )
                 }
             }
-            EventPayload::Wait(payload) => format!(
-                "{{\"t\": {:.6}, \"type\": \"Wait\", \"seconds\": {:.3}}}\n",
-                event.timestamp_seconds, payload.seconds
+            EventPayload::Wait(payload) => {
+                if event.event_type == EventType::WaitStreamingIdle {
+                    format!(
+                        "{{\"t\": {:.6}, \"type\": \"WaitStreamingIdle\", \"timeout_seconds\": {:.3}}}\n",
+                        event.timestamp_seconds, payload.seconds
+                    )
+                } else {
+                    format!(
+                        "{{\"t\": {:.6}, \"type\": \"Wait\", \"seconds\": {:.3}}}\n",
+                        event.timestamp_seconds, payload.seconds
+                    )
+                }
+            }
+            EventPayload::Marker(payload) => format!(
+                "{{\"t\": {:.6}, \"type\": \"Marker\", \"name\": \"{}\"}}\n",
+                event.timestamp_seconds,
+                payload.as_str()
             ),
             EventPayload::Empty => format!(
                 "{{\"t\": {:.6}, \"type\": \"{}\"}}\n",
@@ -727,6 +803,20 @@ fn parse_event_line(line: &str) -> Option<Event> {
             }
             EventPayload::Wait(WaitPayload { seconds })
         }
+        EventType::WaitStreamingIdle => {
+            let seconds = json_item.timeout_seconds.unwrap_or(10.0);
+            if seconds < 0.0 {
+                return None;
+            }
+            EventPayload::Wait(WaitPayload { seconds })
+        }
+        EventType::Marker => {
+            let name = json_item.name.as_deref()?;
+            if name.is_empty() || name.len() > MARKER_NAME_MAX_BYTES {
+                return None;
+            }
+            EventPayload::Marker(MarkerPayload::from_name(name))
+        }
         EventType::CloseRequested | EventType::ToggleTelemetry | EventType::TelemetrySnapshot => {
             EventPayload::Empty
         }
@@ -750,6 +840,8 @@ fn event_type_from_name(name: &str) -> Option<EventType> {
         "AddBlock" => Some(EventType::AddBlock),
         "RemoveBlock" => Some(EventType::RemoveBlock),
         "Wait" => Some(EventType::Wait),
+        "Marker" => Some(EventType::Marker),
+        "WaitStreamingIdle" => Some(EventType::WaitStreamingIdle),
         "ToggleTelemetry" => Some(EventType::ToggleTelemetry),
         "TelemetrySnapshot" => Some(EventType::TelemetrySnapshot),
         _ => None,
@@ -768,6 +860,8 @@ fn event_type_name(event_type: EventType) -> &'static str {
         EventType::AddBlock => "AddBlock",
         EventType::RemoveBlock => "RemoveBlock",
         EventType::Wait => "Wait",
+        EventType::Marker => "Marker",
+        EventType::WaitStreamingIdle => "WaitStreamingIdle",
         EventType::ToggleTelemetry => "ToggleTelemetry",
         EventType::TelemetrySnapshot => "TelemetrySnapshot",
     }
@@ -791,8 +885,45 @@ mod tests {
             .join("../../.agents/skills/vox-performance-analysis/resources/benchmark_replay.jsonl");
         bus.load_replay(&benchmark_path)
             .expect("benchmark_replay.jsonl deve carregar");
-        assert_eq!(bus.replay_event_count(), 142);
+        assert_eq!(bus.replay_event_count(), 149);
         assert_eq!(bus.replay_skipped_count(), 0);
+    }
+
+    #[test]
+    fn marker_and_wait_streaming_idle_parse_and_gate() {
+        let marker = parse_event_line(r#"{"t": 1.0, "type": "Marker", "name": "look_around"}"#)
+            .expect("marker valido");
+        assert_eq!(marker.event_type, EventType::Marker);
+        match marker.payload {
+            EventPayload::Marker(payload) => assert_eq!(payload.as_str(), "look_around"),
+            _ => panic!("payload esperado: Marker"),
+        }
+
+        let wait = parse_event_line(
+            r#"{"t": 2.0, "type": "WaitStreamingIdle", "timeout_seconds": 5.0}"#,
+        )
+        .expect("wait valido");
+        assert_eq!(wait.event_type, EventType::WaitStreamingIdle);
+        let temp_file = std::env::temp_dir().join("vox_events_marker_wait_test.jsonl");
+        let _ = fs::remove_file(&temp_file);
+        fs::write(
+            &temp_file,
+            "{\"t\": 0.0, \"type\": \"Marker\", \"name\": \"warmup\"}\n\
+             {\"t\": 0.1, \"type\": \"WaitStreamingIdle\", \"timeout_seconds\": 5.0}\n\
+             {\"t\": 0.2, \"type\": \"Marker\", \"name\": \"measure\"}\n",
+        )
+        .expect("gravar fixture");
+        let mut bus = EventBus::new(false, None, false, PathBuf::from("."));
+        bus.load_replay(&temp_file).expect("carregar fixture");
+        bus.replay_feed_with_streaming(1.0, false);
+        assert_eq!(bus.drain().len(), 2);
+        assert!(bus.is_replay_active());
+        bus.replay_feed_with_streaming(2.0, false);
+        assert_eq!(bus.drain().len(), 0);
+        bus.replay_feed_with_streaming(2.1, true);
+        assert_eq!(bus.drain().len(), 1);
+        assert!(!bus.is_replay_active());
+        let _ = fs::remove_file(&temp_file);
     }
 
     #[test]

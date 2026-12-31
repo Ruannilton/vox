@@ -334,6 +334,7 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) worker_stop_requested: AtomicBool,
     pub(crate) worker_wake_pending: AtomicBool,
     pub(crate) worker_sleeping: AtomicBool,
+    pub(crate) streaming_idle: AtomicBool,
     pub(crate) wake_mutex: Mutex<()>,
     pub(crate) wake_condvar: Condvar,
     pub(crate) frame_mutex: Mutex<Option<usize>>,
@@ -508,6 +509,7 @@ impl VoxelEngine {
             worker_stop_requested: AtomicBool::new(false),
             worker_wake_pending: AtomicBool::new(false),
             worker_sleeping: AtomicBool::new(false),
+            streaming_idle: AtomicBool::new(false),
             wake_mutex: Mutex::new(()),
             wake_condvar: Condvar::new(),
             frame_mutex: Mutex::new(None),
@@ -985,6 +987,10 @@ impl VoxelEngine {
                 requests.push(coord);
             }
         }
+    }
+
+    pub fn is_streaming_idle(&self) -> bool {
+        self.shared.streaming_idle.load(Ordering::Acquire)
     }
 
     pub fn edit_stats(&self) -> (u64, u64, u64, u64) {

@@ -36,6 +36,7 @@ pub struct VoxelRt {
     pub wf_finalize_spatial_pipeline: vk::Pipeline,
     pub gi_spatial_visibility_pipeline: vk::Pipeline,
     pub denoise_pipelines: [vk::Pipeline; 3],
+    pub sun_shadow_pipeline: vk::Pipeline,
     pub gi_reservoirs_a: Option<GpuBuffer>,
     pub gi_reservoirs_b: Option<GpuBuffer>,
     pub gi_debug_view: u32,
@@ -102,6 +103,8 @@ impl VoxelRt {
             create_compute_pipeline(gpu, rt_shader_module, c"rt_denoise_1")?,
             create_compute_pipeline(gpu, rt_shader_module, c"rt_denoise_2")?,
         ];
+        let sun_shadow_pipeline =
+            create_compute_pipeline(gpu, rt_shader_module, c"sun_shadow_trace")?;
 
         let (gi_reservoirs_a, gi_reservoirs_b) = if allocate_gi_buffers {
             let (a, b) = create_gi_reservoir_buffers(gpu, one_time_cmd, extent)?;
@@ -125,6 +128,7 @@ impl VoxelRt {
             wf_finalize_spatial_pipeline,
             gi_spatial_visibility_pipeline,
             denoise_pipelines,
+            sun_shadow_pipeline,
             gi_reservoirs_a,
             gi_reservoirs_b,
             gi_debug_view: 0,
@@ -306,6 +310,10 @@ impl VoxelRt {
                     gpu.device.destroy_pipeline(*pipeline, None);
                     *pipeline = vk::Pipeline::null();
                 }
+            }
+            if self.sun_shadow_pipeline != vk::Pipeline::null() {
+                gpu.device.destroy_pipeline(self.sun_shadow_pipeline, None);
+                self.sun_shadow_pipeline = vk::Pipeline::null();
             }
             let wf_pipelines = [
                 &mut self.gi_spatial_visibility_pipeline,

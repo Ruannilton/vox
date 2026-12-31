@@ -80,13 +80,15 @@ impl TracyGpuContext {
         }
     }
 
+    #[track_caller]
     pub fn begin_span(&self, name: &'static str) -> TracyGpuSpan {
         #[cfg(feature = "tracy")]
         {
+            let location = core::panic::Location::caller();
             let span = self
                 .context
                 .as_ref()
-                .and_then(|ctx| ctx.span_alloc(name, name, file!(), line!()).ok());
+                .and_then(|ctx| ctx.span_alloc(name, name, location.file(), location.line()).ok());
             TracyGpuSpan { span }
         }
         #[cfg(not(feature = "tracy"))]
@@ -111,6 +113,17 @@ impl TracyGpuContext {
 }
 
 impl TracyGpuSpan {
+    pub fn empty() -> Self {
+        #[cfg(feature = "tracy")]
+        {
+            Self { span: None }
+        }
+        #[cfg(not(feature = "tracy"))]
+        {
+            Self
+        }
+    }
+
     pub fn end_zone(&mut self) {
         #[cfg(feature = "tracy")]
         {
