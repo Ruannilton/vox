@@ -1,0 +1,19 @@
+{
+  "event": "mob.action.ambient",
+  "layers": [
+    {
+      "patch": "core:voz_sapo",
+      "gain": 1.0,
+      "pitch": 1.0
+    }
+  ],
+  "targets": [
+    "core:sapo"
+  ],
+  "category": "mobs",
+  "pitch_jitter": 0.12,
+  "gain_jitter": 0.15,
+  "radius": 28,
+  "gain": 0.45,
+  "priority": 40
+}

@@ -2,6 +2,7 @@ use std::time::Instant;
 
 use glam::Vec3;
 use tracing::{error, info, warn};
+use vox_engine::audio_runtime::{AudioFrame, GameAudio};
 #[cfg(debug_assertions)]
 use vox_engine::debug::api::DebugApi;
 use vox_engine::event_handlers::FrameEventActions;
@@ -104,6 +105,11 @@ impl ApplicationHandler for VoxApp {
                 self.cli.bench_frames,
             ));
         }
+        self.audio = Some(GameAudio::new(
+            &engine_state.voxel_assets,
+            Some(std::sync::Arc::clone(&engine_state.job_system)),
+            self.cli.replay_path.is_none() && !self.cli.bench_enabled,
+        ));
         self.engine_state = Some(engine_state);
         self.events.reset_clock();
         self.start_instant = Instant::now();
@@ -423,11 +429,26 @@ impl VoxApp {
         self.handle_frame_event_actions(&actions, event_loop);
 
         self.render_frame(delta_seconds as f32);
+        self.update_audio(delta_seconds as f32);
         self.update_world_save();
 
         if self.exit_requested || self.events.should_exit_after_replay() {
             self.shutdown();
             event_loop.exit();
+        }
+    }
+
+    fn update_audio(&mut self, delta_seconds: f32) {
+        if self.shutting_down {
+            return;
+        }
+        if let Some(audio) = self.audio.as_mut() {
+            audio.update(AudioFrame {
+                world: &mut self.ecs.world,
+                player: self.ecs.player_entity,
+                config: &self.config.audio,
+                delta_seconds,
+            });
         }
     }
 

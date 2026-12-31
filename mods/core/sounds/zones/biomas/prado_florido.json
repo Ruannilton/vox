@@ -1,0 +1,40 @@
+{
+  "match": {
+    "biomes": [
+      "core:prado_florido"
+    ],
+    "underground": false,
+    "underwater": false
+  },
+  "priority": 5,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "asset": "core:ambiente/passaros",
+      "gain": 0.3,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        12,
+        38
+      ],
+      "time_of_day": {
+        "from": 0.24,
+        "to": 0.76
+      }
+    },
+    {
+      "patch": "core:voz_inseto",
+      "gain": 0.14,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        5,
+        16
+      ],
+      "time_of_day": {
+        "from": 0.24,
+        "to": 0.76
+      }
+    }
+  ]
+}

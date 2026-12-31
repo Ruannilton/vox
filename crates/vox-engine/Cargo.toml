@@ -11,6 +11,7 @@ tracy-sampling = ["tracy", "vox-tracy/tracy-sampling"]
 glsl-runtime = ["dep:shaderc"]
 
 [dependencies]
+vox-audio.workspace = true
 vox-config.workspace = true
 vox-mod-abi.workspace = true
 vox-save.workspace = true

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use vox_vpack::audio::VpackAudio;
 use vox_vpack::vmod::{VmodArchive, VmodEntry, VmodEntryKind, has_wasm_magic, vmod_decode};
 use vox_vpack::{
     BIOME_DEFAULT_CLIFF_SLOPE_THRESHOLD, BIOME_DEFAULT_DISTORTION,
@@ -12,6 +13,8 @@ use vox_vpack::{
     BIOME_DEFAULT_HUMIDITY_FREQUENCY, BiomeGlobals, MAX_BLOCK_ID, MAX_FLUID_ID,
     NOISE_GRAPH_INVALID_ID,
 };
+
+use crate::audio::register_audio;
 
 pub(crate) const EMPTY_FLUID_NAME: &str = "core:empty";
 pub(crate) const WATER_FLUID_NAME: &str = "core:water";
@@ -157,6 +160,7 @@ pub(crate) struct ResolvedPack {
     pub(crate) ore_index: HashMap<String, usize>,
     pub(crate) particles: Vec<ResolvedObjectEntry>,
     pub(crate) particle_index: HashMap<String, usize>,
+    pub(crate) audio: VpackAudio,
     pub(crate) wasm_modules: Vec<ResolvedWasmEntry>,
     pub(crate) wasm_index: HashMap<String, usize>,
     pub(crate) ecs_wasm_modules: Vec<ResolvedEcsWasmEntry>,
@@ -290,6 +294,7 @@ pub(crate) fn resolve_mods(
         ore_index: HashMap::new(),
         particles: Vec::new(),
         particle_index: HashMap::new(),
+        audio: VpackAudio::default(),
         wasm_modules: Vec::new(),
         wasm_index: HashMap::new(),
         ecs_wasm_modules: Vec::new(),
@@ -403,6 +408,13 @@ pub(crate) fn resolve_mods(
                 VmodEntryKind::VegetationJson => register_vegetation(&mut resolved, mod_id, entry)?,
                 VmodEntryKind::OreJson => register_ore(&mut resolved, mod_id, entry)?,
                 VmodEntryKind::ParticleJson => register_particle(&mut resolved, mod_id, entry)?,
+                VmodEntryKind::SoundJson
+                | VmodEntryKind::AcousticMaterialJson
+                | VmodEntryKind::SoundPatchJson
+                | VmodEntryKind::AudioZoneJson
+                | VmodEntryKind::SoundAssetOgg => {
+                    register_audio(&mut resolved.audio, mod_id, entry)?;
+                }
                 VmodEntryKind::UiScreenJson => {
                     resolved.ui_screens.push(StringPair {
                         key: format!("{mod_id}:{}", entry.path),

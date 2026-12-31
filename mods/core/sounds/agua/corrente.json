@@ -1,0 +1,13 @@
+{
+  "event": "fluid.flow",
+  "layers": [
+    {
+      "patch": "core:agua_corrente",
+      "gain": 1.0,
+      "pitch": 1.0
+    }
+  ],
+  "category": "ambience",
+  "gain": 0.45,
+  "radius": 26
+}

@@ -3,6 +3,7 @@ use core::mem::size_of;
 use bytemuck::Pod;
 use thiserror::Error;
 
+use crate::audio::VpackAudio;
 use crate::noise_graph::{
     CompiledNoiseGraphs, NoiseGraphCompileError, NoiseGraphDocument, compile_noise_graphs,
 };
@@ -16,15 +17,16 @@ use crate::types::{
     VPACK_HEADER_BYTES_V6, VPACK_HEADER_BYTES_V7, VPACK_HEADER_BYTES_V8, VPACK_HEADER_BYTES_V9,
     VPACK_HEADER_BYTES_V10, VPACK_HEADER_BYTES_V11, VPACK_HEADER_BYTES_V12, VPACK_HEADER_BYTES_V13,
     VPACK_HEADER_BYTES_V14, VPACK_HEADER_BYTES_V15, VPACK_HEADER_BYTES_V16,
-    VPACK_HEADER_BYTES_V17, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3,
+    VPACK_HEADER_BYTES_V17, VPACK_HEADER_BYTES_V18, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3,
     VPACK_SECTION_COUNT_V4, VPACK_SECTION_COUNT_V5, VPACK_SECTION_COUNT_V6, VPACK_SECTION_COUNT_V7,
     VPACK_SECTION_COUNT_V8, VPACK_SECTION_COUNT_V9, VPACK_SECTION_COUNT_V10,
     VPACK_SECTION_COUNT_V11, VPACK_SECTION_COUNT_V12, VPACK_SECTION_COUNT_V13,
     VPACK_SECTION_COUNT_V14, VPACK_SECTION_COUNT_V15, VPACK_SECTION_COUNT_V16,
-    VPACK_SECTION_COUNT_V17, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3,
+    VPACK_SECTION_COUNT_V17, VPACK_SECTION_COUNT_V18, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3,
     VPCK_VERSION_V4, VPCK_VERSION_V5, VPCK_VERSION_V6, VPCK_VERSION_V7, VPCK_VERSION_V8,
     VPCK_VERSION_V9, VPCK_VERSION_V10, VPCK_VERSION_V11, VPCK_VERSION_V12, VPCK_VERSION_V13,
     VPCK_VERSION_V14, VPCK_VERSION_V15, VPCK_VERSION_V16, VPCK_VERSION_V17,
+    VPCK_VERSION_V18,
 };
 use crate::vmod::has_wasm_magic;
 
@@ -94,6 +96,11 @@ pub enum VpackSectionId {
     CaveConfig = 57,
     UndergroundBiomes = 58,
     OreRules = 59,
+    SoundEvents = 60,
+    AcousticMaterials = 61,
+    SoundPatches = 62,
+    AudioZones = 63,
+    SoundAssets = 64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -151,6 +158,11 @@ pub struct VpackHeader {
     pub ui_texture_count: u32,
     pub ui_font_count: u32,
     pub ore_rule_count: u32,
+    pub sound_event_count: u32,
+    pub acoustic_material_count: u32,
+    pub sound_patch_count: u32,
+    pub audio_zone_count: u32,
+    pub sound_asset_count: u32,
     pub texture_width: u32,
     pub texture_height: u32,
     pub texture_layers: u32,
@@ -379,6 +391,7 @@ pub struct VpackData {
     pub cave_config_json: String,
     pub underground_biomes_json: String,
     pub ore_rules: Vec<VpackOreRule>,
+    pub audio: VpackAudio,
     pub fluid_names: Vec<String>,
     pub fluid_definitions: Vec<FluidDefinition>,
 }
@@ -731,6 +744,21 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             true,
         ),
+        VPCK_VERSION_V18 => (
+            VPACK_HEADER_BYTES_V18,
+            VPACK_SECTION_COUNT_V18,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+        ),
         _ => (
             VPACK_HEADER_BYTES,
             VPACK_SECTION_COUNT,
@@ -858,10 +886,27 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         } else {
             (0, 0, 0, 0, 0)
         };
-    let ore_rule_count = if version >= VPCK_VERSION {
+    let ore_rule_count = if version >= VPCK_VERSION_V18 {
         cursor.read_u32()?
     } else {
         0
+    };
+    let (
+        sound_event_count,
+        acoustic_material_count,
+        sound_patch_count,
+        audio_zone_count,
+        sound_asset_count,
+    ) = if version >= VPCK_VERSION {
+        (
+            cursor.read_u32()?,
+            cursor.read_u32()?,
+            cursor.read_u32()?,
+            cursor.read_u32()?,
+            cursor.read_u32()?,
+        )
+    } else {
+        (0, 0, 0, 0, 0)
     };
     let texture_width = cursor.read_u32()?;
     let texture_height = cursor.read_u32()?;
@@ -937,6 +982,11 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         ui_texture_count,
         ui_font_count,
         ore_rule_count,
+        sound_event_count,
+        acoustic_material_count,
+        sound_patch_count,
+        audio_zone_count,
+        sound_asset_count,
         texture_width,
         texture_height,
         texture_layers,
@@ -978,6 +1028,7 @@ fn validate_vpack_header_and_crc(raw_bytes: &[u8]) -> Result<(VpackHeader, u64, 
         VPCK_VERSION_V15 => VPACK_HEADER_BYTES_V15,
         VPCK_VERSION_V16 => VPACK_HEADER_BYTES_V16,
         VPCK_VERSION_V17 => VPACK_HEADER_BYTES_V17,
+        VPCK_VERSION_V18 => VPACK_HEADER_BYTES_V18,
         _ => VPACK_HEADER_BYTES,
     };
     let biome_globals_bytes: u64 = if header.version < VPCK_VERSION_V5 {
@@ -1480,13 +1531,13 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         .map(|(name, font_bytes)| VpackUiFont { name, font_bytes })
         .collect()
     };
-    let cave_config_json = if header.version < VPCK_VERSION {
+    let cave_config_json = if header.version < VPCK_VERSION_V18 {
         String::new()
     } else {
         String::from_utf8(section_bytes(raw_bytes, &header, VpackSectionId::CaveConfig).to_vec())
             .map_err(|_| VpackError::InvalidUtf8)?
     };
-    let underground_biomes_json = if header.version < VPCK_VERSION {
+    let underground_biomes_json = if header.version < VPCK_VERSION_V18 {
         String::new()
     } else {
         String::from_utf8(
@@ -1494,7 +1545,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         )
         .map_err(|_| VpackError::InvalidUtf8)?
     };
-    let ore_rules = if header.version < VPCK_VERSION {
+    let ore_rules = if header.version < VPCK_VERSION_V18 {
         Vec::new()
     } else {
         decode_string_pairs(
@@ -1507,6 +1558,32 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             json_source,
         })
         .collect()
+    };
+    let audio = if header.version < VPCK_VERSION {
+        VpackAudio::default()
+    } else {
+        VpackAudio {
+            events: decode_string_pairs(
+                section_bytes(raw_bytes, &header, VpackSectionId::SoundEvents),
+                header.sound_event_count as usize,
+            )?,
+            materials: decode_string_pairs(
+                section_bytes(raw_bytes, &header, VpackSectionId::AcousticMaterials),
+                header.acoustic_material_count as usize,
+            )?,
+            patches: decode_string_pairs(
+                section_bytes(raw_bytes, &header, VpackSectionId::SoundPatches),
+                header.sound_patch_count as usize,
+            )?,
+            zones: decode_string_pairs(
+                section_bytes(raw_bytes, &header, VpackSectionId::AudioZones),
+                header.audio_zone_count as usize,
+            )?,
+            assets: decode_binary_entries(
+                section_bytes(raw_bytes, &header, VpackSectionId::SoundAssets),
+                header.sound_asset_count as usize,
+            )?,
+        }
     };
     let (fluid_names, fluid_definitions) = if header.version < VPCK_VERSION_V11 {
         (Vec::new(), Vec::new())
@@ -1688,6 +1765,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         cave_config_json,
         underground_biomes_json,
         ore_rules,
+        audio,
         fluid_names,
         fluid_definitions,
     })
@@ -2108,7 +2186,8 @@ mod tests {
 
     fn minimal_pack(version: u32, header_bytes: usize, section_count: usize) -> Vec<u8> {
         let count_fields = match version {
-            VPCK_VERSION => 42,
+            VPCK_VERSION => 47,
+            VPCK_VERSION_V18 => 42,
             VPCK_VERSION_V17 => 41,
             VPCK_VERSION_V15 | VPCK_VERSION_V16 => 36,
             VPCK_VERSION_V13 | VPCK_VERSION_V14 => 35,
@@ -2133,6 +2212,17 @@ mod tests {
                 string_table(&["core:petalas", "{}"]);
         }
         if version >= VPCK_VERSION {
+            for section in [
+                VpackSectionId::SoundEvents,
+                VpackSectionId::AcousticMaterials,
+                VpackSectionId::SoundPatches,
+                VpackSectionId::AudioZones,
+                VpackSectionId::SoundAssets,
+            ] {
+                payloads[section as usize] = string_table(&["core:som", "{}"]);
+            }
+        }
+        if version >= VPCK_VERSION_V18 {
             payloads[VpackSectionId::CaveConfig as usize] =
                 br#"{"enabled":true}"#.to_vec();
             payloads[VpackSectionId::UndergroundBiomes as usize] =
@@ -2163,8 +2253,11 @@ mod tests {
         if version >= VPCK_VERSION_V15 {
             counts[35] = 1;
         }
-        if version >= VPCK_VERSION {
+        if version >= VPCK_VERSION_V18 {
             counts[41] = 1;
+        }
+        if version >= VPCK_VERSION {
+            counts[42..47].fill(1);
         }
 
         let mut body = Vec::new();
@@ -2196,7 +2289,7 @@ mod tests {
     #[test]
     fn decode_biome_properties_and_particle_effects_from_current_version() {
         let raw_bytes = minimal_pack(VPCK_VERSION, VPACK_HEADER_BYTES, VPACK_SECTION_COUNT);
-        let decoded = decode_vpack(&raw_bytes).expect("v18 deve decodificar");
+        let decoded = decode_vpack(&raw_bytes).expect("v19 deve decodificar");
         assert_eq!(decoded.biome_properties[0].name, "core:prado");
         assert_eq!(
             decoded.biome_properties[0].json_source,
@@ -2208,6 +2301,37 @@ mod tests {
         assert_eq!(decoded.underground_biomes_json, r#"{"biomes":[]}"#);
         assert_eq!(decoded.ore_rules.len(), 1);
         assert_eq!(decoded.ore_rules[0].ore_name, "core:iron");
+        assert_eq!(decoded.audio.events[0].0, "core:som");
+        assert_eq!(decoded.audio.assets[0].1, b"{}");
+    }
+
+    #[test]
+    fn sounds_format_opens_version_18_without_audio() {
+        let raw_bytes = minimal_pack(
+            VPCK_VERSION_V18,
+            VPACK_HEADER_BYTES_V18,
+            VPACK_SECTION_COUNT_V18,
+        );
+        let decoded = decode_vpack(&raw_bytes).expect("v18 deve continuar abrindo");
+        assert_eq!(decoded.ore_rules.len(), 1);
+        assert_eq!(decoded.audio, VpackAudio::default());
+    }
+
+    #[test]
+    fn sounds_format_roundtrip_keeps_sources_and_samples() {
+        let raw_bytes = minimal_pack(VPCK_VERSION, VPACK_HEADER_BYTES, VPACK_SECTION_COUNT);
+        let mut original = decode_vpack(&raw_bytes).expect("v19 base");
+        let source = |name: &str| (name.to_owned(), r#"{"valor":1}"#.to_owned());
+        original.audio = VpackAudio {
+            events: vec![source("core:passo"), source("core:quebra")],
+            materials: vec![source("core:pedra")],
+            patches: Vec::new(),
+            zones: vec![source("core:caverna")],
+            assets: vec![("core:grilo".to_owned(), vec![0, 159, 255, 3])],
+        };
+        let encoded = encode_vpack(&original).expect("encode v19");
+        let decoded = decode_vpack(&encoded).expect("decode v19");
+        assert_eq!(decoded.audio, original.audio);
     }
 
     #[test]
@@ -2237,17 +2361,17 @@ mod tests {
     }
 
     #[test]
-    fn encode_and_decode_v18_roundtrip() {
+    fn encode_and_decode_underground_roundtrip() {
         let raw_bytes = minimal_pack(VPCK_VERSION, VPACK_HEADER_BYTES, VPACK_SECTION_COUNT);
-        let mut original = decode_vpack(&raw_bytes).expect("v18 base");
+        let mut original = decode_vpack(&raw_bytes).expect("base");
         original.cave_config_json = r#"{"enabled":true,"world_floor":4}"#.to_owned();
         original.underground_biomes_json = r#"{"biomes":[]}"#.to_owned();
         original.ore_rules = vec![VpackOreRule {
             ore_name: "core:coal".to_owned(),
             json_source: r#"{"name":"core:coal","block":"core:air"}"#.to_owned(),
         }];
-        let encoded = encode_vpack(&original).expect("encode v18");
-        let decoded = decode_vpack(&encoded).expect("decode v18");
+        let encoded = encode_vpack(&original).expect("encode");
+        let decoded = decode_vpack(&encoded).expect("decode");
         assert_eq!(decoded.cave_config_json, original.cave_config_json);
         assert_eq!(
             decoded.underground_biomes_json,
@@ -2574,6 +2698,16 @@ pub fn encode_vpack(data: &VpackData) -> Result<Vec<u8>, VpackError> {
             .iter()
             .map(|entry| (entry.ore_name.as_str(), entry.json_source.as_str())),
     );
+    let sound_events_bytes = encode_named_sources(&data.audio.events);
+    let acoustic_materials_bytes = encode_named_sources(&data.audio.materials);
+    let sound_patches_bytes = encode_named_sources(&data.audio.patches);
+    let audio_zones_bytes = encode_named_sources(&data.audio.zones);
+    let sound_assets_bytes = encode_binary_entries(
+        data.audio
+            .assets
+            .iter()
+            .map(|(name, ogg_bytes)| (name.as_str(), ogg_bytes.as_slice())),
+    );
 
     let biome_globals_bytes = bytemuck::bytes_of(&data.biome_globals);
     let section_payloads: [&[u8]; VPACK_SECTION_COUNT] = [
@@ -2637,6 +2771,11 @@ pub fn encode_vpack(data: &VpackData) -> Result<Vec<u8>, VpackError> {
         cave_config_bytes,
         underground_biomes_bytes,
         &ore_rules_bytes,
+        &sound_events_bytes,
+        &acoustic_materials_bytes,
+        &sound_patches_bytes,
+        &audio_zones_bytes,
+        &sound_assets_bytes,
     ];
 
     let mut sections = [VpackSection::default(); VPACK_SECTION_COUNT];
@@ -2707,6 +2846,11 @@ pub fn encode_vpack(data: &VpackData) -> Result<Vec<u8>, VpackError> {
         data.ui_textures.len() as u32,
         data.ui_fonts.len() as u32,
         data.ore_rules.len() as u32,
+        data.audio.events.len() as u32,
+        data.audio.materials.len() as u32,
+        data.audio.patches.len() as u32,
+        data.audio.zones.len() as u32,
+        data.audio.assets.len() as u32,
         data.texture_mip_chain.width,
         data.texture_mip_chain.height,
         data.texture_mip_chain.layers,
@@ -2752,6 +2896,14 @@ fn encode_pair_strings<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> V
         flattened.push(second);
     }
     encode_string_table(&flattened)
+}
+
+fn encode_named_sources(entries: &[(String, String)]) -> Vec<u8> {
+    encode_pair_strings(
+        entries
+            .iter()
+            .map(|(name, json_source)| (name.as_str(), json_source.as_str())),
+    )
 }
 
 fn encode_binary_entries<'a>(entries: impl Iterator<Item = (&'a str, &'a [u8])>) -> Vec<u8> {

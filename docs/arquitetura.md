@@ -365,6 +365,14 @@ A vegetação é um detalhe aplicado depois do terreno. A GPU marca, em paralelo
 - **GPU**: `voxel_wind.rs` envia os valores globais a cada quadro e o campo só quando ele muda. O endereço fica em `AtmosphereGlobals.wind_globals_address`.
 - **Balanço**: só a posição projetada do vértice se desloca. A posição de mundo usada por textura, normal e iluminação continua a do bloco parado, e as sombras por raios também. As caixas de descarte ganham folga igual ao maior deslocamento.
 
+## Som (`game-audio`, ADR-AU1)
+
+- **Três ritmos**: a thread principal decide o que tocar (`GameAudio::update`, uma vez por quadro), os jobs `Simulation` calculam a acústica e decodificam trechos longos, e o callback do dispositivo só mistura. O callback não aloca nem usa trava: recebe comandos por uma fila de um produtor e um consumidor.
+- **Pedidos, não chamadas**: quem causa um som grava um `AudioRequest` no recurso `AudioRequestQueue` do ECS. O sistema de som escolhe o recurso, une repetições e aplica limites.
+- **Cópia do mundo**: `audio_acoustics.rs` copia páginas de sólidos do mirror, no máximo 4 por atualização, e refaz só as que mudaram. Há um cálculo em voo por vez, sempre com o pedido mais novo.
+- **Eco único**: o recinto do ouvinte alimenta um só reverberador de 8 linhas. Cada fonte tem apenas ganho, filtro e posição próprios.
+- **Queda do dispositivo**: a saída é reaberta com espera de 2 a 30 segundos entre tentativas. Ao fechar o jogo, a saída para antes dos bancos de som.
+
 ## Água em Todo o Mundo (`water-streaming`)
 
 - **Dono**: a thread `vox-hydrology` calcula rios, lagos e mar em blocos de 2048 × 2048 colunas, do mais próximo ao mais distante da câmera, e publica retratos imutáveis com uma revisão. Primeiro sai o relevo escavado, depois a água assentada.

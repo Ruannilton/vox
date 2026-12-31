@@ -115,6 +115,7 @@ pub const COMPONENT_EXPLOSIVE_FUSE: &str = "vox:explosive_fuse";
 pub const COMPONENT_FUEL_BURNER: &str = "vox:fuel_burner";
 pub const COMPONENT_LIGHT_ANIMATOR: &str = "vox:light_animator";
 pub const COMPONENT_WIND_SOURCE: &str = "vox:wind_source";
+pub const COMPONENT_AUDIO_TRIGGER_BOX: &str = "vox:audio_trigger_box";
 pub const COMPONENT_WIND_RESISTANCE: &str = "vox:wind_resistance";
 pub const COMPONENT_STRUCTURE_INSTANCE: &str = "vox:structure_instance";
 pub const COMPONENT_SUBVOXEL_RECIPE: &str = "vox:subvoxel_recipe";
@@ -229,6 +230,8 @@ pub const MESSAGE_MOB_GREW_UP: &str = "vox:mob_grew_up";
 pub const MESSAGE_MOB_DIED: &str = "vox:mob_died";
 pub const MESSAGE_MOB_ATTACKED: &str = "vox:mob_attacked";
 pub const MESSAGE_MOB_ALERTED: &str = "vox:mob_alerted";
+pub const MESSAGE_AUDIO_ZONE_ENTERED: &str = "vox:audio_zone_entered";
+pub const MESSAGE_AUDIO_ZONE_EXITED: &str = "vox:audio_zone_exited";
 pub const MESSAGE_WIND_CHANGED: &str = "vox:wind_changed";
 pub const MESSAGE_DAY_PHASE_CHANGED: &str = "vox:day_phase_changed";
 pub const MESSAGE_UI_ACTION: &str = "vox:ui_action";
@@ -434,6 +437,19 @@ pub struct WindChangedMessage {
 
 const _: () = assert!(size_of::<WindChangedMessage>() == 16);
 const _: () = assert!(align_of::<WindChangedMessage>() == 4);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AudioZoneMessage {
+    pub trigger_entity_bits: u64,
+    pub position: [f32; 3],
+    pub zone_id: u32,
+    pub priority: i32,
+    pub reserved: u32,
+}
+
+const _: () = assert!(size_of::<AudioZoneMessage>() == 32);
+const _: () = assert!(align_of::<AudioZoneMessage>() == 8);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -1153,6 +1169,18 @@ pub struct AbiWindSource {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiAudioTriggerBox {
+    pub minimum: [f32; 3],
+    pub maximum: [f32; 3],
+    pub fade_blocks: f32,
+    pub zone_id: u32,
+    pub enter_sound_id: u32,
+    pub exit_sound_id: u32,
+    pub priority: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct AbiWindResistance {
     pub resistance: f32,
 }
@@ -1279,6 +1307,8 @@ const _: () = assert!(size_of::<AbiFuelBurner>() == 24);
 const _: () = assert!(align_of::<AbiFuelBurner>() == 4);
 const _: () = assert!(size_of::<AbiLightAnimator>() == 24);
 const _: () = assert!(align_of::<AbiLightAnimator>() == 4);
+const _: () = assert!(size_of::<AbiAudioTriggerBox>() == 44);
+const _: () = assert!(align_of::<AbiAudioTriggerBox>() == 4);
 const _: () = assert!(size_of::<AbiWindSource>() == 28);
 const _: () = assert!(align_of::<AbiWindSource>() == 4);
 const _: () = assert!(size_of::<AbiWindResistance>() == 4);

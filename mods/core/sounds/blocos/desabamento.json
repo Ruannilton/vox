@@ -1,0 +1,20 @@
+{
+  "event": "block.collapse",
+  "layers": [
+    {
+      "patch": "core:desabamento",
+      "gain": 1.0,
+      "pitch": 1.0
+    },
+    {
+      "patch": "core:detritos",
+      "gain": 0.8,
+      "pitch": 0.6
+    }
+  ],
+  "selection": "all",
+  "gain": 0.9,
+  "pitch_jitter": 0.15,
+  "priority": 130,
+  "radius": 56
+}

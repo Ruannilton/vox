@@ -1,0 +1,13 @@
+{
+  "match": {
+    "underwater": true
+  },
+  "priority": 20,
+  "fade_seconds": 0.6,
+  "layers": [
+    {
+      "patch": "core:submerso",
+      "gain": 0.6
+    }
+  ]
+}

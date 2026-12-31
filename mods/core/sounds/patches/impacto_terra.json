@@ -1,0 +1,18 @@
+{
+  "kind": "modal",
+  "modes": [
+    {
+      "frequency": 95,
+      "decay_seconds": 0.05,
+      "gain": 0.8
+    },
+    {
+      "frequency": 180,
+      "decay_seconds": 0.035,
+      "gain": 0.35
+    }
+  ],
+  "transient_gain": 0.8,
+  "transient_seconds": 0.05,
+  "transient_lowpass_hz": 1300
+}

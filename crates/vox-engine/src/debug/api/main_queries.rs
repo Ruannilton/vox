@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use vox_tracy::{PoolSnapshot, memory_summary, sample_process_memory_bytes};
 
 use super::mailbox::{ApiError, ApiReply};
+use crate::audio_runtime::GameAudio;
 use crate::config::{Config, SettingValue, preset_label, read_setting, setting_catalog};
 use crate::debug::state::{NameCatalog, Page};
 use crate::ecs::{
@@ -24,6 +25,7 @@ use crate::voxel_engine::{WorldSnapshotMeta, chunk_coordinate_from_world};
 pub struct MainView<'a> {
     pub ecs: &'a mut EcsWorld,
     pub config: &'a Config,
+    pub audio: Option<&'a GameAudio>,
     pub snapshot: WorldSnapshotMeta,
     pub engine_version: &'a str,
     pub uptime: Duration,
@@ -34,6 +36,7 @@ pub struct MainView<'a> {
 #[derive(Debug)]
 pub(crate) enum MainQuery {
     Status,
+    Audio,
     Config,
     Player,
     Mobs { species: Option<String>, page: Page },
@@ -46,10 +49,16 @@ pub(crate) fn answer_main_query(
 ) -> ApiReply {
     match query {
         MainQuery::Status => Ok(status_reply(view)),
+        MainQuery::Audio => audio_reply(view.audio),
         MainQuery::Config => Ok(config_reply(view.config)),
         MainQuery::Player => player_reply(view.ecs, catalog),
         MainQuery::Mobs { species, page } => Ok(mobs_reply(view.ecs, species.as_deref(), *page)),
     }
+}
+
+fn audio_reply(audio: Option<&GameAudio>) -> ApiReply {
+    let audio = audio.ok_or_else(|| ApiError::new(404, "Áudio ainda não iniciado"))?;
+    Ok(json!(audio.status()))
 }
 
 fn status_reply(view: &MainView<'_>) -> Value {
@@ -288,6 +297,7 @@ mod tests {
         let mut view = MainView {
             ecs,
             config: &config,
+            audio: None,
             snapshot: WorldSnapshotMeta::default(),
             engine_version: "1.2.3",
             uptime: Duration::from_secs(2),
@@ -319,6 +329,12 @@ mod tests {
         assert_eq!(reply["frame"], 9);
         assert_eq!(reply["gpu_milliseconds"], Value::Null);
         assert!(reply["memory"]["ram"]["untracked_frees"].is_u64());
+    }
+
+    #[test]
+    fn missing_audio_is_404() {
+        let error = ask(&mut EcsWorld::new(), MainQuery::Audio).expect_err("sem áudio");
+        assert_eq!(error.status, 404);
     }
 
     #[test]

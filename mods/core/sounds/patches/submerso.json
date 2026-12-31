@@ -1,0 +1,7 @@
+{
+  "kind": "noise",
+  "color": "brown",
+  "lowpass_hz": 260,
+  "modulation_hz": 0.2,
+  "modulation_depth": 0.4
+}

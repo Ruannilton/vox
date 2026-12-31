@@ -53,6 +53,8 @@ O servidor só aceita conexões do próprio computador.
 | Em qual chunk o jogador está? | `/api/player` | `chunk` (câmera) e `body_chunk` (corpo) |
 | Para qual bloco ele está olhando? | `/api/player` | `target` |
 | Quantos mobs de cada espécie? | `/api/mobs?limit=0` | `counts_by_species` |
+| Que sons tocam agora e em que zona o jogador está? | `/api/audio` | `sounds` e `zones` |
+| O dispositivo de som abriu? | `/api/audio` | `device` (`null` sem som) |
 | Qual é a configuração em uso? | `/api/config` | `settings` e `effective` |
 | Alguma edição foi rejeitada? | `/api/world` | `edits.rejected` |
 

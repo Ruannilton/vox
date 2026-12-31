@@ -70,6 +70,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-17 | **Hot-reload de assets e mods em runtime** | Recarregar `.vmod`/`.vpack`, texturas, rigs/mobs e módulos WASM sem reiniciar a engine |
+| BLK-123 | **Aviso ao fechar o Mod Studio** | A janela fecha sem perguntar quando há alterações não salvas (visto em 2026-12-31) |
 | BLK-66 | **Instalador e distribuição do launcher** | Entregar launcher, jogo, `slangc` e ferramentas do Mod Studio a jogadores sem o repositório |
 | BLK-67 | **Baixar e atualizar mods pela internet** | Origem de mods, verificação e atualização dentro do launcher |
 | BLK-70 | **Erros estruturados do `vox-pack`** | Trocar o texto de `stderr` por um formato que aponte mod e arquivo |
@@ -142,6 +143,7 @@ O que falta em features já iniciadas, quase sempre validação e documentação
 - `ground-fog` (`BLK-98` — código na `main`; falta validar no jogo e medir `GFG-07`).
 - `ambient-particles` (`BLK-101` — código na `main`; falta validar no jogo e medir `APT-07`).
 - `wind-simulation` (`BLK-119` — código na `main`; falta validar no jogo e medir `WND-13`, e decidir o ventilador `WND-12`).
+- `game-audio` (`BLK-102` — runtime e sons do `core` implementados; falta ouvir no PC `AUD-16` e conferir no Windows as telas do Mod Studio `AUD-11` a `AUD-13`; os sons atuais são provisórios e darão lugar a faixas autorais).
 - `core-living-world` (build feito; falta o teste no jogo pelo Ruan e marcar as tasks de conferência).
 - `conservative-fluids` (o passo das partículas, `FLU-12`, e a água no LOD coarse, `FLU-13` e `FLU-14`, têm pipelines criados que o frame graph não grava; o Modo Reservatório de `FLU-08` não é chamado pelo jogo; corpos `rapier3d` não têm empuxo, `FLU-15`; conferir `FLU-09`; replay `--full-teardown` e captura Tracy, `FLU-18`).
 - `game-launcher` (`GLN-05`, `GLN-07`..`GLN-10`, `GLN-12`, `GLN-15`..`GLN-17` — validações no PC e medições).

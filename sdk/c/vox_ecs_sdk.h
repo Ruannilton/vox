@@ -157,6 +157,33 @@ extern uint64_t vox_voxel_get_entity(int32_t x, int32_t y, int32_t z);
 __attribute__((import_module("engine"), import_name("voxel_queue_set_block")))
 extern uint32_t vox_voxel_queue_set_block(int32_t x, int32_t y, int32_t z, uint32_t block_id);
 
+__attribute__((import_module("engine"), import_name("audio_play")))
+extern uint32_t vox_audio_play(
+    const char *sound_name_ptr,
+    uint32_t sound_name_len,
+    float x,
+    float y,
+    float z,
+    float intensity
+);
+
+__attribute__((import_module("engine"), import_name("audio_trigger_event")))
+extern uint32_t vox_audio_trigger_event(
+    const char *event_name_ptr,
+    uint32_t event_name_len,
+    uint32_t target,
+    float x,
+    float y,
+    float z,
+    float intensity
+);
+
+__attribute__((import_module("engine"), import_name("audio_sound_id")))
+extern uint32_t vox_audio_sound_id(const char *sound_name_ptr, uint32_t sound_name_len);
+
+__attribute__((import_module("engine"), import_name("audio_zone_id")))
+extern uint32_t vox_audio_zone_id(const char *zone_name_ptr, uint32_t zone_name_len);
+
 __attribute__((import_module("engine"), import_name("particles_emit")))
 extern uint32_t vox_particles_emit(
     const char *effect_name_ptr,

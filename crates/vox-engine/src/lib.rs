@@ -1,6 +1,12 @@
 pub use vox_config as config;
 
 pub mod atmosphere;
+pub(crate) mod audio_acoustics;
+pub(crate) mod audio_ambience;
+pub(crate) mod audio_events;
+pub(crate) mod audio_loader;
+pub mod audio_runtime;
+pub(crate) mod audio_zones;
 pub mod bench_runner;
 pub mod biome_lookup;
 pub mod block_behaviors;

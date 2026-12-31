@@ -1,0 +1,38 @@
+{
+  "event": "block.hit",
+  "layers": [
+    {
+      "patch": "core:impacto_terra",
+      "gain": 0.6,
+      "pitch": 1.15
+    }
+  ],
+  "targets": [
+    "core:canteiro",
+    "core:chao_de_folhas",
+    "core:clay",
+    "core:coarse_dirt",
+    "core:crimson_nylium",
+    "core:dirt",
+    "core:grama",
+    "core:hay_block",
+    "core:lama_do_pantano",
+    "core:moss_block",
+    "core:mud",
+    "core:musgo_denso",
+    "core:mycelium",
+    "core:packed_mud",
+    "core:pale_moss_block",
+    "core:podzol",
+    "core:rooted_dirt",
+    "core:terra",
+    "core:terra_fertil",
+    "core:trilha_batida",
+    "core:warped_nylium"
+  ],
+  "gain": 0.6,
+  "pitch_jitter": 0.1,
+  "cooldown_ms": 60,
+  "priority": 90,
+  "radius": 28
+}

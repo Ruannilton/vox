@@ -1,0 +1,23 @@
+{
+  "match": {
+    "biomes": [
+      "core:gruta_de_musgo"
+    ],
+    "underground": true,
+    "underwater": false
+  },
+  "priority": 15,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:agua_corrente",
+      "gain": 0.1,
+      "pitch": 0.8
+    },
+    {
+      "patch": "core:esporos",
+      "gain": 0.12
+    }
+  ]
+}

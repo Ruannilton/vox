@@ -1,0 +1,21 @@
+{
+  "event": "mob.action.death",
+  "layers": [
+    {
+      "patch": "core:voz_inseto",
+      "gain": 1.0,
+      "pitch": 0.7
+    }
+  ],
+  "targets": [
+    "core:abelha",
+    "core:libelula",
+    "core:vagalume"
+  ],
+  "category": "mobs",
+  "pitch_jitter": 0.12,
+  "gain_jitter": 0.15,
+  "radius": 12,
+  "gain": 0.7,
+  "priority": 110
+}

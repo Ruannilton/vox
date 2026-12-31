@@ -4,7 +4,9 @@ use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, ResMut, With, W
 use bytemuck::Pod;
 use glam::Vec3;
 use serde_json::Value;
+use vox_vpack::audio::AudioEventKind;
 
+use crate::audio_events::{AudioRequest, AudioRequestQueue};
 use crate::ecs::{FluidHandle, Transform};
 use crate::growth_clock::hash_mix;
 use crate::mob::{
@@ -226,6 +228,7 @@ pub(crate) fn mob_death_system(
     catalog: Res<MobSpeciesCatalog>,
     render_data: Option<Res<MobRenderFrameData>>,
     mut message_bus: Option<ResMut<DynamicMessageBus>>,
+    mut audio_requests: Option<ResMut<AudioRequestQueue>>,
     mut reservations: ResMut<VoxelReservationTable>,
     mut path_queue: ResMut<MobPathfinderQueue>,
     mut alive_query: Query<
@@ -294,6 +297,14 @@ pub(crate) fn mob_death_system(
                     reserved: 0,
                 },
             );
+        }
+        if let Some(audio_requests) = audio_requests.as_deref_mut() {
+            audio_requests.push(AudioRequest::event(
+                AudioEventKind::MobDeath,
+                u32::from(species_id),
+                transform.position,
+                1.0,
+            ));
         }
         if lifecycle.death_timer_seconds > 0.0 {
             commands.entity(entity).insert(MobDying);

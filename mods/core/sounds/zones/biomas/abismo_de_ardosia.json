@@ -1,0 +1,28 @@
+{
+  "match": {
+    "biomes": [
+      "core:abismo_de_ardosia"
+    ],
+    "underground": true,
+    "underwater": false
+  },
+  "priority": 15,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:rumor",
+      "gain": 0.35,
+      "pitch": 0.6
+    },
+    {
+      "asset": "core:ambiente/caverna",
+      "gain": 0.3,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        60,
+        160
+      ]
+    }
+  ]
+}

@@ -6,6 +6,7 @@ use std::time::Instant;
 use thiserror::Error;
 use tracing::info;
 use vox_vpack::atmosphere::{BiomeAtmosphere, compile_biome_atmospheres};
+use vox_vpack::audio::{AudioCatalog, AudioError, AudioNames, AudioSources};
 use vox_vpack::particles::{ParticleCatalog, ParticleEmitter, ParticleError};
 use vox_vpack::mob_spawn_rules::{MobSpawnCatalog, MobSpawnRules};
 use vox_vpack::caves::CompiledCaveConfig;
@@ -25,6 +26,7 @@ use vox_vpack::{
     VpackMobSpecies, VpackMobTag, VpackStructureTag, VpackWorldTicker, decode_vpack,
 };
 
+use crate::audio_loader::SoundAsset;
 use crate::structure_wfc::{WfcArea, build_wfc_areas};
 use crate::voxel_types::{
     BLOCK_DEFINITION_FLAG_NON_SOLID, BLOCK_DEFINITION_FLAG_SUBVOXEL, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
@@ -118,6 +120,8 @@ pub struct VoxelAssets {
     pub block_particle_emitters: Arc<std::collections::HashMap<u16, Vec<ParticleEmitter>>>,
     pub mob_particle_emitters: Arc<std::collections::HashMap<String, Vec<ParticleEmitter>>>,
     pub mob_spawn_rules: Arc<MobSpawnRules>,
+    pub(crate) audio_catalog: Arc<AudioCatalog>,
+    pub(crate) sound_assets: Vec<SoundAsset>,
     pub wasm_modules: Vec<VpackWasmModule>,
     pub ecs_wasm_modules: Vec<VpackEcsWasmModule>,
     pub worldgen_modules: Vec<VpackWorldgenModule>,
@@ -208,6 +212,11 @@ impl VoxelAssets {
         })?;
 
         let atmosphere = compile_atmosphere(&decoded).map_err(|error| AssetsError::Validation {
+            path: target_path.clone(),
+            message: error.to_string(),
+        })?;
+
+        let audio_catalog = compile_audio(&decoded).map_err(|error| AssetsError::Validation {
             path: target_path.clone(),
             message: error.to_string(),
         })?;
@@ -450,6 +459,16 @@ impl VoxelAssets {
             block_particle_emitters: atmosphere.block_emitters,
             mob_particle_emitters: atmosphere.mob_emitters,
             mob_spawn_rules,
+            audio_catalog: Arc::new(audio_catalog),
+            sound_assets: decoded
+                .audio
+                .assets
+                .into_iter()
+                .map(|(name, bytes)| SoundAsset {
+                    name,
+                    data: bytes.into(),
+                })
+                .collect(),
             wasm_modules: decoded.wasm_modules,
             ecs_wasm_modules: decoded.ecs_wasm_modules,
             worldgen_modules: decoded.worldgen_modules,
@@ -726,6 +745,43 @@ fn compile_atmosphere(decoded: &VpackData) -> Result<CompiledAtmosphere, Particl
     })
 }
 
+fn compile_audio(decoded: &VpackData) -> Result<AudioCatalog, AudioError> {
+    let asset_names: Vec<String> = decoded
+        .audio
+        .assets
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let structure_properties: Vec<(String, String)> = decoded
+        .structure_properties
+        .iter()
+        .map(|properties| (properties.name.clone(), properties.json_source.clone()))
+        .collect();
+    let mobs: Vec<String> = decoded
+        .mob_species
+        .iter()
+        .map(|species| species.species_name.clone())
+        .collect();
+    AudioCatalog::compile(
+        &AudioSources {
+            events: &decoded.audio.events,
+            materials: &decoded.audio.materials,
+            patches: &decoded.audio.patches,
+            zones: &decoded.audio.zones,
+            asset_names: &asset_names,
+            structure_properties: &structure_properties,
+        },
+        &AudioNames {
+            blocks: &decoded.block_names,
+            block_tags: &decoded.block_tags,
+            mobs: &mobs,
+            fluids: &decoded.fluid_names,
+            biomes: &decoded.biome_names,
+            structures: &decoded.structure_names,
+        },
+    )
+}
+
 fn validate_vpack_structure_bounds(
     decoded: &VpackData,
     target_path: &str,
@@ -933,6 +989,47 @@ mod tests {
         assert!(!assets.block_is_solid(0));
         assert!(!assets.registry.is_empty());
         assert!(!assets.biomes.biomes.is_empty());
+    }
+
+    #[test]
+    fn core_pack_has_sound_for_every_block_biome_and_dungeon() {
+        use vox_vpack::audio::AudioEventKind;
+
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/game.vpack");
+        let assets = VoxelAssets::load(&path).expect("game.vpack");
+        let catalog = &assets.audio_catalog;
+        for (block, name) in (0u32..).zip(&assets.block_names).skip(1) {
+            for kind in [
+                AudioEventKind::BlockStep,
+                AudioEventKind::BlockBreak,
+                AudioEventKind::BlockPlace,
+            ] {
+                assert!(catalog.resolve(kind.id(), block).is_some(), "{name}");
+            }
+        }
+        for (biome, name) in (0u32..).zip(&assets.biomes.names) {
+            if name.starts_with("core:") {
+                assert!(
+                    catalog.zones.iter().any(|zone| zone.biomes == [biome]),
+                    "{name}"
+                );
+            }
+        }
+        for name in ["core:masmorra", "core:cripta_do_jardim", "core:labirinto_das_raizes"] {
+            let structure = assets
+                .structure_names
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap_or_else(|| panic!("estrutura {name}")) as u32;
+            assert!(
+                catalog
+                    .zones
+                    .iter()
+                    .any(|zone| zone.structures.contains(&structure)),
+                "{name}"
+            );
+        }
+        assert!(!assets.sound_assets.is_empty());
     }
 
     #[test]

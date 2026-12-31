@@ -17,6 +17,7 @@ use crate::ui::app_shell::{
     ActivePopover, DragMode, ListCollectionKind, ListContextMenu, SelectedStructureKind,
     VoxModStudioApp,
 };
+use crate::ui::audio_sections::render_structure_audio_section;
 use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
 use crate::ui::event_bindings::{EventBindingTarget, render_event_bindings_section};
 use crate::ui::controls::{
@@ -1071,6 +1072,7 @@ fn render_static_inspector(
             },
             cx,
         ))
+        .child(render_structure_audio_section(app, cx))
         .child(render_component_attachments_section(
             app,
             AttachmentTarget::StaticStructure(app.selected_structure_index),
@@ -1215,7 +1217,8 @@ fn render_procedural_inspector(
                 SelectedStructureKind::Static(_) | SelectedStructureKind::Wfc(_) => None,
             },
             |el, idx| {
-                el.child(render_component_attachments_section(
+                el.child(render_structure_audio_section(app, cx))
+                .child(render_component_attachments_section(
                     app,
                     AttachmentTarget::ProceduralStructure(idx),
                     cx,

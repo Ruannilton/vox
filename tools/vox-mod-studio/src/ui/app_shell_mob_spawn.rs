@@ -353,7 +353,7 @@ impl VoxModStudioApp {
         self.sync_mob_spawn_selects(window, cx);
     }
 
-    fn selected_mob_name(&self) -> Option<String> {
+    pub(crate) fn selected_mob_name(&self) -> Option<String> {
         let mut names = sorted_mob_keys(&self.project);
         let index = self.selected_mob_index.min(names.len().checked_sub(1)?);
         Some(names.swap_remove(index))

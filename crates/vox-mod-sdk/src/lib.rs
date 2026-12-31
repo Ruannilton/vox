@@ -209,6 +209,25 @@ unsafe extern "C" {
     pub fn world_detonate(
         params_ptr: u32,
     ) -> u32;
+    fn audio_play(
+        name_ptr: u32,
+        name_len: u32,
+        position_x: f32,
+        position_y: f32,
+        position_z: f32,
+        intensity: f32,
+    ) -> u32;
+    fn audio_trigger_event(
+        name_ptr: u32,
+        name_len: u32,
+        target: u32,
+        position_x: f32,
+        position_y: f32,
+        position_z: f32,
+        intensity: f32,
+    ) -> u32;
+    fn audio_sound_id(name_ptr: u32, name_len: u32) -> u32;
+    fn audio_zone_id(name_ptr: u32, name_len: u32) -> u32;
     fn particles_emit(
         name_ptr: u32,
         name_len: u32,
@@ -415,6 +434,37 @@ unsafe fn spatial_apply_radial_impulse(
 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn world_detonate(_params_ptr: u32) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn audio_play(
+    _name_ptr: u32,
+    _name_len: u32,
+    _position_x: f32,
+    _position_y: f32,
+    _position_z: f32,
+    _intensity: f32,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn audio_trigger_event(
+    _name_ptr: u32,
+    _name_len: u32,
+    _target: u32,
+    _position_x: f32,
+    _position_y: f32,
+    _position_z: f32,
+    _intensity: f32,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn audio_sound_id(_name_ptr: u32, _name_len: u32) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn audio_zone_id(_name_ptr: u32, _name_len: u32) -> u32 {
     0
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -670,6 +720,9 @@ impl Component for AbiFuelBurner {
 impl Component for AbiLightAnimator {
     const NAME: &'static str = COMPONENT_LIGHT_ANIMATOR;
 }
+impl Component for AbiAudioTriggerBox {
+    const NAME: &'static str = COMPONENT_AUDIO_TRIGGER_BOX;
+}
 impl Component for AbiWindSource {
     const NAME: &'static str = COMPONENT_WIND_SOURCE;
 }
@@ -712,6 +765,7 @@ pub type MobAquaticLocomotion = AbiMobAquaticLocomotion;
 pub type ExplosiveFuse = AbiExplosiveFuse;
 pub type FuelBurner = AbiFuelBurner;
 pub type LightAnimator = AbiLightAnimator;
+pub type AudioTriggerBox = AbiAudioTriggerBox;
 pub type WindSource = AbiWindSource;
 pub type WindResistance = AbiWindResistance;
 pub type StructureInstance = AbiStructureInstance;
@@ -1802,6 +1856,52 @@ pub mod world {
                 replaceable_tag_hash,
             ) != 0
         }
+    }
+}
+
+pub mod audio {
+    use super::*;
+
+    pub const ANY_TARGET: u32 = u32::MAX;
+
+    pub fn play(sound_name: &str, position: [f32; 3], intensity: f32) -> bool {
+        unsafe {
+            audio_play(
+                sound_name.as_ptr() as u32,
+                sound_name.len() as u32,
+                position[0],
+                position[1],
+                position[2],
+                intensity,
+            ) != 0
+        }
+    }
+
+    pub fn trigger_event(
+        event_name: &str,
+        target: u32,
+        position: [f32; 3],
+        intensity: f32,
+    ) -> bool {
+        unsafe {
+            audio_trigger_event(
+                event_name.as_ptr() as u32,
+                event_name.len() as u32,
+                target,
+                position[0],
+                position[1],
+                position[2],
+                intensity,
+            ) != 0
+        }
+    }
+
+    pub fn sound_id(sound_name: &str) -> u32 {
+        unsafe { audio_sound_id(sound_name.as_ptr() as u32, sound_name.len() as u32) }
+    }
+
+    pub fn zone_id(zone_name: &str) -> u32 {
+        unsafe { audio_zone_id(zone_name.as_ptr() as u32, zone_name.len() as u32) }
     }
 }
 

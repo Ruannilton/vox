@@ -93,6 +93,13 @@ pub struct StopMotionTrack {
     pub keyframes: Vec<StopMotionKeyframe>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MobAnimAudioMarker {
+    pub time_seconds: f32,
+    pub event: String,
+    pub intensity: f32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ParsedAnimationClip {
     pub name: String,
@@ -100,6 +107,7 @@ pub struct ParsedAnimationClip {
     pub loop_mode: AnimationLoopMode,
     pub bone_tracks: Vec<BoneAnimTrack>,
     pub stop_motion_tracks: Vec<StopMotionTrack>,
+    pub audio_markers: Vec<MobAnimAudioMarker>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1039,9 +1047,62 @@ fn parse_bbmodel_animations(
             loop_mode,
             bone_tracks,
             stop_motion_tracks: Vec::new(),
+            audio_markers: parse_effect_markers(anim.get("animators")),
         });
     }
     clips
+}
+
+fn parse_effect_markers(animators: Option<&Value>) -> Vec<MobAnimAudioMarker> {
+    let keyframes = animators
+        .and_then(|animators| animators.get("effects"))
+        .and_then(|effects| effects.get("keyframes"))
+        .and_then(Value::as_array);
+    let markers = keyframes
+        .into_iter()
+        .flatten()
+        .filter(|keyframe| keyframe.get("channel").and_then(Value::as_str) == Some("sound"))
+        .flat_map(|keyframe| {
+            let points = keyframe.get("data_points").and_then(Value::as_array);
+            points
+                .into_iter()
+                .flatten()
+                .filter_map(move |point| audio_marker(keyframe, point.get("effect"), None))
+        })
+        .collect();
+    sorted_markers(markers)
+}
+
+fn parse_sound_markers(sounds: Option<&Value>) -> Vec<MobAnimAudioMarker> {
+    let markers = sounds
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|sound| audio_marker(sound, sound.get("event"), sound.get("intensity")))
+        .collect();
+    sorted_markers(markers)
+}
+
+fn audio_marker(
+    timed: &Value,
+    event: Option<&Value>,
+    intensity: Option<&Value>,
+) -> Option<MobAnimAudioMarker> {
+    let event = event.and_then(Value::as_str).unwrap_or_default().trim();
+    let time_seconds = timed.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+    let intensity = intensity.and_then(Value::as_f64).unwrap_or(1.0) as f32;
+    (!event.is_empty() && time_seconds.is_finite() && time_seconds >= 0.0).then(|| {
+        MobAnimAudioMarker {
+            time_seconds,
+            event: event.to_owned(),
+            intensity: intensity.clamp(0.0, 1.0),
+        }
+    })
+}
+
+fn sorted_markers(mut markers: Vec<MobAnimAudioMarker>) -> Vec<MobAnimAudioMarker> {
+    markers.sort_by(|first, second| first.time_seconds.total_cmp(&second.time_seconds));
+    markers
 }
 
 fn parse_rig_animations(
@@ -1148,6 +1209,7 @@ fn parse_rig_animations(
             loop_mode,
             bone_tracks,
             stop_motion_tracks,
+            audio_markers: parse_sound_markers(anim.get("sounds")),
         });
     }
     clips
@@ -1453,6 +1515,32 @@ mod tests {
         assert_eq!(verts.len(), 36);
         assert_eq!(verts[0].face_index, 0);
         assert_eq!(verts[0].color, [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn reads_audio_markers_from_effects_and_sounds() {
+        let animators = serde_json::json!({
+            "effects": {
+                "keyframes": [
+                    {"channel": "sound", "time": 0.5, "data_points": [{"effect": "core:step"}]},
+                    {"channel": "particle", "time": 0.1, "data_points": [{"effect": "core:dust"}]},
+                    {"channel": "sound", "time": 0.1, "data_points": [{"effect": ""}]}
+                ]
+            }
+        });
+        let markers = parse_effect_markers(Some(&animators));
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].event, "core:step");
+        assert_eq!(markers[0].time_seconds, 0.5);
+
+        let sounds = serde_json::json!([
+            {"time": 0.75, "event": "core:step", "intensity": 0.5},
+            {"time": 0.25, "event": "core:step"}
+        ]);
+        let markers = parse_sound_markers(Some(&sounds));
+        assert_eq!(markers[0].time_seconds, 0.25);
+        assert_eq!(markers[0].intensity, 1.0);
+        assert_eq!(markers[1].intensity, 0.5);
     }
 
     #[test]

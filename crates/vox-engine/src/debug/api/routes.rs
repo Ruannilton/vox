@@ -32,6 +32,12 @@ const ROUTES: &[Route] = &[
         build: |_| Ok(ApiQuery::Main(MainQuery::Status)),
     },
     Route {
+        path: "/api/audio",
+        description: "Saída, vozes, sons próximos com oclusão, zonas ativas e reverberação",
+        parameters: &[],
+        build: |_| Ok(ApiQuery::Main(MainQuery::Audio)),
+    },
+    Route {
         path: "/api/config",
         description: "Opções por seção, preset e valores efetivos",
         parameters: &[],

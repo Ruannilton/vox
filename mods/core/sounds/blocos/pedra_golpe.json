@@ -1,0 +1,15 @@
+{
+  "event": "block.hit",
+  "layers": [
+    {
+      "patch": "core:impacto_pedra",
+      "gain": 0.6,
+      "pitch": 1.15
+    }
+  ],
+  "gain": 0.6,
+  "pitch_jitter": 0.1,
+  "cooldown_ms": 60,
+  "priority": 90,
+  "radius": 28
+}

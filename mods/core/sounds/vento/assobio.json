@@ -1,0 +1,13 @@
+{
+  "event": "wind.aperture_whistle",
+  "layers": [
+    {
+      "patch": "core:assobio",
+      "gain": 1.0,
+      "pitch": 1.0
+    }
+  ],
+  "category": "ambience",
+  "gain": 0.35,
+  "radius": 20
+}

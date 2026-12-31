@@ -1,0 +1,38 @@
+{
+  "match": {
+    "structures": [
+      "core:cripta_do_jardim",
+      "core:cripta_do_jardim_bifurcacao",
+      "core:cripta_do_jardim_cela",
+      "core:cripta_do_jardim_corredor",
+      "core:cripta_do_jardim_cruzamento",
+      "core:cripta_do_jardim_curva",
+      "core:cripta_do_jardim_entrada",
+      "core:cripta_do_jardim_escada_base",
+      "core:cripta_do_jardim_escada_topo",
+      "core:cripta_do_jardim_sala",
+      "core:cripta_do_jardim_salao_canto",
+      "core:cripta_do_jardim_salao_lado",
+      "core:cripta_do_jardim_tesouro"
+    ],
+    "underwater": false
+  },
+  "priority": 18,
+  "blend": "add",
+  "layers": [
+    {
+      "patch": "core:assobio",
+      "gain": 0.12,
+      "pitch": 0.6
+    },
+    {
+      "asset": "core:ambiente/caverna",
+      "gain": 0.25,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        50,
+        130
+      ]
+    }
+  ]
+}

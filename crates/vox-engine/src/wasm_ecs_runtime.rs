@@ -43,6 +43,9 @@ use wasmtime::{
 };
 
 use crate::ecs::{PendingWorldCommands, PlayerTag, Transform, Velocity};
+use crate::audio_events::{
+    AudioCatalogHandle, AudioRequest, AudioTrigger, queue_module_sound,
+};
 use crate::particle_emitters::{ParticleEffectLookup, ParticleSpawnRequest};
 use vox_vpack::particles::PARTICLE_SPEED_LIMIT;
 use crate::stateful_voxel::{
@@ -450,6 +453,11 @@ impl ComponentRegistry {
             vox_mod_abi::COMPONENT_LIGHT_ANIMATOR,
             false,
         );
+        registry.register_native::<crate::audio_zones::AudioTriggerVolume>(
+            world,
+            vox_mod_abi::COMPONENT_AUDIO_TRIGGER_BOX,
+            false,
+        );
         registry.register_native::<crate::wind::WindSource>(
             world,
             vox_mod_abi::COMPONENT_WIND_SOURCE,
@@ -731,6 +739,16 @@ impl Default for DynamicMessageBus {
             align_of::<vox_mod_abi::UiActionMessage>(),
         );
         bus.register_builtin(vox_mod_abi::MESSAGE_WIND_CHANGED, 16, 4);
+        for name in [
+            vox_mod_abi::MESSAGE_AUDIO_ZONE_ENTERED,
+            vox_mod_abi::MESSAGE_AUDIO_ZONE_EXITED,
+        ] {
+            bus.register_builtin(
+                name,
+                size_of::<vox_mod_abi::AudioZoneMessage>(),
+                align_of::<vox_mod_abi::AudioZoneMessage>(),
+            );
+        }
         bus
     }
 }
@@ -1451,6 +1469,7 @@ struct WasmEcsHostState {
     queued_nav_reservations: Vec<crate::ecs::PendingNavReservation>,
     queued_nav_releases: Vec<u64>,
     queued_particle_spawns: Vec<ParticleSpawnRequest>,
+    queued_audio_requests: Vec<AudioRequest>,
     mirror: Option<Arc<RwLock<MirrorManager>>>,
     fluid: Option<Arc<crate::voxel_fluid_worker::FluidBridge>>,
     block_names: Arc<HashMap<String, u32>>,
@@ -1459,6 +1478,7 @@ struct WasmEcsHostState {
     structure_tags: Arc<HashMap<u64, Vec<u32>>>,
     structure_names: Arc<HashMap<String, u32>>,
     particle_effects: ParticleEffectLookup,
+    audio_catalog: AudioCatalogHandle,
     voxel_entity_snapshot: Option<*const VoxelEntityIndex>,
     structure_entity_snapshot: Option<*const StructureEntityIndex>,
     spatial_grid_snapshot: Option<*const crate::spatial_index::SpatialEntityGrid>,
@@ -1685,6 +1705,7 @@ impl WasmEcsManager {
             queued_nav_reservations: Vec::new(),
             queued_nav_releases: Vec::new(),
             queued_particle_spawns: Vec::new(),
+            queued_audio_requests: Vec::new(),
             mirror,
             fluid: None,
             block_names,
@@ -1694,6 +1715,10 @@ impl WasmEcsManager {
             structure_names,
             particle_effects: world
                 .get_resource::<ParticleEffectLookup>()
+                .cloned()
+                .unwrap_or_default(),
+            audio_catalog: world
+                .get_resource::<AudioCatalogHandle>()
                 .cloned()
                 .unwrap_or_default(),
             voxel_entity_snapshot: None,
@@ -2647,6 +2672,9 @@ fn drain_guest_commands(
     pending_world
         .particle_spawns
         .append(&mut instance.store.data_mut().queued_particle_spawns);
+    pending_world
+        .audio_requests
+        .append(&mut instance.store.data_mut().queued_audio_requests);
     let structure_spawns = std::mem::take(&mut instance.store.data_mut().queued_structure_spawns);
     if !structure_spawns.is_empty() {
         pending_world.structure_spawns.extend(structure_spawns);
@@ -3073,6 +3101,7 @@ fn register_ecs_host_functions(
     register_entity_and_block_host_functions(linker)?;
     register_spatial_voxel_host_functions(linker)?;
     register_spatial_entity_host_functions(linker)?;
+    register_audio_host_functions(linker)?;
     register_nav_and_world_host_functions(linker)?;
     register_guard_and_sampler_host_functions(linker)?;
     Ok(())
@@ -4093,6 +4122,85 @@ fn register_spatial_entity_host_functions(
                 });
             }
             accepted
+        },
+    )?;
+    Ok(())
+}
+
+fn register_audio_host_functions(
+    linker: &mut Linker<WasmEcsHostState>,
+) -> Result<(), wasmtime::Error> {
+    linker.func_wrap(
+        "engine",
+        "audio_play",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         name_ptr: u32,
+         name_len: u32,
+         position_x: f32,
+         position_y: f32,
+         position_z: f32,
+         intensity: f32|
+         -> u32 {
+            let Some(name) = read_guest_utf8(&mut caller, name_ptr, name_len, MAX_WASM_KEY_BYTES)
+            else {
+                return 0;
+            };
+            let state = caller.data_mut();
+            let Some(sound) = state.audio_catalog.0.sound_index(&name) else {
+                return 0;
+            };
+            u32::from(queue_module_sound(
+                &mut state.queued_audio_requests,
+                AudioTrigger::Sound(sound),
+                [position_x, position_y, position_z],
+                intensity,
+            ))
+        },
+    )?;
+    linker.func_wrap(
+        "engine",
+        "audio_trigger_event",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         name_ptr: u32,
+         name_len: u32,
+         target: u32,
+         position_x: f32,
+         position_y: f32,
+         position_z: f32,
+         intensity: f32|
+         -> u32 {
+            let Some(name) = read_guest_utf8(&mut caller, name_ptr, name_len, MAX_WASM_KEY_BYTES)
+            else {
+                return 0;
+            };
+            let state = caller.data_mut();
+            let Some(event) = state.audio_catalog.0.event_id(&name) else {
+                return 0;
+            };
+            u32::from(queue_module_sound(
+                &mut state.queued_audio_requests,
+                AudioTrigger::Event { event, target },
+                [position_x, position_y, position_z],
+                intensity,
+            ))
+        },
+    )?;
+    linker.func_wrap(
+        "engine",
+        "audio_sound_id",
+        |mut caller: Caller<'_, WasmEcsHostState>, name_ptr: u32, name_len: u32| -> u32 {
+            read_guest_utf8(&mut caller, name_ptr, name_len, MAX_WASM_KEY_BYTES)
+                .and_then(|name| caller.data().audio_catalog.0.sound_index(&name))
+                .map_or(0, |sound| sound + 1)
+        },
+    )?;
+    linker.func_wrap(
+        "engine",
+        "audio_zone_id",
+        |mut caller: Caller<'_, WasmEcsHostState>, name_ptr: u32, name_len: u32| -> u32 {
+            read_guest_utf8(&mut caller, name_ptr, name_len, MAX_WASM_KEY_BYTES)
+                .and_then(|name| caller.data().audio_catalog.0.zone_index(&name))
+                .map_or(0, |zone| zone + 1)
         },
     )?;
     Ok(())
@@ -5789,6 +5897,95 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         let natural_mask = u32::from_le_bytes(mem[16388..16392].try_into().unwrap());
         assert_eq!(player_mask, vox_mod_abi::VOXEL_PROVENANCE_PLAYER_BUILT);
         assert_eq!(natural_mask, 0);
+    }
+
+    #[test]
+    fn wasm_audio_plays_known_sounds_within_the_module_limit() {
+        let wat = r#"
+            (module
+              (import "engine" "register_system" (func $reg_sys (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+              (import "engine" "audio_play" (func $play (param i32 i32 f32 f32 f32 f32) (result i32)))
+              (import "engine" "audio_trigger_event"
+                (func $trigger (param i32 i32 i32 f32 f32 f32 f32) (result i32)))
+              (import "engine" "audio_sound_id" (func $sound_id (param i32 i32) (result i32)))
+              (import "engine" "audio_zone_id" (func $zone_id (param i32 i32) (result i32)))
+              (memory (export "memory") 1)
+              (data (i32.const 20480) "t:toque")
+              (data (i32.const 20496) "block.break")
+              (func (export "mod_abi_version") (result i32) (i32.const 1))
+              (func (export "mod_scratch_ptr") (result i32) (i32.const 0))
+              (func (export "mod_scratch_cap") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_ptr") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_cap") (result i32) (i32.const 4096))
+              (func (export "mod_event_ptr") (result i32) (i32.const 8192))
+              (func (export "mod_event_cap") (result i32) (i32.const 4096))
+              (func (export "mod_frame_ptr") (result i32) (i32.const 12288))
+              (func (export "mod_init")
+                (call $reg_sys (i32.const 0) (i32.const 6) (i32.const 1) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0))
+              )
+              (func (export "mod_run_system") (param i32 i32) (result i32)
+                (local $index i32)
+                (i32.store (i32.const 16384) (call $sound_id (i32.const 20480) (i32.const 7)))
+                (i32.store (i32.const 16388) (call $sound_id (i32.const 20480) (i32.const 3)))
+                (i32.store (i32.const 16392) (call $zone_id (i32.const 20480) (i32.const 7)))
+                (i32.store (i32.const 16396)
+                  (call $trigger (i32.const 20496) (i32.const 11) (i32.const 3)
+                    (f32.const 100) (f32.const 0) (f32.const 0) (f32.const 1)))
+                (loop $again
+                  (i32.store (i32.const 16400)
+                    (i32.add (i32.load (i32.const 16400))
+                      (call $play (i32.const 20480) (i32.const 7)
+                        (f32.const 1) (f32.const 2) (f32.const 3) (f32.const 0.5))))
+                  (local.set $index (i32.add (local.get $index) (i32.const 1)))
+                  (br_if $again (i32.lt_u (local.get $index) (i32.const 40))))
+                (i32.const 0)
+              )
+            )
+        "#;
+        let bytes = wat::parse_str(wat).unwrap();
+        let (mut world, mut fixed, mut post) = make_test_world();
+        let source = |name: &str, json: &str| (name.to_owned(), json.to_owned());
+        let catalog = vox_vpack::audio::AudioCatalog::compile(
+            &vox_vpack::audio::AudioSources {
+                events: &[source(
+                    "t:toque",
+                    r#"{"event":"block.break","layers":[{"patch":"t:toc"}]}"#,
+                )],
+                materials: &[],
+                patches: &[source("t:toc", r#"{"kind":"noise","lowpass_hz":500}"#)],
+                zones: &[],
+                asset_names: &[],
+                structure_properties: &[],
+            },
+            &vox_vpack::audio::AudioNames {
+                blocks: &[],
+                block_tags: &[],
+                mobs: &[],
+                fluids: &[],
+                biomes: &[],
+                structures: &[],
+            },
+        )
+        .unwrap();
+        world.insert_resource(AudioCatalogHandle(Arc::new(catalog)));
+
+        let mut manager = WasmEcsManager::default();
+        manager
+            .load_and_schedule_module(&mut world, &mut fixed, &mut post, "test", "audio", &bytes)
+            .unwrap();
+        post.run(&mut world);
+
+        let mod_arc = Arc::clone(&manager.mods[0]);
+        let instance = mod_arc.lock();
+        let mem = instance.memory.data(&instance.store);
+        let results: Vec<u32> = mem[16384..16404]
+            .chunks_exact(4)
+            .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()))
+            .collect();
+        assert_eq!(results, [1, 0, 0, 1, 8]);
+        let requests = &world.resource::<PendingWorldCommands>().audio_requests;
+        assert_eq!(requests.len(), 9);
+        assert_eq!(requests[1].trigger, AudioTrigger::Sound(0));
     }
 
     #[test]

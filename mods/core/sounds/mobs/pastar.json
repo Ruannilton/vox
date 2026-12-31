@@ -1,0 +1,16 @@
+{
+  "event": "mob.action.graze",
+  "layers": [
+    {
+      "patch": "core:passo_planta",
+      "gain": 0.6,
+      "pitch": 1.0
+    }
+  ],
+  "category": "mobs",
+  "gain": 0.35,
+  "pitch_jitter": 0.2,
+  "cooldown_ms": 300,
+  "priority": 20,
+  "radius": 12
+}

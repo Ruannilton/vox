@@ -1,0 +1,41 @@
+{
+  "match": {
+    "biomes": [
+      "core:bosque_de_cerejeiras"
+    ],
+    "underground": false,
+    "underwater": false
+  },
+  "priority": 5,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "asset": "core:ambiente/floresta",
+      "gain": 0.45
+    },
+    {
+      "asset": "core:ambiente/passaros",
+      "gain": 0.3,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        14,
+        45
+      ],
+      "time_of_day": {
+        "from": 0.24,
+        "to": 0.76
+      }
+    },
+    {
+      "patch": "core:sino_de_vento",
+      "gain": 0.1,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        18,
+        60
+      ],
+      "wind": 0.5
+    }
+  ]
+}

@@ -44,6 +44,7 @@ python .agents/skills/vox-debug-api/scripts/vox_query.py /api/world --field gene
 | Árvores | `/api/structures handler=procedural_tree limit=0` |
 | Outras estruturas | `/api/structures name=masmorra` ou `tag=<tag>` |
 | Jogador | `/api/player` |
+| Som (dispositivo, vozes, zonas, eco) | `/api/audio` |
 | Mobs | `/api/mobs limit=0` ou `species=<nome>` |
 | Configuração | `/api/config` |
 | Slots, filas, mirror, edições | `/api/world` |

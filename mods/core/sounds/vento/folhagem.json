@@ -1,0 +1,13 @@
+{
+  "event": "wind.foliage_rustle",
+  "layers": [
+    {
+      "patch": "core:folhagem",
+      "gain": 1.0,
+      "pitch": 1.0
+    }
+  ],
+  "category": "ambience",
+  "gain": 0.3,
+  "radius": 20
+}

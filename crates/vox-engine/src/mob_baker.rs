@@ -7,7 +7,7 @@ use glam::Vec3;
 use tracing::warn;
 use vox_vpack::bbmodel::{
     AnimationLoopMode, BoneAnimTrack, BoneKeyframe, MAX_RIG_BONES, MAX_STOPMOTION_SLOTS,
-    ParsedAnimationClip, ParsedCuboid, ParsedRigDocument, StopMotionKeyframe, StopMotionTrack,
+    MobAnimAudioMarker, ParsedAnimationClip, ParsedCuboid, ParsedRigDocument, StopMotionKeyframe, StopMotionTrack,
     cuboid_face_uv_corners, parse_bbmodel_json, parse_rig_json,
 };
 
@@ -19,7 +19,7 @@ use crate::voxel_types::{
 };
 
 pub const MOB_BAKER_CACHE_MAGIC: [u8; 4] = *b"MBKE";
-pub const MOB_BAKER_CACHE_VERSION: u32 = 4;
+pub const MOB_BAKER_CACHE_VERSION: u32 = 5;
 
 #[derive(Clone, Debug)]
 pub struct BakedBoneRest {
@@ -158,6 +158,12 @@ impl BakedMobAtlas {
                         bytes.push(key.frame_index);
                     }
                 }
+                bytes.extend_from_slice(&(clip.audio_markers.len() as u32).to_le_bytes());
+                for marker in &clip.audio_markers {
+                    bytes.extend_from_slice(&marker.time_seconds.to_le_bytes());
+                    write_string(&mut bytes, &marker.event);
+                    bytes.extend_from_slice(&marker.intensity.to_le_bytes());
+                }
             }
         }
         bytes.extend_from_slice(cast_slice(&self.vertices));
@@ -275,12 +281,22 @@ impl BakedMobAtlas {
                         keyframes,
                     });
                 }
+                let audio_marker_count = read_u32(bytes, &mut cursor)?;
+                let mut audio_markers = Vec::new();
+                for _ in 0..audio_marker_count {
+                    audio_markers.push(MobAnimAudioMarker {
+                        time_seconds: read_f32(bytes, &mut cursor)?,
+                        event: read_string(bytes, &mut cursor)?,
+                        intensity: read_f32(bytes, &mut cursor)?,
+                    });
+                }
                 clips.push(ParsedAnimationClip {
                     name: clip_name,
                     duration,
                     loop_mode,
                     bone_tracks,
                     stop_motion_tracks,
+                    audio_markers,
                 });
             }
             archetype_by_name.insert(name.clone(), index as u32);

@@ -95,5 +95,10 @@ fn content_label(kind: VmodEntryKind) -> &'static str {
         VmodEntryKind::UiTexturePng => "Texturas de interface",
         VmodEntryKind::UiFont => "Fontes de interface",
         VmodEntryKind::OreJson => "Minérios",
+        VmodEntryKind::SoundJson => "Sons",
+        VmodEntryKind::AcousticMaterialJson => "Materiais acústicos",
+        VmodEntryKind::SoundPatchJson => "Sons sintetizados",
+        VmodEntryKind::AudioZoneJson => "Zonas de áudio",
+        VmodEntryKind::SoundAssetOgg => "Amostras de áudio",
     }
 }

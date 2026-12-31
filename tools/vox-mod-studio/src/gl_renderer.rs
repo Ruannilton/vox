@@ -639,6 +639,7 @@ impl GlSceneRenderer {
         hover_place: Option<[i32; 3]>,
         box_preview: Option<([i32; 3], [i32; 3])>,
         mesh_revision: Option<u64>,
+        trigger_boxes: &[([i32; 3], [i32; 3], bool)],
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, String> {
@@ -728,6 +729,16 @@ impl GlSceneRenderer {
                 (a[2].max(b[2]) + 1) as f32,
             );
             push_wire_box(&mut lines, min_p, max_p, [0.95, 0.85, 0.25, 1.0]);
+        }
+
+        for &(first, last, is_selected) in trigger_boxes {
+            let [min_p, max_p] = trigger_box_corners(first, last);
+            let color = if is_selected {
+                [0.95, 0.71, 0.27, 1.0]
+            } else {
+                [0.42, 0.66, 1.0, 1.0]
+            };
+            push_wire_box(&mut lines, min_p, max_p, color);
         }
 
         self.draw_lines(&lines, mvp);
@@ -1649,6 +1660,12 @@ fn push_axes(out: &mut Vec<GlLineVertex>, origin: Vec3, length: f32) {
     }
 }
 
+fn trigger_box_corners(first: [i32; 3], last: [i32; 3]) -> [Vec3; 2] {
+    let min_p = Vec3::from_array(first.map(|axis| axis as f32)) - Vec3::splat(0.03);
+    let max_p = Vec3::from_array(last.map(|axis| axis as f32 + 1.0)) + Vec3::splat(0.03);
+    [min_p, max_p]
+}
+
 fn push_wire_box(out: &mut Vec<GlLineVertex>, min_p: Vec3, max_p: Vec3, color: [f32; 4]) {
     let corners = [
         [min_p.x, min_p.y, min_p.z],
@@ -1774,11 +1791,28 @@ mod tests {
                 None,
                 None,
                 None,
+                &[],
                 128,
                 128,
             )
             .expect("render estrutura");
         assert_eq!(struct_pixels.len(), 128 * 128 * 4);
+        let outlined_pixels = renderer
+            .render_structure_preview(
+                &project.static_structures[0],
+                &project,
+                &struct_cam,
+                None,
+                None,
+                None,
+                None,
+                None,
+                &[([0, 0, 0], [2, 2, 2], true)],
+                128,
+                128,
+            )
+            .expect("render caixa de som");
+        assert_ne!(struct_pixels, outlined_pixels);
 
         renderer.rebuild_biome_chunk_128(&project, 0, &NoisePreviewParams::default());
         let chunk_cam = OrbitCamera::for_biome_chunk_128();

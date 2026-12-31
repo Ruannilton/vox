@@ -1,0 +1,43 @@
+{
+  "event": "block.hit",
+  "layers": [
+    {
+      "patch": "core:impacto_vidro",
+      "gain": 0.6,
+      "pitch": 1.15
+    }
+  ],
+  "targets": [
+    "core:amethyst_block",
+    "core:amethyst_cluster",
+    "core:ametista_luminosa",
+    "core:blue_ice",
+    "core:brittle_ice",
+    "core:budding_amethyst",
+    "core:chiseled_packed_ice",
+    "core:cristal",
+    "core:cristal_suave",
+    "core:frosted_ice",
+    "core:glowstone",
+    "core:ice",
+    "core:ice_crystal",
+    "core:lanterna",
+    "core:lanterna_suspensa",
+    "core:large_amethyst_bud",
+    "core:luminaria_de_papel",
+    "core:medium_amethyst_bud",
+    "core:ochre_froglight",
+    "core:packed_ice",
+    "core:pearlescent_froglight",
+    "core:redstone_lamp",
+    "core:sea_lantern",
+    "core:small_amethyst_bud",
+    "core:tinted_glass",
+    "core:verdant_froglight"
+  ],
+  "gain": 0.6,
+  "pitch_jitter": 0.1,
+  "cooldown_ms": 60,
+  "priority": 90,
+  "radius": 28
+}

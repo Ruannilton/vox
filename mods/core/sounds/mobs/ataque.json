@@ -1,0 +1,21 @@
+{
+  "event": "mob.action.attack",
+  "layers": [
+    {
+      "patch": "core:impacto_terra",
+      "gain": 1.0,
+      "pitch": 1.0
+    },
+    {
+      "patch": "core:passo_tecido",
+      "gain": 0.6,
+      "pitch": 1.0
+    }
+  ],
+  "selection": "all",
+  "category": "mobs",
+  "gain": 0.8,
+  "pitch_jitter": 0.1,
+  "priority": 105,
+  "radius": 28
+}

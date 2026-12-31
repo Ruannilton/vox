@@ -1,0 +1,32 @@
+{
+  "match": {
+    "underground": true,
+    "underwater": false
+  },
+  "priority": 10,
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:rumor",
+      "gain": 0.3
+    },
+    {
+      "patch": "core:gota",
+      "gain": 0.2,
+      "pitch_jitter": 0.3,
+      "interval_seconds": [
+        3,
+        11
+      ]
+    },
+    {
+      "asset": "core:ambiente/caverna",
+      "gain": 0.35,
+      "pitch_jitter": 0.08,
+      "interval_seconds": [
+        80,
+        220
+      ]
+    }
+  ]
+}

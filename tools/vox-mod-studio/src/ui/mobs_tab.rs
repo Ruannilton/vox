@@ -16,6 +16,7 @@ use crate::ui::folder_list::{folder_actions, foldered_entries};
 use crate::ui::app_shell::{
     ActivePopover, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
 };
+use crate::ui::audio_sections::{render_animation_timeline, render_mob_audio_sections};
 use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
 use crate::ui::event_bindings::{EventBindingTarget, render_event_bindings_section};
 use crate::ui::controls::{
@@ -24,7 +25,7 @@ use crate::ui::controls::{
 };
 use crate::ui::mob_spawn_form::render_mob_spawn_form;
 use crate::ui::theme::{
-    RADIUS_CONTROL, SPACE_1, SPACE_2, studio_accent, studio_border, studio_field, studio_muted,
+    RADIUS_CONTROL, SPACE_1, SPACE_2, studio_accent, studio_border, studio_muted,
     studio_raised, studio_raised_hover, studio_selection_bg, studio_surface, studio_text,
 };
 
@@ -139,6 +140,9 @@ pub fn render_mobs_tab(
         .as_ref()
         .and_then(|d| app.selected_mob_anim_index.and_then(|idx| d.animations.get(idx)));
     let active_duration = active_clip.map_or(0.0, |c| c.duration);
+    let active_markers = active_clip
+        .map(|clip| clip.audio_markers.clone())
+        .unwrap_or_default();
     let progress_frac = if active_duration > 1e-5 {
         (app.mob_anim_time / active_duration).clamp(0.0, 1.0)
     } else {
@@ -649,20 +653,13 @@ pub fn render_mobs_tab(
                             },
                             cx,
                         ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .h(px(6.0))
-                                .bg(studio_field())
-                                .rounded(px(3.0))
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(relative(progress_frac))
-                                        .bg(studio_accent()),
-                                ),
-                        )
+                        .child(render_animation_timeline(
+                            app,
+                            active_duration,
+                            progress_frac,
+                            &active_markers,
+                            cx,
+                        ))
                         .child(
                             div()
                                 .text_xs()
@@ -775,6 +772,7 @@ pub fn render_mobs_tab(
                     ))
                     .when_some(selected_key.clone(), |el, mob_key| {
                         el.child(render_mob_spawn_form(app, &mob_key, cx))
+                        .child(render_mob_audio_sections(app, &mob_key, cx))
                         .child(render_component_attachments_section(
                             app,
                             AttachmentTarget::Mob(mob_key.clone()),

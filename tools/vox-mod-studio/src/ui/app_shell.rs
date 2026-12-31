@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
@@ -48,11 +48,14 @@ use crate::ecs_modules::{component_module_name, system_module_name};
 use crate::slang_validator::{
     slang_biome_generator_template, slang_world_pipeline_template, validate_worldgen_slang,
 };
+use crate::ui::app_shell_audio::{AudioChoiceTarget, AudioEditorState};
 use crate::ui::app_shell_ecs::replaced_on_disk_note;
 use crate::ui::app_shell_mob_spawn::{MobSpawnEditorState, MobSpawnNumber};
 use crate::ui::app_shell_ores::OreEditorState;
 use crate::ui::app_shell_vegetation::{VegetationEditorState, VegetationNumber};
 use crate::ui::app_shell_wfc::WfcEditorState;
+use crate::ui::audio_form::render_audio_choice_popover;
+use crate::ui::audio_tab::render_audio_tab;
 use crate::ui::biomes_tab::render_biomes_tab;
 use crate::ui::blocks_tab::render_blocks_tab;
 use crate::ui::controls::{
@@ -116,6 +119,7 @@ pub enum StudioTab {
     WorldgenGraphs = 6,
     Manifest = 7,
     Vegetation = 8,
+    Audio = 10,
 }
 
 
@@ -153,6 +157,7 @@ pub enum ListCollectionKind {
     WfcPieces,
     Mobs,
     Vegetation,
+    Sounds,
     EcsComponents,
     EcsSystems,
     EcsSources,
@@ -166,6 +171,7 @@ pub enum NumberFieldTarget {
     GraphParam(usize),
     Vegetation(VegetationNumber),
     MobSpawn(MobSpawnNumber),
+    Audio(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -203,6 +209,10 @@ pub enum ActivePopover {
     FolderName {
         collection: FolderCollection,
         purpose: FolderNamePurpose,
+        pos: Point<Pixels>,
+    },
+    AudioChoice {
+        target: AudioChoiceTarget,
         pos: Point<Pixels>,
     },
 }
@@ -301,6 +311,7 @@ pub struct VoxModStudioApp {
     pub saved_mob_definitions: BTreeMap<String, String>,
     pub(crate) vegetation_editor: VegetationEditorState,
     pub(crate) ore_editor: OreEditorState,
+    pub(crate) audio_editor: AudioEditorState,
     pub(crate) mob_spawn_editor: MobSpawnEditorState,
     pub saved_mob_rigs: BTreeMap<String, String>,
     pub saved_blockbench_models: BTreeMap<String, String>,
@@ -2466,6 +2477,7 @@ impl VoxModStudioApp {
 
         let vegetation_editor = VegetationEditorState::new(&project, window, cx);
         let ore_editor = OreEditorState::new(&project, window, cx);
+        let audio_editor = AudioEditorState::new(&project, window, cx);
         let mob_spawn_editor = MobSpawnEditorState::new(window, cx);
         let mut app = Self {
             project,
@@ -2486,6 +2498,7 @@ impl VoxModStudioApp {
             saved_ecs_systems,
             vegetation_editor,
             ore_editor,
+            audio_editor,
             mob_spawn_editor,
             active_tab: StudioTab::Blocks,
             selected_block_index: 0,
@@ -4487,9 +4500,12 @@ impl VoxModStudioApp {
         cx.notify();
 
         let background = cx.background_executor().clone();
+        let mut last_frame = Instant::now();
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 background.timer(Duration::from_millis(16)).await;
+                let elapsed_seconds = last_frame.elapsed().as_secs_f32();
+                last_frame = Instant::now();
                 let keep_going = this
                     .update_in(cx, |this, _, cx| {
                         if !this.mob_anim_playing
@@ -4500,17 +4516,20 @@ impl VoxModStudioApp {
                             return false;
                         }
                         let keys = sorted_mob_keys(&this.project);
-                        let duration = keys
+                        let mob_key = keys
                             .get(this.selected_mob_index.min(keys.len().saturating_sub(1)))
-                            .and_then(|key| {
-                                let (d, _, _) = parse_mob_rig_for_key(&this.project, key);
-                                d.and_then(|r| {
-                                    this.selected_mob_anim_index
-                                        .and_then(|idx| r.animations.get(idx).map(|a| a.duration))
-                                })
+                            .cloned()
+                            .unwrap_or_default();
+                        let (duration, markers) = parse_mob_rig_for_key(&this.project, &mob_key)
+                            .0
+                            .and_then(|mut rig| {
+                                let index = this.selected_mob_anim_index?;
+                                (index < rig.animations.len())
+                                    .then(|| rig.animations.swap_remove(index))
                             })
-                            .unwrap_or(0.0);
-                        let dt = 0.016 * this.mob_anim_speed();
+                            .map_or((0.0, Vec::new()), |clip| (clip.duration, clip.audio_markers));
+                        let previous_time = this.mob_anim_time;
+                        let dt = elapsed_seconds * this.mob_anim_speed();
                         this.mob_anim_time += dt;
                         if duration > 1e-5 && this.mob_anim_time >= duration {
                             if this.mob_anim_loop {
@@ -4520,6 +4539,12 @@ impl VoxModStudioApp {
                                 this.mob_anim_playing = false;
                             }
                         }
+                        this.play_crossed_markers(
+                            &mob_key,
+                            &markers,
+                            [previous_time, this.mob_anim_time],
+                            cx,
+                        );
                         this.mob_preview_dirty = true;
                         cx.notify();
                         this.mob_anim_playing && this.mob_anim_generation == my_generation
@@ -5300,6 +5325,7 @@ impl VoxModStudioApp {
         self.saved_mob_definitions = project.mob_definitions.clone();
         self.vegetation_editor.reset(&project);
         self.ore_editor.reset(&project);
+        self.audio_editor.reset(&project);
         self.saved_mob_rigs = project.mob_rigs.clone();
         self.saved_blockbench_models = project.blockbench_models.clone();
         self.saved_manifest = project.manifest.clone();
@@ -5405,6 +5431,7 @@ impl VoxModStudioApp {
                     None,
                     None,
                     None,
+                    &[],
                     96,
                     96,
                 )
@@ -5546,6 +5573,7 @@ impl VoxModStudioApp {
 
         if self.active_tab == StudioTab::Structures && self.structure_preview_dirty {
             let canvas_opt = self.active_structure_canvas().cloned();
+            let trigger_boxes = self.trigger_box_outlines();
             if let (Some(renderer), Some(structure)) =
                 (self.gl_renderer.as_mut(), canvas_opt.as_ref())
             {
@@ -5584,6 +5612,7 @@ impl VoxModStudioApp {
                     hover_place,
                     box_preview,
                     mesh_revision,
+                    &trigger_boxes,
                     640,
                     500,
                 ) {
@@ -6429,6 +6458,7 @@ impl VoxModStudioApp {
             }
             StudioTab::Vegetation => self.project.vegetation != self.vegetation_editor.saved,
             StudioTab::Ores => self.project.ores != self.ore_editor.saved,
+            StudioTab::Audio => self.audio_editor.is_dirty(&self.project),
             StudioTab::Ecs => {
                 self.project.ecs_components != self.saved_ecs_components
                     || self.project.ecs_systems != self.saved_ecs_systems
@@ -6558,6 +6588,9 @@ impl VoxModStudioApp {
             NumberFieldTarget::MobSpawn(number) => {
                 self.mob_spawn_editor.number_mut(number).sync_range_inputs(window, cx);
             }
+            NumberFieldTarget::Audio(number) => {
+                self.audio_editor.number_mut(number).sync_range_inputs(window, cx);
+            }
         }
         self.list_context_menu = None;
         self.active_popover = Some(ActivePopover::NumberFieldConfig { target, pos });
@@ -6574,6 +6607,7 @@ impl VoxModStudioApp {
             NumberFieldTarget::GraphParam(_) => &self.graph_node_param3_slider,
             NumberFieldTarget::Vegetation(number) => self.vegetation_editor.number(number),
             NumberFieldTarget::MobSpawn(number) => self.mob_spawn_editor.number(number),
+            NumberFieldTarget::Audio(number) => self.audio_editor.number(number),
         }
     }
 
@@ -6594,6 +6628,10 @@ impl VoxModStudioApp {
             }
             NumberFieldTarget::MobSpawn(number) => {
                 self.apply_mob_spawn_number(number, value, window, cx);
+                return;
+            }
+            NumberFieldTarget::Audio(number) => {
+                self.apply_audio_number(number, value, window, cx);
                 return;
             }
         };
@@ -6659,6 +6697,7 @@ impl VoxModStudioApp {
         self.saved_mob_definitions = self.project.mob_definitions.clone();
         self.vegetation_editor.mark_saved(&self.project);
         self.ore_editor.mark_saved(&self.project);
+        self.audio_editor.mark_saved(&self.project);
         self.saved_mob_rigs = self.project.mob_rigs.clone();
         self.saved_blockbench_models = self.project.blockbench_models.clone();
         self.saved_worldgen_scripts = self.project.worldgen_scripts.clone();
@@ -6777,6 +6816,7 @@ impl VoxModStudioApp {
             StudioTab::Manifest,
             StudioTab::Vegetation,
             StudioTab::Ores,
+            StudioTab::Audio,
         ]
         .into_iter()
         .any(|tab| self.is_tab_dirty(tab));
@@ -6936,6 +6976,10 @@ impl VoxModStudioApp {
                     None => return,
                 }
             }
+            ListCollectionKind::Sounds => match self.save_audio_item(index, dir.as_deref()) {
+                Some(result) => result,
+                None => return,
+            },
             ListCollectionKind::EcsComponents => {
                 let Some(id) = self.selected_ecs_component_id.clone() else {
                     return;
@@ -7070,6 +7114,7 @@ impl VoxModStudioApp {
     ) {
         match kind {
             ListCollectionKind::Vegetation => self.revert_vegetation_item(index, window, cx),
+            ListCollectionKind::Sounds => self.revert_audio_item(index, cx),
             ListCollectionKind::Mobs => {
                 let keys = sorted_mob_keys(&self.project);
                 let Some(key) = keys.get(index).cloned() else {
@@ -7360,6 +7405,7 @@ impl VoxModStudioApp {
             StudioTab::Mobs => Some(DiskCategory::Mob),
             StudioTab::Vegetation => Some(DiskCategory::Vegetation),
             StudioTab::Ores => Some(DiskCategory::Ore),
+            StudioTab::Audio => Some(DiskCategory::Sound),
             StudioTab::Scripts if self.script_editor_mode == ScriptEditorMode::WorldgenSlang => {
                 Some(DiskCategory::WorldgenScript)
             }
@@ -7383,6 +7429,7 @@ impl VoxModStudioApp {
             StudioTab::Structures => self.discard_structures_edits(window, cx),
             StudioTab::Vegetation => self.discard_vegetation_edits(window, cx),
             StudioTab::Ores => self.discard_ore_edits(window, cx),
+            StudioTab::Audio => self.discard_audio_edits(cx),
             StudioTab::Mobs => {
                 self.project.mob_definitions = self.saved_mob_definitions.clone();
                 self.project.mob_rigs = self.saved_mob_rigs.clone();
@@ -7534,6 +7581,7 @@ impl VoxModStudioApp {
                 StudioTab::Mobs => self.mob_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Vegetation => self.focus_vegetation_filter(window, cx),
                 StudioTab::Ores => self.focus_ore_filter(window, cx),
+                StudioTab::Audio => self.focus_audio_filter(window, cx),
                 StudioTab::Ecs => {
                     let filter_input = match self.ecs_sub_mode {
                         0 => &self.ecs_component_filter_input,
@@ -7973,6 +8021,10 @@ impl VoxModStudioApp {
                 self.render_folder_name_popover(&purpose, pos, window, cx)
             }
 
+            ActivePopover::AudioChoice { target, pos } => {
+                render_audio_choice_popover(self, target, pos, window, cx)
+            }
+
             ActivePopover::BiomeNoiseCamera { pos } => div()
                 .id("biome-noise-cam-popover")
                 .absolute()
@@ -8187,6 +8239,7 @@ impl VoxModStudioApp {
                 }
             }
             ListCollectionKind::Vegetation => self.duplicate_vegetation_item(index, window, cx),
+            ListCollectionKind::Sounds => self.duplicate_audio_item(index, cx),
             ListCollectionKind::EcsComponents => {
                 self.duplicate_selected_ecs_component(window, cx);
             }
@@ -8313,6 +8366,7 @@ impl VoxModStudioApp {
                 }
             }
             ListCollectionKind::Vegetation => self.delete_vegetation_item(index, window, cx),
+            ListCollectionKind::Sounds => self.delete_audio_item(index, cx),
             ListCollectionKind::EcsComponents => {
                 self.delete_selected_ecs_component(window, cx);
             }
@@ -8340,6 +8394,7 @@ impl VoxModStudioApp {
 
 impl Render for VoxModStudioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.schedule_audio_sync(window, cx);
         self.refresh_viewports(window);
         let error_count = self
             .validation_issues
@@ -8354,6 +8409,7 @@ impl Render for VoxModStudioApp {
             StudioTab::Mobs => render_mobs_tab(self, window, cx).into_any_element(),
             StudioTab::Vegetation => render_vegetation_tab(self, window, cx).into_any_element(),
             StudioTab::Ores => render_ores_tab(self, window, cx).into_any_element(),
+            StudioTab::Audio => render_audio_tab(self, window, cx).into_any_element(),
             StudioTab::Ecs => render_ecs_tab(self, window, cx).into_any_element(),
             StudioTab::Scripts => render_scripts_tab(self, window, cx).into_any_element(),
             StudioTab::WorldgenGraphs => render_graphs_tab(self, window, cx).into_any_element(),
@@ -8436,6 +8492,7 @@ impl Render for VoxModStudioApp {
                         (StudioTab::Vegetation, "Vegetação"),
                         (StudioTab::Ores, "Minérios"),
                         (StudioTab::Mobs, "Mobs"),
+                        (StudioTab::Audio, "Áudio"),
                         (StudioTab::Ecs, "ECS"),
                         (StudioTab::Scripts, "Scripts"),
                         (StudioTab::WorldgenGraphs, "Grafos"),
@@ -8463,6 +8520,8 @@ impl Render for VoxModStudioApp {
                             .child(label)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.active_tab = tab;
+                                this.stop_audio_preview(cx);
+                                this.audio_editor.request_sync();
                                 if tab == StudioTab::Vegetation {
                                     this.sync_vegetation_controls(window, cx);
                                     this.vegetation_editor.map.invalidate();

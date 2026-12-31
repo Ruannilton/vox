@@ -1,0 +1,16 @@
+{
+  "event": "mob.action.walk",
+  "layers": [
+    {
+      "patch": "core:passo_terra",
+      "gain": 0.5,
+      "pitch": 1.0
+    }
+  ],
+  "category": "mobs",
+  "gain": 0.35,
+  "gain_jitter": 0.2,
+  "pitch_jitter": 0.15,
+  "priority": 20,
+  "radius": 16
+}

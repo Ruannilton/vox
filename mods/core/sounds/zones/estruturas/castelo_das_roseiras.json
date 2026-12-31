@@ -1,0 +1,56 @@
+{
+  "match": {
+    "structures": [
+      "core:castelo_das_roseiras",
+      "core:castelo_das_roseiras_00",
+      "core:castelo_das_roseiras_01",
+      "core:castelo_das_roseiras_02",
+      "core:castelo_das_roseiras_03",
+      "core:castelo_das_roseiras_04",
+      "core:castelo_das_roseiras_10",
+      "core:castelo_das_roseiras_11",
+      "core:castelo_das_roseiras_12",
+      "core:castelo_das_roseiras_13",
+      "core:castelo_das_roseiras_13_2",
+      "core:castelo_das_roseiras_14",
+      "core:castelo_das_roseiras_20",
+      "core:castelo_das_roseiras_21",
+      "core:castelo_das_roseiras_22",
+      "core:castelo_das_roseiras_22_2",
+      "core:castelo_das_roseiras_22_3",
+      "core:castelo_das_roseiras_23",
+      "core:castelo_das_roseiras_24",
+      "core:castelo_das_roseiras_30",
+      "core:castelo_das_roseiras_31",
+      "core:castelo_das_roseiras_32",
+      "core:castelo_das_roseiras_33",
+      "core:castelo_das_roseiras_34",
+      "core:castelo_das_roseiras_40",
+      "core:castelo_das_roseiras_41",
+      "core:castelo_das_roseiras_42",
+      "core:castelo_das_roseiras_43",
+      "core:castelo_das_roseiras_44"
+    ],
+    "underwater": false
+  },
+  "priority": 18,
+  "blend": "add",
+  "layers": [
+    {
+      "patch": "core:assobio",
+      "gain": 0.1,
+      "pitch": 0.75,
+      "wind": 1.0
+    },
+    {
+      "patch": "core:sino_de_vento",
+      "gain": 0.08,
+      "pitch_jitter": 0.15,
+      "pitch": 0.7,
+      "interval_seconds": [
+        20,
+        70
+      ]
+    }
+  ]
+}

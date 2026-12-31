@@ -262,6 +262,7 @@ pub struct PendingWorldCommands {
     pub nav_reservations: Vec<PendingNavReservation>,
     pub nav_releases: Vec<u64>,
     pub(crate) particle_spawns: Vec<ParticleSpawnRequest>,
+    pub(crate) audio_requests: Vec<crate::audio_events::AudioRequest>,
     pub mouse_press_requests: Vec<i32>,
     pub cycle_block_delta: i32,
 }
@@ -366,6 +367,9 @@ impl EcsWorld {
         world.insert_resource(GameplayState::default());
         world.insert_resource(PendingWorldCommands::default());
         world.insert_resource(ParticleSpawnQueue::default());
+        world.insert_resource(crate::audio_events::AudioRequestQueue::default());
+        world.insert_resource(crate::audio_events::AudioActorTracker::default());
+        world.insert_resource(crate::audio_events::AudioCatalogHandle::default());
         world.insert_resource(NeighborCascadeTracker::default());
         world.insert_resource(InterpolatedRenderPose::default());
         world.insert_resource(Messages::<MouseDelta>::default());
@@ -867,6 +871,10 @@ impl EcsWorld {
         self.world
             .insert_resource(ParticleEffectLookup(Arc::clone(&assets.particle_catalog)));
         self.world
+            .insert_resource(crate::audio_events::AudioCatalogHandle(Arc::clone(
+                &assets.audio_catalog,
+            )));
+        self.world
             .insert_resource(StructureTagLookup(Arc::new(structure_tags)));
         self.world
             .insert_resource(StructureNameLookup(Arc::new(structure_map)));
@@ -1210,6 +1218,14 @@ impl EcsWorld {
                                 crate::subvoxel_render::SubvoxelInstanceState::default(),
                             ));
                         }
+                        if let Some(request) = crate::audio_events::block_edit_request(
+                            world_voxel,
+                            old_block_id,
+                            new_block_id,
+                            cause,
+                        ) {
+                            crate::audio_events::push_audio_request(&mut self.world, request);
+                        }
                         let msg_name = if new_block_id == 0 {
                             vox_mod_abi::MESSAGE_BLOCK_BROKEN
                         } else {
@@ -1275,6 +1291,9 @@ impl EcsWorld {
                         self.world
                             .resource_mut::<crate::flora_tickers::NativeTickerCatalog>()
                             .record_refused_voxel(world_voxel, current_tick);
+                        if cause == vox_mod_abi::EDIT_CAUSE_PLAYER && attempted_block_id == 0 {
+                            crate::audio_events::push_block_hit(&mut self.world, world_voxel);
+                        }
                         let payload = vox_mod_abi::VoxelEditRefusedMessage {
                             x: world_voxel[0],
                             y: world_voxel[1],
@@ -1480,6 +1499,9 @@ impl EcsWorld {
         self.world
             .resource_mut::<ParticleSpawnQueue>()
             .push_requests(&mut pending.particle_spawns);
+        self.world
+            .resource_mut::<crate::audio_events::AudioRequestQueue>()
+            .push_requests(&mut pending.audio_requests);
         for (world_voxel, block_id) in pending.block_edit_requests {
             let cause = pending
                 .block_edit_causes
@@ -1605,6 +1627,11 @@ impl EcsWorld {
         self.world
             .resource_mut::<InterpolatedRenderPose>()
             .selected_block = selected_block;
+        crate::audio_events::track_audio_actors(
+            &mut self.world,
+            self.player_entity,
+            frame_delta_seconds,
+        );
 
         self.world.resource_mut::<Messages<MouseDelta>>().update();
         self.world
@@ -1903,6 +1930,7 @@ impl EcsWorld {
         int_param: i64,
         float_param: f32,
     ) {
+        crate::audio_events::push_ui_action(&mut self.world);
         let payload = vox_mod_abi::UiActionMessage {
             action_hash: vox_mod_abi::ui_hash_name(action),
             screen_hash: vox_mod_abi::ui_hash_name(screen_id),

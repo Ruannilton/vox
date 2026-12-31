@@ -560,6 +560,21 @@ fn register_native_component_schemas(schemas: &mut HashMap<String, ReflectedComp
     );
     insert_schema(
         schemas,
+        "vox:audio_trigger_box",
+        44,
+        4,
+        vec![
+            field_schema("minimum", Vec3F32, 0, 12),
+            field_schema("maximum", Vec3F32, 12, 12),
+            field_schema("fade_blocks", F32, 24, 4),
+            field_schema("zone_id", U32, 28, 4),
+            field_schema("enter_sound_id", U32, 32, 4),
+            field_schema("exit_sound_id", U32, 36, 4),
+            field_schema("priority", I32, 40, 4),
+        ],
+    );
+    insert_schema(
+        schemas,
         "vox:wind_source",
         28,
         4,

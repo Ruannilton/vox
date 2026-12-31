@@ -51,11 +51,12 @@ As ADRs registram decisões arquiteturais estruturais do projeto. O estado atual
 | ADR-FL1 | [[ADR-FL1-sistema-fluidos-conservadores|Sistema de fluidos conservadores 3D e hidrografia procedural]] | `aceita` | conservative-fluids |
 | ADR-GL1 | [[ADR-GL1-launcher-processo-separado|Launcher como processo separado da engine]] | `aceita` | game-launcher |
 | ADR-WS1 | [[ADR-WS1-saves-por-diferenca|Mundos salvos por diferença, em regiões com manifesto]] | `aceita` | world-saves |
+| ADR-AU1 | [[ADR-AU1-audio-cpal-dsp-proprio|Áudio com cpal, rtrb e DSP próprio]] | `aceita` | game-audio |
 
 ## Resumo
 
-- 43 decisões registradas: 41 aceitas e 2 pendentes.
-- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor; ADR-PT2 foi aceita em 2026-11-26, ADR-LOD1 em 2026-11-26, ADR-T6, ADR-HIZ1 e ADR-L2 em 2026-11-29, ADR-RG1 em 2026-12-01, ADR-A2 em 2026-12-02, ADR-MB1 em 2026-12-03, ADR-FL1 em 2026-12-25 e ADR-GL1 em 2026-12-26.
+- 44 decisões registradas: 42 aceitas e 2 pendentes.
+- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor; ADR-PT2 foi aceita em 2026-11-26, ADR-LOD1 em 2026-11-26, ADR-T6, ADR-HIZ1 e ADR-L2 em 2026-11-29, ADR-RG1 em 2026-12-01, ADR-A2 em 2026-12-02, ADR-MB1 em 2026-12-03, ADR-FL1 em 2026-12-25, ADR-GL1 em 2026-12-26 e ADR-AU1 em 2026-12-31.
 - Nenhuma decisão representa, por si só, implementação concluída ou validação verificada.
 
 ## Bloqueios

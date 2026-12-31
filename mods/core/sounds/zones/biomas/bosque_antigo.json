@@ -1,0 +1,44 @@
+{
+  "match": {
+    "biomes": [
+      "core:bosque_antigo"
+    ],
+    "underground": false,
+    "underwater": false
+  },
+  "priority": 5,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "asset": "core:ambiente/floresta",
+      "gain": 0.45
+    },
+    {
+      "asset": "core:ambiente/passaros",
+      "gain": 0.3,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        14,
+        45
+      ],
+      "time_of_day": {
+        "from": 0.24,
+        "to": 0.76
+      }
+    },
+    {
+      "patch": "core:voz_coruja",
+      "gain": 0.25,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        25,
+        80
+      ],
+      "time_of_day": {
+        "from": 0.79,
+        "to": 0.21
+      }
+    }
+  ]
+}

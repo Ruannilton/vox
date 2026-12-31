@@ -1,3 +1,4 @@
+mod audio;
 mod builder;
 mod builder_assets;
 mod builder_world;
@@ -44,6 +45,7 @@ struct PackSummary {
     biome_structures: usize,
     vegetation_rules: usize,
     ore_rules: usize,
+    sounds: usize,
 }
 
 fn main() {
@@ -64,7 +66,7 @@ fn main() {
     };
 
     println!(
-        "vox-pack: gerado '{}' ({} bytes) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips), {} emissores, {} biomas, {} estruturas ({} vínculos), {} espécies de vegetação, {} regras de minério",
+        "vox-pack: gerado '{}' ({} bytes) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips), {} emissores, {} biomas, {} estruturas ({} vínculos), {} espécies de vegetação, {} regras de minério, {} sons",
         options.output_path.display(),
         summary.encoded_bytes,
         summary.mods,
@@ -81,6 +83,7 @@ fn main() {
         summary.biome_structures,
         summary.vegetation_rules,
         summary.ore_rules,
+        summary.sounds,
     );
 }
 
@@ -127,6 +130,7 @@ fn pack_vmods(options: &PackOptions) -> Result<PackSummary, String> {
         biome_structures: pack_data.biome_structures.len(),
         vegetation_rules: pack_data.vegetation_rules.len(),
         ore_rules: pack_data.ore_rules.len(),
+        sounds: pack_data.audio.events.len(),
     })
 }
 

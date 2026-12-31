@@ -102,7 +102,7 @@ impl PerformanceMeasurement {
 pub fn measured_settings(configuration: &Config) -> BTreeMap<String, String> {
     setting_catalog()
         .iter()
-        .filter(|descriptor| descriptor.section != "save")
+        .filter(|descriptor| !matches!(descriptor.section, "save" | "audio"))
         .map(|descriptor| {
             (
                 format!("{}.{}", descriptor.section, descriptor.key),

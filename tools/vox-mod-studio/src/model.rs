@@ -18,6 +18,7 @@ use crate::atmosphere_model::{BiomeAtmosphereSpec, BlockBiomeTintSpec};
 use crate::disk_index::DiskIndex;
 use crate::item_folders::ProjectFolders;
 use crate::mob_spawn_model::spawn_problems;
+use crate::audio_model::{AudioAsset, SoundSampleAsset, validate_sounds};
 use crate::ore_model::{OreAsset, validate_ores};
 use crate::vegetation_model::VegetationAsset;
 use crate::vegetation_rules::validate_vegetation;
@@ -2467,6 +2468,8 @@ pub struct ModProject {
     pub raw_fluids: Vec<RawJsonFile>,
     pub(crate) vegetation: Vec<VegetationAsset>,
     pub(crate) ores: Vec<OreAsset>,
+    pub(crate) sounds: Vec<AudioAsset>,
+    pub(crate) sound_samples: Vec<SoundSampleAsset>,
     pub raw_json_meshes: Vec<RawJsonFile>,
     pub passthrough_files: Vec<PassthroughFile>,
     pub dependency_assets: DependencyAssets,
@@ -2633,6 +2636,8 @@ impl ModProject {
             raw_fluids: Vec::new(),
             vegetation: Vec::new(),
             ores: Vec::new(),
+            sounds: Vec::new(),
+            sound_samples: Vec::new(),
             raw_json_meshes: Vec::new(),
             passthrough_files: Vec::new(),
             dependency_assets: DependencyAssets::default(),
@@ -3252,6 +3257,7 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
 
     issues.extend(validate_vegetation(project));
     issues.extend(validate_ores(project));
+    issues.extend(validate_sounds(project));
     if let Some(worldgen) = &project.manifest.worldgen {
         if let Some(caves) = &worldgen.caves {
             let empty_graphs = vox_vpack::CompiledNoiseGraphs::default();
