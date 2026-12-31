@@ -4,59 +4,109 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
-- **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `AUD-01`
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`mob-biome-spawning`](../mob-biome-spawning/plan.md) (`MBS-01`), [`day-night-cycle`](../day-night-cycle/plan.md).
+- **Responsável**: Antigravity
+- **Branch**: `antigravity/game-audio`
+- **Atualizado em**: 2026-12-30
+- **Próximo passo**: revisão do plano atualizado pelo Ruan; depois, `AUD-01`
+- **Bloqueios e achados**: plano reestruturado a partir da `main` pós-`environment-jobs-migration` (`.vpack` v18, `VmodEntryKind` até `28`, `JobSystem` com 3 prioridades + `submit_after` + `parallel_*`) para arquitetura híbrida CPU-side, pipeline orientado a eventos/triggers por AABB e autoria no `Vox Mod Studio`; nada foi implementado nem medido. Depende de: [`mob-biome-spawning`](../mob-biome-spawning/plan.md) (`MBS-01`), [`day-night-cycle`](../day-night-cycle/plan.md), `cpu-job-system`.
 
 ## Regras de Execução
 
-- Marcar `[x]` apenas após a validação da task passar.
-- Respeitar as regras do `AGENTS.md`.
-- Os testes citados são os que a task cria ou estende. Seção do `.vpack` e versão de formato: usar a próxima livre na `main` no momento da implementação.
+- Marcar `[x]` apenas após a validação da task passar (CI do GitHub Actions ou checagem aplicável sem build/teste local — Regra 17).
+- Respeitar as regras do `AGENTS.md` (zero comentários no código exceto máscara de bit/`// SAFETY:`, visibilidade mínima, organização de módulo e paridade Tracy).
+- Seção do `.vpack` e versão de formato: usar a próxima livre na `main` no momento da implementação (após v18 / `VmodEntryKind` 28).
+- Ao concluir a última fase, atualizar `docs/especificacoes/00-especificacao-raiz.md`, `docs/tracking/backlog.md`, `docs/arquitetura.md` e `docs/manual-tecnico.md`.
 
 ---
 
-## Fase 1 — Base
+## Fase 0 — Decisões e Contratos
 
-- [ ] **AUD-01 — Escolher a biblioteca**
+- [ ] **AUD-01 — Escolher stack DSP/saída e registrar ADR**
   - **Depende de**: —
-  - **Escopo**: Protótipo com som 3D, troca de volume e término limpo no Windows; ADR em `docs/decisoes/`.
-  - **Validação**: Protótipo no PC do Ruan e ADR indexada.
+  - **Escopo**: avaliar `cpal` + `rtrb` + DSP próprio + `symphonia`/`lewton` vs. `kira` com foco em síntese procedural, ER/FDN customizado, hot-plug (*device-lost*) e encerramento limpo compatível com Tracy (`untracked_frees = 0`); gravar ADR em `docs/decisoes/` e indexar em `00-indice.md`.
+  - **Validação**: ADR revisada e aprovada pelo Ruan, indexada em `docs/decisoes/00-indice.md`.
 
-- [ ] **AUD-02 — Criar `vox-audio`**
+## Fase 1 — Crate `vox-audio` Híbrido e Empacotamento
+
+- [ ] **AUD-02 — Criar `crates/vox-audio` com mixer lock-free e backend nulo**
   - **Depende de**: `AUD-01`
-  - **Escopo**: Tipos, fila, vozes, categorias e modo silencioso.
-  - **Validação**: `cargo test -p vox-audio -q` na nuvem, sem dispositivo.
+  - **Escopo**: tipos base, fila SPSC lock-free, pool de 64 vozes com *voice stealing* por *loudness* percebida pós-oclusão, categorias (`master`, `ambience`, `effects`, `mobs`, `music`, `ui`), *smoothing* contra *zipper noise*, backend silencioso para CI/`--replay`/`--check-content` e suporte a reconexão *device-lost* via callback/timer.
+  - **Validação**: testes unitários offline no CI (renderização de blocos PCM sem dispositivo de som) verdes com 0 warnings.
 
-- [ ] **AUD-03 — Empacotar `sounds/*.json` e `.ogg`**
+- [ ] **AUD-03 — Implementar fontes híbridas e `audio_loader.rs` no `JobSystem`**
+  - **Depende de**: `AUD-02`
+  - **Escopo**: em `vox-audio`, geradores procedurais (ressonador modal + transiente, ruído rosa/marrom + LFO, granular leve) e decodificador/streaming `.ogg` no mesmo barramento DSP; em `crates/vox-engine/src/audio_loader.rs`, pré-decodificação de SFX curtos via `JobSystem::parallel_map(JobPriority::Background, ...)`, streaming em `JobPriority::Simulation`, carga sob demanda em `Interactive` e retry *device-lost* via `submit_after(Background)`.
+  - **Validação**: testes unitários offline no CI validando mistura procedural + `.ogg` e cancelamento limpo de streams.
+
+- [ ] **AUD-04 — Empacotar sons, materiais acústicos e zonas no `.vmod`/`.vpack`**
   - **Depende de**: `AUD-01`
-  - **Escopo**: Novos `VmodEntryKind`, seções do `.vpack` e validação.
-  - **Validação**: `python tools/sim/pack_sim.py` e `vox test sounds_format`.
+  - **Escopo**: novos `VmodEntryKind` a partir de `29` (após `OreJson = 28`), próximas seções livres do `.vpack` (após v18) em `crates/vox-vpack`, `tools/vox_mod` e `tools/vox_pack` para `sounds/*.json`, `sounds/materials/*.json` (por tag de bloco com override), `sounds/patches/*.json`, `sounds/zones/*.json` e `sounds/assets/*.ogg`, preservando retrocompatibilidade.
+  - **Validação**: `python tools/sim/pack_sim.py` e testes `sounds_format` verdes no CI.
 
-## Fase 2 — Ligação com o jogo
+## Fase 2 — Pipeline Orientado a Eventos e Zonas/Triggers
 
-- [ ] **AUD-04 — Emitir sons de passos, blocos, água e mobs**
-  - **Depende de**: `AUD-02`, `AUD-03`
-  - **Escopo**: `audio_events.rs`, tags de bloco para o tipo de passo e campo `sounds` em mobs.
-  - **Validação**: `vox test audio_events`: evento certo por ação, sem repetição por tick.
+- [ ] **AUD-05 — Implementar `audio_events.rs` (blocos, fluidos e vento)**
+  - **Depende de**: `AUD-03`, `AUD-04`
+  - **Escopo**: criar `crates/vox-engine/src/audio_events.rs` com resolução `O(1)` (`evento + alvo` → fallback `#tag` → `default`), coalescência espacial em bursts (explosões, desabamentos, flush E1) e emissão de `block.*`, `fluid.*` (incluindo mergulho/emerge) e `wind.*` (amostrando `WindFieldPair` em voxels próximos com tags `#foliage`/`#wind_whistle`, agregados por célula).
+  - **Validação**: testes `audio_events` no CI verificando evento correto por ação, fallback por tag e coalescência sem repetição por tick.
 
-- [ ] **AUD-05 — Misturar ambientes por bioma e hora**
-  - **Depende de**: `AUD-02`, `AUD-03`
-  - **Escopo**: Campo `ambience` no bioma, transição de 4 s, abafamento em interiores e embaixo d'água.
-  - **Validação**: Caminhada entre 2 biomas no PC, sem corte.
+- [ ] **AUD-06 — Integrar áudio de mobs e marcadores de timeline de animação**
+  - **Depende de**: `AUD-04`, `AUD-05`
+  - **Escopo**: adicionar `MobAnimAudioMarker` (`{ clip_name, time_seconds, event_id, intensity }`) em `crates/vox-vpack/src/bbmodel.rs`, emitir `mob.action`, `mob.anim.start` e `mob.anim.marker` em `crates/vox-engine/src/mob_anim.rs` (ao cruzar `clip_time`) e `mob_lifecycle.rs`.
+  - **Validação**: testes unitários no CI validando cruzamento de `clip_time` (incluindo loop e cross-fade) sem disparo duplicado.
 
-## Fase 3 — Mods e opções
+- [ ] **AUD-07 — Implementar `audio_zones.rs` e triggers por bounding box**
+  - **Depende de**: `AUD-03`, `AUD-04`
+  - **Escopo**: criar `crates/vox-engine/src/audio_zones.rs` com pilha de prioridades, *crossfade* e histerese (1–2 blocos) para biomas de superfície/subterrâneos (`BiomeLookup`), `sky_fraction`, `MultiblockHeader.bounds` (`AabbI32`), áreas WFC, sub-volumes locais `trigger_boxes` em estruturas/dungeons e componente dinâmico `vox:audio_trigger_box`; emitir `vox:audio_zone_entered` / `vox:audio_zone_exited`.
+  - **Validação**: testes unitários no CI cobrindo pilha de prioridades, histerese na borda e entrada/saída em `trigger_boxes` sobrepostos.
 
-- [ ] **AUD-06 — Tocar som pelo SDK e ajustar volumes**
-  - **Depende de**: `AUD-04`
-  - **Escopo**: Import `audio_play`, painel de som no menu e no launcher.
-  - **Validação**: Módulo WASM de teste e `vox test config`.
+## Fase 3 — Acústica Espacial CPU no `JobSystem`
 
-## Fase 4 — Fechamento
+- [ ] **AUD-08 — Implementar cache `Arc<AcousticPage>` e oclusão direta por fonte**
+  - **Depende de**: `AUD-03`, `AUD-05`
+  - **Escopo**: criar `crates/vox-engine/src/audio_acoustics.rs` com cache incremental `Arc<AcousticPage>` indexado por `PageRevision { generation, edit_seq }` do `MirrorManager` (layout y-contíguo `y | z<<5 | x<<10`, excluindo blocos permeáveis), cadência 20 Hz via `FixedTickSet::Fast`, padrão *single-in-flight + overwrite-latest* em `JobPriority::Simulation`, fallback síncrono quando `JobSystem` é `None` e oclusão por 1–5 raios DDA por fonte (com fallback seguro em chunks `Unknown`).
+  - **Validação**: testes unitários offline no CI validando oclusão através de parede sólida, passagem em bloco permeável e *overwrite-latest*.
 
-- [ ] **AUD-07 — Medir no PC e documentar**
-  - **Depende de**: `AUD-05`, `AUD-06`
-  - **Escopo**: conferência no jogo, `--validation`, `--full-teardown`, `vox perf -OutputName game-audio` contra a `main`, guia de modding e atualização de `00-especificacao-raiz.md`, `backlog.md`, `arquitetura.md` e `manual-tecnico.md`.
-  - **Validação**: critérios de aceite do plano, com os números registrados em `## Estado`.
+- [ ] **AUD-09 — Implementar estimador *listener-centric* + ER + FDN compartilhado**
+  - **Depende de**: `AUD-08`
+  - **Escopo**: em `audio_acoustics.rs`, lançar 32–64 raios Fibonacci saindo do ouvinte para estimar `sky_fraction`, tamanho do recinto e absorção média; em `vox-audio`, processar banco de *Early Reflections* (ER), 1 FDN compartilhado (4 ou 8 linhas Hadamard com `RT60`/`damping` interpolados) e filtro *low-pass* subaquático via `AcousticSnapshot` *double-buffered*/atômico.
+  - **Validação**: testes unitários offline no CI comparando energia de cauda e `sky_fraction` entre céu aberto, sala pequena e caverna.
+
+- [ ] **AUD-10 — Implementar difração estável em grade coarse `2³`**
+  - **Depende de**: `AUD-09`
+  - **Escopo**: BFS/Dijkstra curto (~16–24 blocos) em grade coarse `2³` para portas e corredores sem *flicker*, com *fan-out* via `parallel_for_each_mut(JobPriority::Simulation, ...)` apenas acima de limiar explícito e respeitando nível de qualidade acústica (`off` / `occlusion` / `full`).
+  - **Validação**: testes unitários offline no CI verificando passagem sonora por porta/corredor em L sem oscilação brusca.
+
+## Fase 4 — Autoria no `Vox Mod Studio`
+
+- [ ] **AUD-11 — Criar aba `Áudio` no `Vox Mod Studio`**
+  - **Depende de**: `AUD-04`, `AUD-03`
+  - **Escopo**: seguir `tools/vox-mod-studio/AGENTS.md` (tema centralizado, `ListPanel` com pastas, `Segmented` para Eventos / Materiais Acústicos / Zonas, `Dock inferior` de `.ogg`, preview real-time via `vox-audio` com forma de onda e prévia de sala/caverna/oclusão), adicionar `Sound`, `AcousticMaterial`, `AudioZone` e `SoundAsset` ao `DiskIndex` e regras de validação na `TopBar`.
+  - **Validação**: compilação e testes do `vox-mod-studio` verdes no CI; conferência visual no PC.
+
+- [ ] **AUD-12 — Integrar seções `Áudio` em `Blocos`, `Biomas` e `Mobs`**
+  - **Depende de**: `AUD-06`, `AUD-11`
+  - **Escopo**: seguindo o padrão `event_bindings.rs` (`InspectorSection` + herança `via tag #...`), adicionar material acústico/override e eventos com preview `▶` em `Blocos`; zona de ambiente, vento na folhagem e *stinger* em `Biomas`; sons por ação e editor de `MobAnimAudioMarker` na timeline do player de animações em `Mobs`.
+  - **Validação**: compilação e testes do `vox-mod-studio` verdes no CI; conferência de preview sincronizado no PC.
+
+- [ ] **AUD-13 — Integrar `Áudio & Triggers` em `Estruturas` e `WFC`**
+  - **Depende de**: `AUD-07`, `AUD-11`
+  - **Escopo**: seção `Áudio & Triggers` no inspetor de `Estruturas` e `WFC` com editor de sub-volumes `trigger_boxes` (`min`, `max`, `zone`, `on_enter`, `on_exit`, `priority`, `fade_blocks`) e renderização de *wireframe* 3D em `tools/vox-mod-studio/src/gl_renderer.rs`.
+  - **Validação**: compilação e testes do `vox-mod-studio` verdes no CI; conferência do *wireframe* 3D no PC.
+
+## Fase 5 — Mods WASM, Configuração, Debug API e Fechamento
+
+- [ ] **AUD-14 — Expor áudio e zonas na ABI/SDK WASM**
+  - **Depende de**: `AUD-05`, `AUD-07`
+  - **Escopo**: expor `VOX_CMD_AUDIO_PLAY`, `audio_trigger_event`, componente POD `vox:audio_trigger_box` e eventos `vox:audio_zone_entered`/`exited` em `crates/vox-mod-abi`, `crates/vox-mod-sdk` e `crates/vox-engine/src/wasm_ecs_runtime.rs`, com *rate-limiting* por mod e região.
+  - **Validação**: módulo WASM de teste e testes de ABI/runtime verdes no CI.
+
+- [ ] **AUD-15 — Integrar `vox-config`, UI, launcher, debug API e teardown**
+  - **Depende de**: `AUD-07`, `AUD-09`, `AUD-10`
+  - **Escopo**: volumes por categoria e qualidade acústica (`off` / `occlusion` / `full`) em `crates/vox-config`, menu e `tools/vox-launcher`; rota `/audio` na `debug-web-api` (vozes ativas, `RT60`, zona ativa, oclusão); zonas/plots Tracy; e ordem determinística de teardown em `crates/vox-app` (`cancel_and_wait` → `cpal` → `job_system.shutdown()` → `drop(audio_engine)` → `vox_tracy::tracing_shutdown()`).
+  - **Validação**: testes `config` e `debug-web-api` verdes no CI.
+
+- [ ] **AUD-16 — Validar no PC e atualizar documentação**
+  - **Depende de**: `AUD-12`, `AUD-13`, `AUD-14`, `AUD-15`
+  - **Escopo**: conferência no jogo e no `Vox Mod Studio`, `--validation`, `--full-teardown`, `vox perf -OutputName game-audio` comparado com a `main`, guia de modding de áudio e atualização de `docs/especificacoes/00-especificacao-raiz.md`, `docs/tracking/backlog.md`, `docs/arquitetura.md` e `docs/manual-tecnico.md`.
+  - **Validação**: critérios de aceite do plano atendidos, com números registrados em `## Estado`.
