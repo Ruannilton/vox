@@ -675,7 +675,7 @@ fn render_category(
     let label = AudioCategory::ALL
         .into_iter()
         .find(|category| category.name() == name)
-        .map_or(name, audio_category_label);
+        .map_or(name, |category| audio_category_label(category));
     render_labeled(
         "Volume controlado por",
         render_choice_button("audio-category", label, AudioChoiceTarget::Category, cx),

@@ -837,12 +837,6 @@ impl VoxModStudioApp {
         }
     }
 
-    pub(crate) fn selected_mob_name(&self) -> Option<String> {
-        let keys = sorted_mob_keys(&self.project);
-        keys.get(self.selected_mob_index.min(keys.len().saturating_sub(1)))
-            .cloned()
-    }
-
     pub(crate) fn selected_clip_markers(&self) -> Vec<MobAnimAudioMarker> {
         let Some(clip) = self.selected_mob_anim_index else {
             return Vec::new();
