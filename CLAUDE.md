@@ -43,6 +43,8 @@ Atualizar quando a estrutura mudar.
 | `crates/vox-engine/src` (cont.) | Céu e atmosfera: `world_clock.rs`, `atmosphere.rs`, `wind.rs`, `wind_field.rs`, `voxel_wind.rs`, `voxel_biome_map.rs`, `biome_lookup.rs`, `voxel_clouds.rs`, `voxel_particles.rs`, `particle_emitters.rs` |
 | `crates/vox-engine/src` (cont.) | GPU: `voxel_gpu*.rs`, `voxel_hiz.rs`, `vulkan/`. Mobs: `mob*.rs`, `mob_ai/` (decisão e ações). Física e jogador: `physics*.rs`, `player.rs`, `camera.rs`, `gameplay.rs` |
 | `crates/vox-engine/src` (cont.) | Mods WASM: `wasm_*.rs`. Saves: `world_save/`, `world_regions.rs`. API de debug e journal: `debug/`. Eventos: `events.rs` |
+| `crates/vox-engine/src` (cont.) | Som: `audio_runtime.rs`, `audio_events.rs`, `audio_zones.rs`, `audio_acoustics.rs`, `audio_ambience.rs`, `audio_loader.rs` |
+| `crates/vox-audio` | Mixer, síntese, `.ogg`, eco e saída de som |
 | `crates/vox-framegraph` | Frame graph e barreiras |
 | `crates/vox-ui` | UI do jogo (`egui` + backend Vulkan), desacoplada da engine |
 | `crates/vox-vpack` | Formatos `.vpack`, `.vmod`, `.vmesh`, `bbmodel`, WFC e worldgen em Rust |

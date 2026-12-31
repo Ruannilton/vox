@@ -1,5 +1,7 @@
 # Sons do core
 
+As amostras atuais são provisórias, para teste de desenvolvimento, e serão trocadas por faixas autorais. Para trocar uma, substitua o `.ogg` com o mesmo nome e atualize a linha dela.
+
 Os sons de `patches/` são sintetizados pelo jogo em tempo real e fazem parte deste projeto.
 
 Cada arquivo de `assets/` precisa de uma linha nesta tabela, com a licença conferida na página de origem. `python tools/core_content/check.py` recusa amostras sem a linha.
