@@ -2,7 +2,7 @@
 id: ADR-AU1
 titulo: Áudio com cpal, rtrb e DSP próprio
 tipo: decisao
-status: pendente
+status: aceita
 specs_afetadas: [game-audio]
 ultima_atualizacao: 2026-12-31
 ---
@@ -37,7 +37,7 @@ A engine não tem áudio. A especificação `game-audio` pede síntese procedura
 
 ## Decisão
 
-Opção A com `lewton`, implementada assim à espera da ratificação do Ruan no PR.
+Opção A com `lewton`, ratificada pelo Ruan em 2026-12-31.
 
 ## Consequências
 

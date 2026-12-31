@@ -1,0 +1,32 @@
+{
+  "match": {
+    "biomes": [
+      "core:charneca_de_lavanda"
+    ],
+    "underground": false,
+    "underwater": false
+  },
+  "priority": 5,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:voz_inseto",
+      "gain": 0.12,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        6,
+        18
+      ],
+      "time_of_day": {
+        "from": 0.24,
+        "to": 0.76
+      }
+    },
+    {
+      "patch": "core:folhagem",
+      "gain": 0.05,
+      "wind": 1.0
+    }
+  ]
+}

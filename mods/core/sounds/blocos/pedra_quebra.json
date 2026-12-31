@@ -1,0 +1,26 @@
+{
+  "event": "block.break",
+  "layers": [
+    {
+      "patch": "core:impacto_pedra",
+      "gain": 1.0,
+      "pitch": 1.0
+    },
+    {
+      "patch": "core:detritos",
+      "gain": 0.5,
+      "pitch": 1.0
+    },
+    {
+      "patch": "core:passo_pedra",
+      "gain": 0.6,
+      "pitch": 1.0
+    }
+  ],
+  "selection": "all",
+  "gain": 0.9,
+  "gain_jitter": 0.1,
+  "pitch_jitter": 0.1,
+  "priority": 120,
+  "radius": 40
+}

@@ -1,0 +1,21 @@
+{
+  "event": "mob.action.hurt",
+  "layers": [
+    {
+      "patch": "core:voz_ave_do_chao",
+      "gain": 1.0,
+      "pitch": 1.35
+    }
+  ],
+  "targets": [
+    "core:galinha",
+    "core:pato"
+  ],
+  "category": "mobs",
+  "pitch_jitter": 0.12,
+  "gain_jitter": 0.15,
+  "radius": 24,
+  "gain": 0.7,
+  "cooldown_ms": 250,
+  "priority": 100
+}

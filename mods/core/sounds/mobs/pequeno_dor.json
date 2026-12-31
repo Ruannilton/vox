@@ -1,0 +1,25 @@
+{
+  "event": "mob.action.hurt",
+  "layers": [
+    {
+      "patch": "core:voz_pequeno",
+      "gain": 1.0,
+      "pitch": 1.35
+    }
+  ],
+  "targets": [
+    "core:camundongo",
+    "core:esquilo",
+    "core:coelho",
+    "core:coelho_branco",
+    "core:ourico",
+    "core:morcego"
+  ],
+  "category": "mobs",
+  "pitch_jitter": 0.12,
+  "gain_jitter": 0.15,
+  "radius": 14,
+  "gain": 0.7,
+  "cooldown_ms": 250,
+  "priority": 100
+}

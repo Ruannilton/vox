@@ -1,0 +1,37 @@
+{
+  "match": {
+    "structures": [
+      "core:labirinto_das_raizes",
+      "core:labirinto_das_raizes_bifurcacao",
+      "core:labirinto_das_raizes_cela",
+      "core:labirinto_das_raizes_corredor",
+      "core:labirinto_das_raizes_cruzamento",
+      "core:labirinto_das_raizes_curva",
+      "core:labirinto_das_raizes_entrada",
+      "core:labirinto_das_raizes_escada_base",
+      "core:labirinto_das_raizes_escada_topo",
+      "core:labirinto_das_raizes_sala",
+      "core:labirinto_das_raizes_salao_canto",
+      "core:labirinto_das_raizes_salao_lado",
+      "core:labirinto_das_raizes_tesouro"
+    ],
+    "underwater": false
+  },
+  "priority": 18,
+  "blend": "add",
+  "layers": [
+    {
+      "patch": "core:madeira_rangendo",
+      "gain": 0.35,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        9,
+        32
+      ]
+    },
+    {
+      "patch": "core:esporos",
+      "gain": 0.1
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "match": {
+    "biomes": [
+      "core:caverna_de_estalactites"
+    ],
+    "underground": true,
+    "underwater": false
+  },
+  "priority": 15,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:gota",
+      "gain": 0.35,
+      "pitch_jitter": 0.35,
+      "interval_seconds": [
+        1,
+        4
+      ]
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "match": {
+    "biomes": [
+      "core:pantano_dos_salgueiros"
+    ],
+    "underground": false,
+    "underwater": false
+  },
+  "priority": 5,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:voz_sapo",
+      "gain": 0.28,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        2,
+        9
+      ]
+    },
+    {
+      "patch": "core:grilos",
+      "gain": 0.08,
+      "pitch": 0.85
+    },
+    {
+      "patch": "core:gota",
+      "gain": 0.12,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        5,
+        15
+      ]
+    }
+  ]
+}

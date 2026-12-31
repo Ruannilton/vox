@@ -1,0 +1,19 @@
+{
+  "match": {
+    "biomes": [
+      "core:mar_de_algas"
+    ],
+    "underground": false,
+    "underwater": false
+  },
+  "priority": 5,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:ondas",
+      "gain": 0.6,
+      "pitch": 0.75
+    }
+  ]
+}

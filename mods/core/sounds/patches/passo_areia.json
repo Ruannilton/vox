@@ -1,0 +1,8 @@
+{
+  "kind": "noise",
+  "color": "white",
+  "lowpass_hz": 5200,
+  "highpass_hz": 700,
+  "attack_seconds": 0.004,
+  "duration_seconds": 0.14
+}

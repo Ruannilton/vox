@@ -1,0 +1,38 @@
+{
+  "match": {
+    "structures": [
+      "core:masmorra",
+      "core:masmorra_bifurcacao",
+      "core:masmorra_cela",
+      "core:masmorra_corredor",
+      "core:masmorra_cruzamento",
+      "core:masmorra_curva",
+      "core:masmorra_entrada",
+      "core:masmorra_escada_base",
+      "core:masmorra_escada_topo",
+      "core:masmorra_sala",
+      "core:masmorra_salao_canto",
+      "core:masmorra_salao_lado",
+      "core:masmorra_tesouro"
+    ],
+    "underwater": false
+  },
+  "priority": 18,
+  "blend": "add",
+  "layers": [
+    {
+      "patch": "core:correntes",
+      "gain": 0.25,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        15,
+        55
+      ]
+    },
+    {
+      "patch": "core:rumor",
+      "gain": 0.3,
+      "pitch": 0.7
+    }
+  ]
+}

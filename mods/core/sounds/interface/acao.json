@@ -1,0 +1,13 @@
+{
+  "event": "ui.action",
+  "layers": [
+    {
+      "patch": "core:clique",
+      "gain": 1.0,
+      "pitch": 1.0
+    }
+  ],
+  "category": "ui",
+  "gain": 0.4,
+  "priority": 140
+}

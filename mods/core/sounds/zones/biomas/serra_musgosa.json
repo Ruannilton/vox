@@ -1,0 +1,33 @@
+{
+  "match": {
+    "biomes": [
+      "core:serra_musgosa"
+    ],
+    "underground": false,
+    "underwater": false
+  },
+  "priority": 5,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:assobio",
+      "gain": 0.14,
+      "wind": 1.0
+    },
+    {
+      "patch": "core:voz_ave",
+      "gain": 0.12,
+      "pitch_jitter": 0.15,
+      "pitch": 0.7,
+      "interval_seconds": [
+        20,
+        60
+      ],
+      "time_of_day": {
+        "from": 0.24,
+        "to": 0.76
+      }
+    }
+  ]
+}

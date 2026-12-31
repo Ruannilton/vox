@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -184,6 +185,47 @@ class Checker:
                         tag_name = entry["tag"] if entry["tag"].startswith("#") else f"#{entry['tag']}"
                         self.expect_block(tag_name, owner)
 
+    def check_sounds(self) -> None:
+        folder = self.core / "sounds"
+        if not folder.is_dir():
+            return
+        names = {kind: {path.relative_to(folder / kind).with_suffix("").as_posix() for path in (folder / kind).rglob("*") if path.is_file()} for kind in ("patches", "assets")}
+        for path in sorted(folder.rglob("*.json")):
+            owner = path.relative_to(self.core).as_posix()
+            content = json.loads(path.read_text(encoding="utf-8"))
+            for layer in content.get("layers", []):
+                for field, kind in (("patch", "patches"), ("asset", "assets")):
+                    if field in layer:
+                        self.expect(local(layer[field]) in names[kind], f"{owner}: {field} '{layer[field]}' nao existe")
+            for name in content.get("blocks", []):
+                self.expect_block(name, owner)
+            if content.get("event", "").startswith("block."):
+                for name in content.get("targets", []):
+                    self.expect_block(name, owner)
+            if content.get("event", "").startswith("mob."):
+                for name in content.get("targets", []):
+                    self.expect(local(name) in self.mobs, f"{owner}: mob '{name}' nao existe")
+            condition = content.get("match", {})
+            self.expect_biomes(condition.get("biomes", []), owner)
+            for name in condition.get("structures", []):
+                self.expect(local(name) in self.structures, f"{owner}: estrutura '{name}' nao existe")
+        self.check_credits(folder)
+
+    def check_credits(self, folder: Path) -> None:
+        credits_path = folder / "CREDITOS.md"
+        lines = credits_path.read_text(encoding="utf-8").splitlines() if credits_path.exists() else []
+        credited = {}
+        for line in lines:
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) >= 4 and (file := re.fullmatch(r"`(.+\.ogg)`", cells[0])):
+                credited[file.group(1)] = all(cells[1:4])
+        for path in sorted((folder / "assets").rglob("*")):
+            if path.is_file():
+                name = path.relative_to(folder / "assets").as_posix()
+                self.expect(credited.pop(name, False), f"som {name}: falta origem, autor ou licenca em CREDITOS.md")
+        for name in credited:
+            self.expect(False, f"CREDITOS.md: o som '{name}' nao existe")
+
     def check_order(self) -> None:
         order = json.loads((self.core / "mod.json").read_text(encoding="utf-8"))["block_order"]
         self.expect(len(order) == len(set(order)), "mod.json: block_order tem nomes repetidos")
@@ -199,6 +241,7 @@ def find_problems(core: Path) -> list[str]:
     checker.check_vegetation()
     checker.check_ores()
     checker.check_mobs()
+    checker.check_sounds()
     checker.check_order()
     return checker.problems
 

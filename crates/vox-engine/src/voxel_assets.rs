@@ -992,6 +992,47 @@ mod tests {
     }
 
     #[test]
+    fn core_pack_has_sound_for_every_block_biome_and_dungeon() {
+        use vox_vpack::audio::AudioEventKind;
+
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/game.vpack");
+        let assets = VoxelAssets::load(&path).expect("game.vpack");
+        let catalog = &assets.audio_catalog;
+        for (block, name) in (0u32..).zip(&assets.block_names).skip(1) {
+            for kind in [
+                AudioEventKind::BlockStep,
+                AudioEventKind::BlockBreak,
+                AudioEventKind::BlockPlace,
+            ] {
+                assert!(catalog.resolve(kind.id(), block).is_some(), "{name}");
+            }
+        }
+        for (biome, name) in (0u32..).zip(&assets.biomes.names) {
+            if name.starts_with("core:") {
+                assert!(
+                    catalog.zones.iter().any(|zone| zone.biomes == [biome]),
+                    "{name}"
+                );
+            }
+        }
+        for name in ["core:masmorra", "core:cripta_do_jardim", "core:labirinto_das_raizes"] {
+            let structure = assets
+                .structure_names
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap_or_else(|| panic!("estrutura {name}")) as u32;
+            assert!(
+                catalog
+                    .zones
+                    .iter()
+                    .any(|zone| zone.structures.contains(&structure)),
+                "{name}"
+            );
+        }
+        assert!(!assets.sound_assets.is_empty());
+    }
+
+    #[test]
     fn wind_moves_leaves_and_plants_of_the_core_pack() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/game.vpack");
         let assets = VoxelAssets::load(&path).expect("game.vpack");

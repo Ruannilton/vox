@@ -1,0 +1,16 @@
+{
+  "event": "wind.gust",
+  "layers": [
+    {
+      "patch": "core:rajada",
+      "gain": 1.0,
+      "pitch": 1.0
+    }
+  ],
+  "category": "ambience",
+  "gain": 0.5,
+  "gain_jitter": 0.2,
+  "pitch_jitter": 0.15,
+  "cooldown_ms": 5000,
+  "priority": 60
+}

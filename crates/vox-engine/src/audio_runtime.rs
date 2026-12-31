@@ -23,8 +23,9 @@ use crate::audio_zones::{
 };
 use crate::biome_lookup::BiomeLookup;
 use crate::config::{AcousticQuality, AudioConfig};
-use crate::ecs::{FluidHandle, InterpolatedRenderPose, Transform, VoxelPosition};
+use crate::ecs::{FluidHandle, InterpolatedRenderPose, Transform};
 use crate::job_system::JobSystem;
+use crate::stateful_voxel::VoxelPosition;
 use crate::tick_schedule::SimulationClock;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_fluid::FluidSample;

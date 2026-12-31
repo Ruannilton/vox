@@ -1,0 +1,29 @@
+{
+  "event": "block.step",
+  "layers": [
+    {
+      "asset": "core:passos/pedra_1"
+    },
+    {
+      "asset": "core:passos/pedra_2"
+    },
+    {
+      "asset": "core:passos/pedra_3"
+    },
+    {
+      "asset": "core:passos/pedra_4"
+    },
+    {
+      "asset": "core:passos/pedra_5"
+    },
+    {
+      "asset": "core:passos/pedra_6"
+    }
+  ],
+  "selection": "random",
+  "gain": 0.5,
+  "gain_jitter": 0.2,
+  "pitch_jitter": 0.12,
+  "priority": 70,
+  "radius": 20
+}

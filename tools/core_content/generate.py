@@ -11,6 +11,7 @@ from mobs import write_mobs
 from ores import write_ores
 from output import CORE_DIRECTORY, discard_stale_files
 from plants import write_plants
+from sounds import write_sounds
 from structures import write_structures
 from trees import write_trees
 
@@ -27,6 +28,7 @@ def main() -> int:
     write_mobs()
     write_biomes(write_structures())
     write_ores()
+    write_sounds()
     append_block_order(blocks.names, previous)
     GENERATED_BLOCKS.write_text("\n".join(blocks.names) + "\n", encoding="utf-8")
     discard_stale_files()

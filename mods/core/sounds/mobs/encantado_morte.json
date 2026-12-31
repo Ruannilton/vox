@@ -1,0 +1,23 @@
+{
+  "event": "mob.action.death",
+  "layers": [
+    {
+      "patch": "core:voz_encantado",
+      "gain": 1.0,
+      "pitch": 0.7
+    }
+  ],
+  "targets": [
+    "core:fada",
+    "core:espirito_da_floresta",
+    "core:gnomo",
+    "core:gnoma",
+    "core:cogumelinho"
+  ],
+  "category": "mobs",
+  "pitch_jitter": 0.12,
+  "gain_jitter": 0.15,
+  "radius": 22,
+  "gain": 0.7,
+  "priority": 110
+}

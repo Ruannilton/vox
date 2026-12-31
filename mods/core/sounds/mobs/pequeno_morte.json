@@ -1,0 +1,24 @@
+{
+  "event": "mob.action.death",
+  "layers": [
+    {
+      "patch": "core:voz_pequeno",
+      "gain": 1.0,
+      "pitch": 0.7
+    }
+  ],
+  "targets": [
+    "core:camundongo",
+    "core:esquilo",
+    "core:coelho",
+    "core:coelho_branco",
+    "core:ourico",
+    "core:morcego"
+  ],
+  "category": "mobs",
+  "pitch_jitter": 0.12,
+  "gain_jitter": 0.15,
+  "radius": 14,
+  "gain": 0.7,
+  "priority": 110
+}

@@ -1,0 +1,29 @@
+{
+  "match": {
+    "biomes": [
+      "core:geleira_azul"
+    ],
+    "underground": false,
+    "underwater": false
+  },
+  "priority": 5,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:assobio",
+      "gain": 0.22,
+      "pitch": 0.8,
+      "wind": 1.0
+    },
+    {
+      "patch": "core:gelo_estalando",
+      "gain": 0.35,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        12,
+        50
+      ]
+    }
+  ]
+}

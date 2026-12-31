@@ -1,0 +1,20 @@
+{
+  "event": "mob.action.death",
+  "layers": [
+    {
+      "patch": "core:voz_ave_do_chao",
+      "gain": 1.0,
+      "pitch": 0.7
+    }
+  ],
+  "targets": [
+    "core:galinha",
+    "core:pato"
+  ],
+  "category": "mobs",
+  "pitch_jitter": 0.12,
+  "gain_jitter": 0.15,
+  "radius": 24,
+  "gain": 0.7,
+  "priority": 110
+}

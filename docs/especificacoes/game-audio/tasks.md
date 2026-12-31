@@ -5,10 +5,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 ## Estado
 
 - **Responsável**: Claude
-- **Branch**: `claude/project-thread-sbemxc` (parte do PR 54, `antigravity/game-audio`)
+- **Branch**: `claude/project-thread-sbemxc` (PR 55; o PR 54 da especificação já está na `main`)
 - **Atualizado em**: 2026-12-31
 - **Próximo passo**: `AUD-01` a `AUD-10`, `AUD-14`, `AUD-15` e `AUD-17` num PR; `AUD-11` a `AUD-13` (Mod Studio) em outro PR; `AUD-16` no PC
-- **Bloqueios e achados**: plano reestruturado a partir da `main` pós-`environment-jobs-migration` (`.vpack` v18, `VmodEntryKind` até `28`, `JobSystem` com 3 prioridades + `submit_after` + `parallel_*`) para arquitetura híbrida CPU-side, pipeline orientado a eventos/triggers por AABB e autoria no `Vox Mod Studio`; nada foi implementado nem medido. Depende de: [`mob-biome-spawning`](../mob-biome-spawning/plan.md) (`MBS-01`), [`day-night-cycle`](../day-night-cycle/plan.md), `cpu-job-system`.
+- **Decisões da implementação**: reconexão do dispositivo feita na thread principal com espera de 2 a 30 s, em vez de `submit_after`; `audio_play` e `audio_trigger_event` são imports do WASM, como `particles_emit`, em vez de comando; em replay e benchmark o jogo não abre o dispositivo, mas zonas e mensagens continuam rodando; os sons do `core` saem de `tools/core_content/sounds.py`
+- **Falta decidir**: o áudio enviado pelo Ruan (`freesound_community-horror-ambient-37056.mp3`) fica fora do repositório, que é público, até a licença ser conferida; a versão convertida está em `audio/caverna_enviada.ogg` nos arquivos do projeto
+- **Bloqueios e achados**: plano reestruturado a partir da `main` pós-`environment-jobs-migration` (`.vpack` v18, `VmodEntryKind` até `28`, `JobSystem` com 3 prioridades + `submit_after` + `parallel_*`) para arquitetura híbrida CPU-side, pipeline orientado a eventos/triggers por AABB e autoria no `Vox Mod Studio`; nada foi medido no PC ainda. Depende de: [`mob-biome-spawning`](../mob-biome-spawning/plan.md) (`MBS-01`), [`day-night-cycle`](../day-night-cycle/plan.md), `cpu-job-system`.
 
 ## Regras de Execução
 

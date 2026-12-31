@@ -1,0 +1,34 @@
+{
+  "match": {
+    "structures": [
+      "core:gruta_de_cristal",
+      "core:gruta_de_cristal_bifurcacao",
+      "core:gruta_de_cristal_cela",
+      "core:gruta_de_cristal_corredor",
+      "core:gruta_de_cristal_cruzamento",
+      "core:gruta_de_cristal_curva",
+      "core:gruta_de_cristal_entrada",
+      "core:gruta_de_cristal_escada_base",
+      "core:gruta_de_cristal_escada_topo",
+      "core:gruta_de_cristal_sala",
+      "core:gruta_de_cristal_salao_canto",
+      "core:gruta_de_cristal_salao_lado",
+      "core:gruta_de_cristal_tesouro"
+    ],
+    "underwater": false
+  },
+  "priority": 18,
+  "blend": "add",
+  "layers": [
+    {
+      "patch": "core:sino_de_vento",
+      "gain": 0.2,
+      "pitch_jitter": 0.3,
+      "pitch": 1.2,
+      "interval_seconds": [
+        5,
+        18
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "granular",
+  "grains_per_second": 26,
+  "grain_seconds": [
+    0.01,
+    0.05
+  ],
+  "frequency_hz": [
+    1700,
+    4200
+  ],
+  "noise": 0.25,
+  "duration_seconds": 0.8
+}

@@ -1,0 +1,29 @@
+{
+  "match": {
+    "biomes": [
+      "core:pinhal_nevoento"
+    ],
+    "underground": false,
+    "underwater": false
+  },
+  "priority": 5,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:vento",
+      "gain": 0.35,
+      "pitch": 0.7,
+      "wind": 1.0
+    },
+    {
+      "patch": "core:voz_coruja",
+      "gain": 0.3,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        15,
+        55
+      ]
+    }
+  ]
+}

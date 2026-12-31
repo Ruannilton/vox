@@ -1,0 +1,27 @@
+{
+  "event": "block.step",
+  "layers": [
+    {
+      "patch": "core:passo_neve",
+      "gain": 0.55,
+      "pitch": 1.0
+    },
+    {
+      "patch": "core:impacto_neve",
+      "gain": 0.18,
+      "pitch": 1.0
+    }
+  ],
+  "selection": "all",
+  "targets": [
+    "core:grama_nevada",
+    "core:snow",
+    "core:snow_block",
+    "core:snow_bricks"
+  ],
+  "gain": 0.5,
+  "gain_jitter": 0.2,
+  "pitch_jitter": 0.12,
+  "priority": 70,
+  "radius": 20
+}

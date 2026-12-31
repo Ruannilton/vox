@@ -1,0 +1,15 @@
+{
+  "event": "fluid.exit",
+  "layers": [
+    {
+      "patch": "core:respingo",
+      "gain": 1.0,
+      "pitch": 1.25
+    }
+  ],
+  "gain": 0.6,
+  "pitch_jitter": 0.1,
+  "cooldown_ms": 200,
+  "priority": 115,
+  "radius": 32
+}

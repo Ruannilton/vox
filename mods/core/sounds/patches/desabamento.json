@@ -1,0 +1,7 @@
+{
+  "kind": "noise",
+  "color": "brown",
+  "lowpass_hz": 500,
+  "attack_seconds": 0.02,
+  "duration_seconds": 0.7
+}

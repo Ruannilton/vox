@@ -1,0 +1,25 @@
+{
+  "event": "mob.action.ambient",
+  "layers": [
+    {
+      "patch": "core:voz_herbivoro",
+      "gain": 1.0,
+      "pitch": 1.0
+    }
+  ],
+  "targets": [
+    "core:vaca",
+    "core:ovelha",
+    "core:ovelha_escura",
+    "core:cabra_montes",
+    "core:alce",
+    "core:veado",
+    "core:antilope"
+  ],
+  "category": "mobs",
+  "pitch_jitter": 0.12,
+  "gain_jitter": 0.15,
+  "radius": 32,
+  "gain": 0.45,
+  "priority": 40
+}

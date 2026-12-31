@@ -1,0 +1,23 @@
+{
+  "event": "mob.action.hurt",
+  "layers": [
+    {
+      "patch": "core:voz_canideo",
+      "gain": 1.0,
+      "pitch": 1.35
+    }
+  ],
+  "targets": [
+    "core:lobo",
+    "core:raposa",
+    "core:raposa_branca",
+    "core:feneco"
+  ],
+  "category": "mobs",
+  "pitch_jitter": 0.12,
+  "gain_jitter": 0.15,
+  "radius": 40,
+  "gain": 0.7,
+  "cooldown_ms": 250,
+  "priority": 100
+}

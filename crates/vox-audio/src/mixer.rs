@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 use rtrb::{Consumer, Producer, RingBuffer};
-use vox_vpack::audio::{AUDIO_CATEGORY_COUNT, AudioCategory};
+use vox_vpack::audio::AUDIO_CATEGORY_COUNT;
 
 use crate::reverb::Reverb;
 use crate::synth::{OnePole, lowpass_coefficient};
@@ -486,6 +486,8 @@ fn approach(current: &mut f32, target: f32, amount: f32) {
 #[cfg(test)]
 mod tests {
     use vox_vpack::audio::parse_sound_patch;
+
+    use vox_vpack::audio::AudioCategory;
 
     use super::*;
     use crate::clip::AudioClip;

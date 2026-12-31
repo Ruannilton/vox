@@ -1,0 +1,8 @@
+{
+  "kind": "noise",
+  "color": "white",
+  "lowpass_hz": 5200,
+  "highpass_hz": 1800,
+  "modulation_hz": 0.21,
+  "modulation_depth": 0.8
+}

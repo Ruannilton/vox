@@ -1,0 +1,12 @@
+{
+  "blocks": [
+    "core:grama_nevada",
+    "core:snow",
+    "core:snow_block",
+    "core:snow_bricks"
+  ],
+  "absorption": 0.7,
+  "transmission": 0.1,
+  "lowpass_hz": 500,
+  "reflectivity": 0.2
+}

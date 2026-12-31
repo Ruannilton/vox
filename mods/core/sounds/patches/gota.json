@@ -1,0 +1,15 @@
+{
+  "kind": "modal",
+  "modes": [
+    {
+      "frequency": 980,
+      "decay_seconds": 0.09,
+      "gain": 0.7
+    },
+    {
+      "frequency": 1720,
+      "decay_seconds": 0.05,
+      "gain": 0.4
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "event": "block.step",
+  "layers": [
+    {
+      "asset": "core:passos/areia_1"
+    },
+    {
+      "asset": "core:passos/areia_2"
+    },
+    {
+      "asset": "core:passos/areia_3"
+    },
+    {
+      "asset": "core:passos/areia_4"
+    },
+    {
+      "asset": "core:passos/areia_5"
+    },
+    {
+      "asset": "core:passos/areia_6"
+    }
+  ],
+  "selection": "random",
+  "targets": [
+    "core:canteiro",
+    "core:chao_de_folhas",
+    "core:clay",
+    "core:coarse_dirt",
+    "core:crimson_nylium",
+    "core:dirt",
+    "core:grama",
+    "core:hay_block",
+    "core:lama_do_pantano",
+    "core:moss_block",
+    "core:mud",
+    "core:musgo_denso",
+    "core:mycelium",
+    "core:packed_mud",
+    "core:pale_moss_block",
+    "core:podzol",
+    "core:rooted_dirt",
+    "core:terra",
+    "core:terra_fertil",
+    "core:trilha_batida",
+    "core:warped_nylium"
+  ],
+  "gain": 0.5,
+  "gain_jitter": 0.2,
+  "pitch_jitter": 0.12,
+  "priority": 70,
+  "radius": 20
+}

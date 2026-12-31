@@ -1,0 +1,24 @@
+{
+  "match": {
+    "biomes": [
+      "core:gruta_de_cristal"
+    ],
+    "underground": true,
+    "underwater": false
+  },
+  "priority": 15,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "patch": "core:sino_de_vento",
+      "gain": 0.16,
+      "pitch_jitter": 0.3,
+      "pitch": 1.4,
+      "interval_seconds": [
+        7,
+        26
+      ]
+    }
+  ]
+}

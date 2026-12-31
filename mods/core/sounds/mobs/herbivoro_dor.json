@@ -1,0 +1,26 @@
+{
+  "event": "mob.action.hurt",
+  "layers": [
+    {
+      "patch": "core:voz_herbivoro",
+      "gain": 1.0,
+      "pitch": 1.35
+    }
+  ],
+  "targets": [
+    "core:vaca",
+    "core:ovelha",
+    "core:ovelha_escura",
+    "core:cabra_montes",
+    "core:alce",
+    "core:veado",
+    "core:antilope"
+  ],
+  "category": "mobs",
+  "pitch_jitter": 0.12,
+  "gain_jitter": 0.15,
+  "radius": 32,
+  "gain": 0.7,
+  "cooldown_ms": 250,
+  "priority": 100
+}

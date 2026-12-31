@@ -1,0 +1,40 @@
+{
+  "match": {
+    "biomes": [
+      "core:colinas_do_pomar"
+    ],
+    "underground": false,
+    "underwater": false
+  },
+  "priority": 5,
+  "blend": "add",
+  "fade_seconds": 5,
+  "layers": [
+    {
+      "asset": "core:ambiente/passaros",
+      "gain": 0.35,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        9,
+        30
+      ],
+      "time_of_day": {
+        "from": 0.24,
+        "to": 0.76
+      }
+    },
+    {
+      "patch": "core:voz_inseto",
+      "gain": 0.08,
+      "pitch_jitter": 0.15,
+      "interval_seconds": [
+        10,
+        30
+      ],
+      "time_of_day": {
+        "from": 0.24,
+        "to": 0.76
+      }
+    }
+  ]
+}

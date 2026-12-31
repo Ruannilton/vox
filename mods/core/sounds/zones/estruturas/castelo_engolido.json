@@ -1,0 +1,56 @@
+{
+  "match": {
+    "structures": [
+      "core:castelo_engolido",
+      "core:castelo_engolido_00",
+      "core:castelo_engolido_01",
+      "core:castelo_engolido_02",
+      "core:castelo_engolido_03",
+      "core:castelo_engolido_04",
+      "core:castelo_engolido_10",
+      "core:castelo_engolido_11",
+      "core:castelo_engolido_12",
+      "core:castelo_engolido_12_2",
+      "core:castelo_engolido_13",
+      "core:castelo_engolido_14",
+      "core:castelo_engolido_20",
+      "core:castelo_engolido_21",
+      "core:castelo_engolido_22",
+      "core:castelo_engolido_22_2",
+      "core:castelo_engolido_23",
+      "core:castelo_engolido_23_2",
+      "core:castelo_engolido_24",
+      "core:castelo_engolido_30",
+      "core:castelo_engolido_31",
+      "core:castelo_engolido_32",
+      "core:castelo_engolido_33",
+      "core:castelo_engolido_33_2",
+      "core:castelo_engolido_34",
+      "core:castelo_engolido_40",
+      "core:castelo_engolido_41",
+      "core:castelo_engolido_42",
+      "core:castelo_engolido_43",
+      "core:castelo_engolido_44"
+    ],
+    "underwater": false
+  },
+  "priority": 18,
+  "blend": "add",
+  "layers": [
+    {
+      "patch": "core:madeira_rangendo",
+      "gain": 0.25,
+      "pitch_jitter": 0.15,
+      "pitch": 0.8,
+      "interval_seconds": [
+        14,
+        45
+      ]
+    },
+    {
+      "patch": "core:vento",
+      "gain": 0.2,
+      "pitch": 0.6
+    }
+  ]
+}

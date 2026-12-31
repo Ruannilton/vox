@@ -1,0 +1,8 @@
+{
+  "kind": "noise",
+  "color": "pink",
+  "lowpass_hz": 900,
+  "highpass_hz": 90,
+  "attack_seconds": 0.7,
+  "duration_seconds": 2.6
+}

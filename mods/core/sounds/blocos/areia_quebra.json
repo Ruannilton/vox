@@ -1,0 +1,52 @@
+{
+  "event": "block.break",
+  "layers": [
+    {
+      "patch": "core:impacto_areia",
+      "gain": 1.0,
+      "pitch": 1.0
+    },
+    {
+      "patch": "core:detritos",
+      "gain": 0.5,
+      "pitch": 1.0
+    },
+    {
+      "patch": "core:passo_areia",
+      "gain": 0.6,
+      "pitch": 1.0
+    }
+  ],
+  "targets": [
+    "core:areia_de_conchas",
+    "core:black_concrete_powder",
+    "core:blue_concrete_powder",
+    "core:brown_concrete_powder",
+    "core:cyan_concrete_powder",
+    "core:gravel",
+    "core:gray_concrete_powder",
+    "core:green_concrete_powder",
+    "core:light_blue_concrete_powder",
+    "core:light_gray_concrete_powder",
+    "core:lime_concrete_powder",
+    "core:magenta_concrete_powder",
+    "core:orange_concrete_powder",
+    "core:pink_concrete_powder",
+    "core:purple_concrete_powder",
+    "core:red_concrete_powder",
+    "core:red_sand",
+    "core:sand",
+    "core:soul_sand",
+    "core:soul_soil",
+    "core:suspicious_gravel",
+    "core:suspicious_sand",
+    "core:white_concrete_powder",
+    "core:yellow_concrete_powder"
+  ],
+  "selection": "all",
+  "gain": 0.9,
+  "gain_jitter": 0.1,
+  "pitch_jitter": 0.1,
+  "priority": 120,
+  "radius": 40
+}

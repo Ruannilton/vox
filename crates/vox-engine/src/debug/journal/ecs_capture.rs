@@ -34,6 +34,7 @@ use crate::voxel_engine::{StructureInstanceRef, WorldLifecycleEvent};
 use crate::voxel_explosion::ExplosiveFuse;
 use crate::voxel_mirror::mirror_chunk_and_local;
 use crate::voxel_types::ChunkCoordinate;
+use crate::audio_zones::AudioTriggerVolume;
 use crate::wind::{WindResistance, WindSource};
 use crate::wasm_ecs_runtime::{ComponentRegistry, RegisteredComponent};
 
@@ -636,6 +637,18 @@ fn component_snapshots(
             amplitude,
             frequency_hz,
             phase_offset,
+        }
+    );
+    component!(
+        "audio_trigger_box",
+        AudioTriggerVolume {
+            minimum,
+            maximum,
+            fade_blocks,
+            zone_id,
+            enter_sound_id,
+            exit_sound_id,
+            priority,
         }
     );
     component!(
