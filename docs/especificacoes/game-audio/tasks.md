@@ -4,10 +4,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: Antigravity
-- **Branch**: `antigravity/game-audio`
-- **Atualizado em**: 2026-12-30
-- **Próximo passo**: revisão do plano atualizado pelo Ruan; depois, `AUD-01`
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-sbemxc` (parte do PR 54, `antigravity/game-audio`)
+- **Atualizado em**: 2026-12-31
+- **Próximo passo**: `AUD-01` a `AUD-10`, `AUD-14`, `AUD-15` e `AUD-17` num PR; `AUD-11` a `AUD-13` (Mod Studio) em outro PR; `AUD-16` no PC
 - **Bloqueios e achados**: plano reestruturado a partir da `main` pós-`environment-jobs-migration` (`.vpack` v18, `VmodEntryKind` até `28`, `JobSystem` com 3 prioridades + `submit_after` + `parallel_*`) para arquitetura híbrida CPU-side, pipeline orientado a eventos/triggers por AABB e autoria no `Vox Mod Studio`; nada foi implementado nem medido. Depende de: [`mob-biome-spawning`](../mob-biome-spawning/plan.md) (`MBS-01`), [`day-night-cycle`](../day-night-cycle/plan.md), `cpu-job-system`.
 
 ## Regras de Execução
@@ -110,3 +110,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Depende de**: `AUD-12`, `AUD-13`, `AUD-14`, `AUD-15`
   - **Escopo**: conferência no jogo e no `Vox Mod Studio`, `--validation`, `--full-teardown`, `vox perf -OutputName game-audio` comparado com a `main`, guia de modding de áudio e atualização de `docs/especificacoes/00-especificacao-raiz.md`, `docs/tracking/backlog.md`, `docs/arquitetura.md` e `docs/manual-tecnico.md`.
   - **Validação**: critérios de aceite do plano atendidos, com números registrados em `## Estado`.
+
+## Conteúdo sonoro do `core`
+
+- [ ] **AUD-17 — Criar os sons do `core` e registrar origem e licença**
+  - **Depende de**: `AUD-04`
+  - **Escopo**: eventos, materiais acústicos, patches, zonas e amostras `.ogg` em `mods/core/sounds/`. Todo arquivo de `sounds/assets/` tem uma linha em `mods/core/sounds/CREDITOS.md` com arquivo, origem (URL), autor e licença; `tools/core_content/check.py` recusa amostra sem essa linha. Só entram amostras com licença que permita redistribuição, conferida na página de origem.
+  - **Validação**: `python tools/core_content/check.py` verde e pacote do `core` compilado no CI.
