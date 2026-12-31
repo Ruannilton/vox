@@ -856,6 +856,7 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Configuração** (`[audio]` em `vox.ini`, aba "Som" do menu e launcher): `master`, `ambience`, `effects`, `mobs`, `music` e `ui` de `0` a `100`; `quality = off | occlusion | full`.
 - **Limites**: 64 vozes, 24 sons novos por quadro, 8 do mesmo som por quadro e 1.024 pedidos na fila. Gravação acima de 10 s é lida aos poucos.
 - **Mods**: 32 pedidos por módulo em cada tick e 8 por região de 16 blocos.
+- **Mod Studio**: aba `Áudio` e seções de áudio em `Blocos`, `Biomas`, `Mobs` e `Estruturas` (`audio_model.rs`, `audio_preview.rs`, `ui/audio_*.rs`). Um campo numérico novo do formato entra em `AUDIO_NUMBERS` (`audio_fields.rs`); formulário, limites e gravação saem dessa tabela.
 - **Consulta**: `/api/audio` na build de debug.
 - **Medição (Tracy)**: `audio_update`, `audio_zones`, `audio_actors`, `audio_ambience_probe`, `audio_play`, `audio_acoustics_request`, `audio_acoustics_solve`, `audio_diffraction`, `audio_decode` e `audio_stream_feed`; gráficos `audio_voices` e `audio_callback_load`.
 - **Sons do `core`**: `python tools/core_content/sounds.py` recria os JSON, e `python tools/core_content/check.py` confere referências, cobertura e créditos.

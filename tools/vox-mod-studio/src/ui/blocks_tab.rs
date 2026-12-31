@@ -19,6 +19,7 @@ use crate::ui::folder_list::{folder_actions, foldered_entries};
 use crate::ui::app_shell::{
     ActivePopover, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
 };
+use crate::ui::audio_sections::render_block_audio_section;
 use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
 use crate::ui::event_bindings::{EventBindingTarget, render_event_bindings_section};
 use crate::ui::controls::{
@@ -1279,6 +1280,7 @@ fn render_block_inspector(
                 ),
             cx,
         ))
+        .child(render_block_audio_section(app, cx))
         .child(render_component_attachments_section(
             app,
             AttachmentTarget::Block(

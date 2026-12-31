@@ -7,7 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-sbemxc` (PR 55; o PR 54 da especificação já está na `main`)
 - **Atualizado em**: 2026-12-31
-- **Próximo passo**: `AUD-16` (ouvir e medir no PC; a documentação já foi escrita) e, depois do merge do PR 55, `AUD-11` a `AUD-13` (Mod Studio) em outro PR
+- **Próximo passo**: validar `AUD-11` a `AUD-13` no CI (código no mesmo PR 55), conferir as telas do Mod Studio no PC e concluir a `AUD-16` (escuta do Ruan)
+- **Mod Studio**: modelo em `audio_model.rs`, prévia em `audio_preview.rs`, números em `audio_fields.rs`, estado em `ui/app_shell_audio.rs`, telas em `ui/audio_tab.rs`, `ui/audio_form.rs` e `ui/audio_sections.rs`. Uma camada, um modo ou uma caixa por vez é editada; `synced_context` recarrega os campos quando a seleção muda
 - **Validação**: CI do PR 55 verde no Linux e no Windows no commit `505fe2b`; `pack_sim.py` e `tools/core_content/check.py` sem falhas
 - **Decisões da implementação**: reconexão do dispositivo feita na thread principal com espera de 2 a 30 s, em vez de `submit_after`; `audio_play` e `audio_trigger_event` são imports do WASM, como `particles_emit`, em vez de comando; em replay e benchmark o jogo não abre o dispositivo, mas zonas e mensagens continuam rodando; os sons do `core` saem de `tools/core_content/sounds.py`
 - **Medido no PC (2026-12-31, 0.1.259 contra a `main` 0.1.254, release, duas capturas de cada)**: quadro médio de CPU 6,82 ms contra 7,01 ms e de GPU 6,63 ms contra 6,77 ms, diferença dentro da variação térmica; RAM e VRAM iguais. Com som real, `audio_update` custou 0,098 ms em média, 0,224 ms no p95 e 1,34 ms no pior caso; `audio_acoustics_solve` 0,228 ms e `audio_diffraction` 0,491 ms nas threads auxiliares; carga do callback até 2%. Sessão de 2 min com `--validation --full-teardown`: 0 VUIDs, `untracked_frees=0`, sem avisos

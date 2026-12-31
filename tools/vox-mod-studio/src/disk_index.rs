@@ -17,6 +17,8 @@ pub(crate) enum DiskCategory {
     WorldgenGraph,
     Vegetation,
     Ore,
+    Sound,
+    SoundAsset,
 }
 
 #[derive(Clone, Debug)]
@@ -365,6 +367,22 @@ fn item_files(project: &ModProject) -> Result<Vec<ItemFile>, StudioIoError> {
             ore.content().as_bytes().to_vec(),
         );
     }
+    for asset in &project.sounds {
+        push(
+            DiskCategory::Sound,
+            asset.item_name(),
+            asset.relative_path().to_string(),
+            asset.content().as_bytes().to_vec(),
+        );
+    }
+    for sample in &project.sound_samples {
+        push(
+            DiskCategory::SoundAsset,
+            sample.name(),
+            sample.relative_path.clone(),
+            sample.data.to_vec(),
+        );
+    }
     let mut paths = BTreeSet::new();
     if let Some(item) = items
         .iter()
@@ -609,6 +627,7 @@ mod tests {
             "fluids",
             "vegetation",
             "mobs",
+            "sounds",
         ] {
             let mut pending = vec![core.join(directory)];
             while let Some(path) = pending.pop() {

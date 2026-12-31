@@ -73,6 +73,7 @@ pub(crate) fn render_wfc_inspector(
         ))
         .child(render_border_section(app, cx))
         .child(render_rules_section(app, mono, cx))
+        .child(crate::ui::audio_sections::render_structure_audio_section(app, cx))
 }
 
 pub(crate) fn render_wfc_transport_bar(

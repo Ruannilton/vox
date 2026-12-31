@@ -1,5 +1,8 @@
 mod arguments;
 mod atmosphere_model;
+mod audio_fields;
+mod audio_model;
+mod audio_preview;
 mod disk_index;
 mod docs_launcher;
 pub mod ecs_codegen;
@@ -147,6 +150,7 @@ fn run_smoke_test() -> Result<(), String> {
         None,
         None,
         None,
+        &[],
         256,
         256,
     )?;

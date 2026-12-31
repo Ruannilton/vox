@@ -371,6 +371,7 @@ impl VoxModStudioApp {
             FolderCollection::Mobs => &self.mob_filter_input,
             FolderCollection::Vegetation => self.vegetation_editor.input(VegetationInput::Filter),
             FolderCollection::Ores => &self.ore_editor.filter_input,
+            FolderCollection::Sounds => &self.audio_editor.filter_input,
         };
         input.read(cx).value().to_lowercase()
     }
@@ -388,6 +389,7 @@ pub(crate) fn folder_collection_of(kind: ListCollectionKind) -> Option<FolderCol
         ListCollectionKind::Structures => Some(FolderCollection::Structures),
         ListCollectionKind::Mobs => Some(FolderCollection::Mobs),
         ListCollectionKind::Vegetation => Some(FolderCollection::Vegetation),
+        ListCollectionKind::Sounds => Some(FolderCollection::Sounds),
         ListCollectionKind::WfcPieces
         | ListCollectionKind::EcsComponents
         | ListCollectionKind::EcsSystems
@@ -404,6 +406,7 @@ pub(crate) fn folder_collection_of_tab(tab: StudioTab) -> Option<FolderCollectio
         StudioTab::Mobs => Some(FolderCollection::Mobs),
         StudioTab::Vegetation => Some(FolderCollection::Vegetation),
         StudioTab::Ores => Some(FolderCollection::Ores),
+        StudioTab::Audio => Some(FolderCollection::Sounds),
         _ => None,
     }
 }
@@ -464,6 +467,7 @@ fn disk_category_of(collection: FolderCollection) -> DiskCategory {
         FolderCollection::Mobs => DiskCategory::Mob,
         FolderCollection::Vegetation => DiskCategory::Vegetation,
         FolderCollection::Ores => DiskCategory::Ore,
+        FolderCollection::Sounds => DiskCategory::Sound,
     }
 }
 
@@ -539,7 +543,7 @@ fn folder_section_id(collection: FolderCollection, folder: &str) -> String {
     format!("folder-{collection:?}-{folder}")
 }
 
-fn folder_popover(id: &'static str, pos: Point<Pixels>, window: &Window) -> Stateful<Div> {
+pub(crate) fn folder_popover(id: &'static str, pos: Point<Pixels>, window: &Window) -> Stateful<Div> {
     let highest_top = (window.viewport_size().height - px(FOLDER_POPOVER_MAX_HEIGHT)).max(px(0.0));
     div()
         .id(id)
@@ -560,7 +564,7 @@ fn folder_popover(id: &'static str, pos: Point<Pixels>, window: &Window) -> Stat
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-fn popover_title(title: String) -> impl IntoElement {
+pub(crate) fn popover_title(title: String) -> impl IntoElement {
     div()
         .px(px(SPACE_1))
         .text_xs()

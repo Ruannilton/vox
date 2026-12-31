@@ -9111,6 +9111,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "vox-audio",
  "vox-desktop-ui",
  "vox-mod-abi",
  "vox-vpack",

@@ -106,7 +106,7 @@ Obrigatório em **toda** coleção (blocos, biomas, estruturas, scripts, grafos)
 4. **Estados**: hover em `raised`; item selecionado com fundo `selection_bg` (`#43391F`) e contorno `1 px` `accent`.
 5. **Menu de contexto**: `Duplicar` e `Excluir` (em `danger`) ficam exclusivamente no menu de contexto (clique direito). Proibido barra de botões CRUD abaixo do filtro.
 6. **Estado vazio**: mensagem `"Nenhum <item> corresponde. Limpar filtro."` (ex.: `"Nenhum bloco corresponde. Limpar filtro."`) com ação para limpar o filtro.
-7. **Pastas**: `Blocos`, `Biomas`, `Estruturas`, `Vegetação` e `Mobs` usam `render_foldered_list_panel`, com botão secundário `Nova pasta` ao lado do `+`. Pastas em ordem alfabética, antes dos itens soltos; mover por arraste ou pelo menu de contexto.
+7. **Pastas**: `Blocos`, `Biomas`, `Estruturas`, `Vegetação`, `Mobs` e `Áudio` usam `render_foldered_list_panel`, com botão secundário `Nova pasta` ao lado do `+`. Pastas em ordem alfabética, antes dos itens soltos; mover por arraste ou pelo menu de contexto.
 
 ### 3.4 `Segmented` e `Select` com busca
 
@@ -154,7 +154,7 @@ Obrigatório em **toda** coleção (blocos, biomas, estruturas, scripts, grafos)
 
 | Área | Regra |
 |---|---|
-| `TopBar` | Altura fixa `40 px`, fundo `surface`, borda inferior `1 px border`. Ordem: `Arquivo ▾` · nome/versão do mod · abas (`Blocos`, `Biomas`, `Estruturas`, `Vegetação`, `Mobs`, `ECS`, `Scripts`, `Grafos`, `Manifesto`, aba ativa com indicador inferior `2 px accent` e aba suja com `"•"`) · spacer · validação · botão primário `Exportar .vmod`. |
+| `TopBar` | Altura fixa `40 px`, fundo `surface`, borda inferior `1 px border`. Ordem: `Arquivo ▾` · nome/versão do mod · abas (`Blocos`, `Biomas`, `Estruturas`, `Vegetação`, `Mobs`, `Áudio`, `ECS`, `Scripts`, `Grafos`, `Manifesto`, aba ativa com indicador inferior `2 px accent` e aba suja com `"•"`) · spacer · validação · botão primário `Exportar .vmod`. |
 | `Navegação` (esquerda) | `ListPanel` da coleção ativa. Largura padrão `240 px`, redimensionável entre `200` e `360 px`, fundo `surface`. |
 | `Workspace` (centro) | `flex: 1`, `min-width: 0`, bordas laterais `1 px border`. Contém 1 toolbar de `40 px` + viewport/editor em `field` ocupando 100% do espaço restante + opcionalmente `Dock inferior`. |
 | `Dock inferior` | Dentro da coluna central. Altura de `160 px` até `40%` da altura da janela, recolhível, fundo `surface`, borda superior `1 px border`, padding `12 px`. Uso: texturas, camadas, console, logs. |
@@ -176,7 +176,8 @@ Obrigatório em **toda** coleção (blocos, biomas, estruturas, scripts, grafos)
 | **Biomas** | `ListPanel` de biomas | Preview 2D/3D do ruído (`Segmented` "Escopo" + `Select` "Cores") | Camadas de ruído / estatísticas | Clima, altura, blocos (`Select` com busca), spawns |
 | **Estruturas** | `ListPanel` de estruturas | Viewport 3D + trilho vertical de ferramentas + barra de transporte abaixo | Paleta de blocos / logs de simulação | Dimensões, `anchor_offset`, `random_yaw`, eventos |
 | **Vegetação** | `ListPanel` de espécies com presets no `+` | Mapa visto de cima (`Select` "Local", `Segmented` "Lado", seed) + linha com os dados da coluna sob o mouse | Plantas no mapa, motivos de recusa e observações | `O que nasce`, `Onde nasce`, `Distribuição`, `Convivência`; faixas geradas de `VEGETATION_RANGE_FIELDS` |
-| **Mobs** | `ListPanel` de mobs com presets no `+` | Preview 3D do rig (`Segmented` "Modelo/Esqueleto/AABB") + barra de animação | Ossos e peças / animações | `Identidade & Modelo`, `Nascimento` (lista de regras), `Onde nasce`, `Quando nasce`, `Quantos nascem`, componentes e eventos |
+| **Mobs** | `ListPanel` de mobs com presets no `+` | Preview 3D do rig (`Segmented` "Modelo/Esqueleto/AABB") + barra de animação | Ossos e peças / animações | `Identidade & Modelo`, `Nascimento` (lista de regras), `Onde nasce`, `Quando nasce`, `Quantos nascem`, `Áudio`, `Sons da animação`, componentes e eventos |
+| **Áudio** | `Segmented` Eventos/Materiais/Zonas/Gerados + `ListPanel` com pastas | Barra de prévia (ouvir, parar, `Segmented` de ambiente, parede) + forma de onda | Amostras `.ogg` (importar, ouvir, remover) | Por tipo: quando toca, camadas, acústica, onde toca, mistura, som gerado; números gerados de `AUDIO_NUMBERS`. `Blocos`, `Biomas`, `Mobs` e `Estruturas` têm uma seção de áudio própria (`ui/audio_sections.rs`) |
 | **Scripts** | `ListPanel` de scripts | Editor de código (`JetBrains Mono`) + toolbar única `40 px` | Console / saída de compilação WASM/Slang | Metadados, exports e vínculo com estruturas |
 | **Grafos** | `ListPanel` de grafos | Canvas de grafos (tema escuro único) / Preview 3D/2D | Logs / estatísticas de registradores | Propriedades do nó selecionado (`NumberField`, `Select`) |
 | **Manifesto** | Oculta ou índice de seções | Formulário do `mod.json` + `worldgen` | Lista de problemas de validação | Resumo de dependências e metadados |

@@ -620,6 +620,8 @@ pub fn render_manifest_tab(
                             .child(info_row("Blocos", &app.project.blocks.len().to_string(), mono.clone()))
                             .child(info_row("Biomas", &app.project.biomes.len().to_string(), mono.clone()))
                             .child(info_row("Minérios", &app.project.ores.len().to_string(), mono.clone()))
+                            .child(info_row("Sons", &app.project.sounds.len().to_string(), mono.clone()))
+                            .child(info_row("Amostras", &app.project.sound_samples.len().to_string(), mono.clone()))
                             .child(info_row(
                                 "Estruturas",
                                 &(app.project.static_structures.len()

@@ -14,6 +14,7 @@ use crate::ui::folder_list::{folder_actions, foldered_entries};
 use crate::ui::app_shell::{
     ActivePopover, AtmosphereInputField, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
 };
+use crate::ui::audio_sections::render_biome_audio_section;
 use crate::ui::controls::{
     ListPanelRow, render_bottom_dock, render_color_field, render_icon_button, render_inspector_section,
     render_foldered_list_panel, render_searchable_select, render_segmented, render_vertical_resize_handle,
@@ -952,6 +953,7 @@ fn render_biome_inspector(
             render_atmosphere_fields(app, biome, mono.clone(), cx),
             cx,
         ))
+        .child(render_biome_audio_section(app, cx))
         .child(render_inspector_section(
             "biome-spawns",
             "Spawns de Estruturas",

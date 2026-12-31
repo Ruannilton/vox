@@ -108,6 +108,16 @@ audio::trigger_event("block.break", audio::ANY_TARGET, [10.0, 64.0, -3.0], 1.0);
 - O componente `vox:audio_trigger_box` (`AudioTriggerBox`) cria uma caixa em volta de uma entidade. `sound_id` e `zone_id` dão os números que ele pede.
 - As mensagens `vox:audio_zone_entered` e `vox:audio_zone_exited` avisam quando o jogador muda de zona.
 
+## Pelo Mod Studio
+
+A aba `Áudio` cria e edita as cinco peças sem escrever JSON:
+
+- A lista separa eventos, materiais, zonas e sons gerados, com pastas. O painel de baixo guarda as amostras `.ogg`; `Importar .ogg` recusa outro formato.
+- O botão de ouvir toca o item escolhido. Dá para ouvir como ao ar livre, em uma sala, em uma caverna, debaixo d'água ou atrás de uma parede. O desenho mostra o som já com esse ambiente.
+- Em `Blocos` e `Mobs`, a seção `Áudio` mostra que som toca em cada ação e se ele veio do próprio item, de uma tag ou do som padrão. Dali dá para trocar, criar um som só para o item ou abrir na aba `Áudio`.
+- Em `Mobs`, com uma animação escolhida, `Marcar som neste instante` prende um som ao tempo atual. Os riscos na barra de animação são os marcadores, e eles tocam junto com a reprodução.
+- Em `Biomas`, a seção `Áudio` liga zonas ao bioma. Em `Estruturas`, `Áudio e caixas de som` liga zonas à construção inteira ou a caixas menores, desenhadas em 3D.
+
 ## Conferir
 
 - `vox run -- --check-content` recusa nome errado, campo desconhecido e valor fora da faixa, e diz o arquivo.

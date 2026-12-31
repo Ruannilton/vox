@@ -1,9 +1,13 @@
 pub mod app_shell;
+mod app_shell_audio;
 mod app_shell_ecs;
 mod app_shell_mob_spawn;
 mod app_shell_ores;
 mod app_shell_vegetation;
 mod app_shell_wfc;
+mod audio_form;
+mod audio_sections;
+mod audio_tab;
 pub mod biomes_tab;
 pub mod blocks_tab;
 pub mod component_attachments;

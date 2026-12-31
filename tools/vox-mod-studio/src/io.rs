@@ -9,6 +9,7 @@ use vox_vpack::vmesh::parse_vmesh;
 use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_decode, vmod_encode};
 use vox_vpack::{MAX_ASSET_TEXTURE_DIM, NoiseGraphDocument};
 
+use crate::audio_model::{AudioAsset, SOUND_DIRECTORY, SoundSampleAsset};
 use crate::disk_index::{DiskCategory, DiskIndex, write_item_files};
 use crate::item_folders::{parse_manifest_document, serialize_manifest_document};
 use crate::model::{
@@ -66,6 +67,8 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         raw_fluids: Vec::new(),
         vegetation: Vec::new(),
         ores: Vec::new(),
+        sounds: Vec::new(),
+        sound_samples: Vec::new(),
         raw_json_meshes: Vec::new(),
         passthrough_files: Vec::new(),
         dependency_assets: Default::default(),
@@ -165,15 +168,10 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     }
 
     for extension in [".json", ".ogg"] {
-        for (rel, bytes) in collect_files(root, "sounds", extension)? {
-            let Some(kind) = audio_entry_kind(&rel) else {
-                continue;
-            };
-            project.passthrough_files.push(PassthroughFile {
-                kind,
-                relative_path: rel,
-                bytes,
-            });
+        for (rel, bytes) in collect_files(root, SOUND_DIRECTORY, extension)? {
+            if let Some(kind) = audio_entry_kind(&rel) {
+                add_audio_entry(&mut project, kind, rel, bytes)?;
+            }
         }
     }
 
@@ -679,6 +677,8 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         raw_fluids: Vec::new(),
         vegetation: Vec::new(),
         ores: Vec::new(),
+        sounds: Vec::new(),
+        sound_samples: Vec::new(),
         raw_json_meshes: Vec::new(),
         passthrough_files: Vec::new(),
         dependency_assets: Default::default(),
@@ -955,11 +955,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
             | VmodEntryKind::SoundPatchJson
             | VmodEntryKind::AudioZoneJson
             | VmodEntryKind::SoundAssetOgg => {
-                project.passthrough_files.push(PassthroughFile {
-                    kind: entry.kind,
-                    relative_path: entry.path,
-                    bytes: entry.data,
-                });
+                add_audio_entry(&mut project, entry.kind, entry.path, entry.data)?;
             }
         }
     }
@@ -1162,6 +1158,20 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
             raw.content.as_bytes().to_vec(),
         ));
     }
+    for asset in &project.sounds {
+        owned_entries.push((
+            asset.entry_kind(),
+            asset.relative_path().to_string(),
+            asset.content().as_bytes().to_vec(),
+        ));
+    }
+    for sample in &project.sound_samples {
+        owned_entries.push((
+            VmodEntryKind::SoundAssetOgg,
+            sample.relative_path.clone(),
+            sample.data.to_vec(),
+        ));
+    }
     for file in &project.passthrough_files {
         owned_entries.push((file.kind, file.relative_path.clone(), file.bytes.clone()));
     }
@@ -1300,6 +1310,30 @@ pub fn locate_vox2vmesh_executable() -> Option<PathBuf> {
     std::env::split_paths(&path_var)
         .map(|directory| directory.join(&executable_name))
         .find(|candidate| candidate.is_file())
+}
+
+fn add_audio_entry(
+    project: &mut ModProject,
+    kind: VmodEntryKind,
+    relative_path: String,
+    bytes: Vec<u8>,
+) -> Result<(), StudioIoError> {
+    if kind == VmodEntryKind::SoundAssetOgg {
+        let sample = SoundSampleAsset::new(relative_path, bytes);
+        project
+            .disk_index
+            .record(DiskCategory::SoundAsset, &sample.relative_path, sample.name());
+        project.sound_samples.push(sample);
+        return Ok(());
+    }
+    let content =
+        String::from_utf8(bytes).map_err(|error| StudioIoError::Message(error.to_string()))?;
+    let asset = AudioAsset::parse(relative_path, content);
+    project
+        .disk_index
+        .record(DiskCategory::Sound, asset.relative_path(), asset.item_name());
+    project.sounds.push(asset);
+    Ok(())
 }
 
 fn is_passthrough_entry(kind: VmodEntryKind, path: &str) -> bool {
