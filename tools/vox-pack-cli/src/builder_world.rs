@@ -16,6 +16,7 @@ use vox_vpack::{
     StructureDefinition, StructurePaletteEntry, StructureParam, VpackWfcRules,
 };
 
+use crate::audio::qualify_trigger_boxes;
 use crate::builder::BuiltStructures;
 use crate::resolver::{ResolvedPack, canonicalize_resource_id, is_underground_biome};
 
@@ -155,6 +156,12 @@ pub(crate) fn build_structures(resolved: &ResolvedPack) -> Result<BuiltStructure
             props_obj.insert(
                 "roads".to_string(),
                 parse_structure_roads(resolved, &entry.owner_mod, &context_label, roads_val)?,
+            );
+        }
+        if let Some(trigger_boxes) = fields.get("trigger_boxes") {
+            props_obj.insert(
+                "trigger_boxes".to_string(),
+                qualify_trigger_boxes(&entry.owner_mod, trigger_boxes),
             );
         }
         let props_json = if props_obj.is_empty() {

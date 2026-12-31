@@ -1,0 +1,15 @@
+[package]
+name = "vox-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+cpal.workspace = true
+lewton.workspace = true
+rtrb.workspace = true
+thiserror.workspace = true
+vox-vpack.workspace = true
+
+[lints]
+workspace = true

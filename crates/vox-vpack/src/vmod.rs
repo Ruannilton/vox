@@ -42,6 +42,11 @@ pub enum VmodEntryKind {
     UiTexturePng = 26,
     UiFont = 27,
     OreJson = 28,
+    SoundJson = 29,
+    AcousticMaterialJson = 30,
+    SoundPatchJson = 31,
+    AudioZoneJson = 32,
+    SoundAssetOgg = 33,
 }
 
 impl VmodEntryKind {
@@ -76,6 +81,11 @@ impl VmodEntryKind {
             26 => Some(Self::UiTexturePng),
             27 => Some(Self::UiFont),
             28 => Some(Self::OreJson),
+            29 => Some(Self::SoundJson),
+            30 => Some(Self::AcousticMaterialJson),
+            31 => Some(Self::SoundPatchJson),
+            32 => Some(Self::AudioZoneJson),
+            33 => Some(Self::SoundAssetOgg),
             _ => None,
         }
     }

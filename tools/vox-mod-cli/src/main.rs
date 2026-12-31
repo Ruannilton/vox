@@ -8,6 +8,7 @@ use image::{ImageFormat, ImageReader};
 use serde::Deserialize;
 use serde_json::Value;
 use vox_vpack::MAX_ASSET_TEXTURE_DIM;
+use vox_vpack::audio::{audio_entry_kind, parse_trigger_boxes, validate_audio_entry};
 use vox_vpack::mesh_builtins::vmesh_parse_bytes;
 use vox_vpack::types::STRUCTURE_KEY_CAPACITY;
 use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, has_wasm_magic, is_valid_mod_id, vmod_decode, vmod_encode};
@@ -198,6 +199,7 @@ fn compile_mod_directory(source_directory: &Path, output_path: &Path) -> Result<
     for &(subdirectory, extension, kind) in categories {
         collect_category(source_directory, subdirectory, extension, kind, &mut collected)?;
     }
+    collect_sounds(source_directory, &mut collected)?;
 
     let input_entries: Vec<VmodInputEntry<'_>> = collected
         .iter()
@@ -251,16 +253,47 @@ fn collect_category(
     relative_paths.sort();
 
     for relative_path in relative_paths {
-        let disk_path = root_directory.join(&relative_path);
-        let file_bytes = fs::read(&disk_path)
-            .map_err(|error| format!("não foi possível ler '{}': {error}", disk_path.display()))?;
-        validate_entry(&relative_path, kind, &file_bytes)?;
-        collected.push(CollectedEntry {
-            kind,
-            path: relative_path,
-            data: file_bytes,
-        });
+        collect_file(root_directory, relative_path, kind, collected)?;
     }
+    Ok(())
+}
+
+fn collect_sounds(
+    root_directory: &Path,
+    collected: &mut Vec<CollectedEntry>,
+) -> Result<(), String> {
+    let sounds_directory = root_directory.join("sounds");
+    if !sounds_directory.exists() {
+        return Ok(());
+    }
+    let mut relative_paths = Vec::new();
+    for extension in [".json", ".ogg"] {
+        walk_files_recursive(&sounds_directory, "sounds", extension, &mut relative_paths)?;
+    }
+    relative_paths.sort();
+    for relative_path in relative_paths {
+        if let Some(kind) = audio_entry_kind(&relative_path) {
+            collect_file(root_directory, relative_path, kind, collected)?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_file(
+    root_directory: &Path,
+    relative_path: String,
+    kind: VmodEntryKind,
+    collected: &mut Vec<CollectedEntry>,
+) -> Result<(), String> {
+    let disk_path = root_directory.join(&relative_path);
+    let file_bytes = fs::read(&disk_path)
+        .map_err(|error| format!("não foi possível ler '{}': {error}", disk_path.display()))?;
+    validate_entry(&relative_path, kind, &file_bytes)?;
+    collected.push(CollectedEntry {
+        kind,
+        path: relative_path,
+        data: file_bytes,
+    });
     Ok(())
 }
 
@@ -330,6 +363,13 @@ fn validate_entry(logical_path: &str, kind: VmodEntryKind, data: &[u8]) -> Resul
         VmodEntryKind::StructureJson => validate_structure_json(logical_path, data)?,
         VmodEntryKind::VegetationJson => validate_vegetation_json(logical_path, data)?,
         VmodEntryKind::OreJson => validate_ore_json(logical_path, data)?,
+        VmodEntryKind::SoundJson
+        | VmodEntryKind::AcousticMaterialJson
+        | VmodEntryKind::SoundPatchJson
+        | VmodEntryKind::AudioZoneJson
+        | VmodEntryKind::SoundAssetOgg => {
+            validate_audio_entry(kind, logical_path, data).map_err(|error| error.to_string())?;
+        }
         VmodEntryKind::MeshVmesh => {
             vmesh_parse_bytes(logical_path, data)?;
         }
@@ -385,6 +425,8 @@ fn validate_structure_json(logical_path: &str, data: &[u8]) -> Result<(), String
         ));
     }
 
+    parse_trigger_boxes(logical_path, &parsed_value.to_string())
+        .map_err(|error| error.to_string())?;
     if let Some(anchor_value) = object.get("anchor_offset") {
         parse_structure_ivec3(logical_path, "anchor_offset", anchor_value)?;
     }
@@ -869,6 +911,52 @@ mod tests {
                 .iter()
                 .any(|entry| entry.kind == VmodEntryKind::OreJson
                     && entry.path == "ores/iron.json")
+        );
+    }
+
+    #[test]
+    fn sounds_format_collects_every_audio_folder_once() {
+        let temp_root =
+            std::env::temp_dir().join(format!("vox_mod_cli_sound_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_root);
+        let mod_dir = temp_root.join("mod");
+        for folder in ["sounds/materials", "sounds/patches", "sounds/zones"] {
+            fs::create_dir_all(mod_dir.join(folder)).expect("criar pasta");
+        }
+        for (path, content) in [
+            ("mod.json", r#"{"id":"sound_test","version":"0.1.0"}"#),
+            (
+                "sounds/passo.json",
+                r#"{"event":"block.step","layers":[{"patch":"toc"}]}"#,
+            ),
+            (
+                "sounds/materials/pedra.json",
+                r#"{"blocks":["stone"],"absorption":0.1,"transmission":0.1,"lowpass_hz":500,"reflectivity":0.9}"#,
+            ),
+            (
+                "sounds/patches/toc.json",
+                r#"{"kind":"modal","modes":[{"frequency":200,"decay_seconds":0.1,"gain":1}]}"#,
+            ),
+            ("sounds/zones/gruta.json", r#"{"match":{"underground":true}}"#),
+            ("sounds/CREDITOS.md", "ignorado"),
+        ] {
+            fs::write(mod_dir.join(path), content).expect("gravar arquivo");
+        }
+        let output_path = temp_root.join("sound_test.vmod");
+        compile_mod_directory(&mod_dir, &output_path).expect("compilar mod com sons");
+        let archive =
+            vmod_decode(&fs::read(&output_path).expect("ler vmod")).expect("decodificar vmod");
+        let _ = fs::remove_dir_all(&temp_root);
+        let kinds: Vec<VmodEntryKind> = archive.entries.iter().map(|entry| entry.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                VmodEntryKind::Manifest,
+                VmodEntryKind::AcousticMaterialJson,
+                VmodEntryKind::SoundJson,
+                VmodEntryKind::SoundPatchJson,
+                VmodEntryKind::AudioZoneJson,
+            ]
         );
     }
 }

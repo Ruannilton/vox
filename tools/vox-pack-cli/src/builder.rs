@@ -27,6 +27,7 @@ use vox_vpack::{
     VpackWorldgenModule,
 };
 
+use crate::audio::{AudioResourceNames, build_audio};
 use crate::builder_assets::{
     BuilderState, TEXTURE_FACE_TO_SLOT, build_texture_mip_chain, resolve_and_append_mesh,
     resolve_and_decode_texture_layer, resolve_texture_faces,
@@ -563,11 +564,22 @@ pub(crate) fn build_vpack_data(
     )?;
     let ore_rules = build_ore_rules(resolved, &block_names, &block_tags, &built_biomes.names)?;
 
-    let structure_properties = built_structures
+    let structure_properties: Vec<VpackStructureProperties> = built_structures
         .properties
         .into_iter()
         .map(|(name, json_source)| VpackStructureProperties { name, json_source })
         .collect();
+    let audio = build_audio(
+        resolved,
+        &AudioResourceNames {
+            blocks: &block_names,
+            block_tags: &block_tags,
+            fluids: &fluid_names,
+            biomes: &built_biomes.names,
+            structures: &built_structures.names,
+        },
+        &structure_properties,
+    )?;
 
     Ok(VpackData {
         mods,
@@ -717,6 +729,7 @@ pub(crate) fn build_vpack_data(
         cave_config_json,
         underground_biomes_json,
         ore_rules,
+        audio,
     })
 }
 

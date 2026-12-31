@@ -12,6 +12,7 @@ members = [
     "crates/vox-tracy",
     "crates/vox-framegraph",
     "crates/vox-journal",
+    "crates/vox-audio",
     "crates/vox-ui",
     "crates/vox-engine",
     "crates/vox-app",
@@ -56,6 +57,9 @@ tracing-subscriber = "0.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 crc32fast = "1.4"
+cpal = "0.18"
+lewton = "0.10"
+rtrb = "0.3"
 parking_lot = "0.12"
 flate2 = "1"
 wasmtime = { version = "51.0", default-features = false, features = ["cranelift", "pooling-allocator", "runtime", "std"] }
@@ -76,6 +80,7 @@ vox-tracy = { path = "crates/vox-tracy" }
 vox-framegraph = { path = "crates/vox-framegraph" }
 vox-ui = { path = "crates/vox-ui" }
 vox-journal = { path = "crates/vox-journal" }
+vox-audio = { path = "crates/vox-audio" }
 vox-engine = { path = "crates/vox-engine" }
 
 [profile.dev]
@@ -94,6 +99,9 @@ debug = 0
 opt-level = 2
 
 [profile.dev.package.vox-journal]
+opt-level = 3
+
+[profile.dev.package.vox-audio]
 opt-level = 3
 
 [profile.release]

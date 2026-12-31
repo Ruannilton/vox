@@ -4,6 +4,7 @@ use std::process::Command;
 
 use serde_json::Value;
 use thiserror::Error;
+use vox_vpack::audio::audio_entry_kind;
 use vox_vpack::vmesh::parse_vmesh;
 use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_decode, vmod_encode};
 use vox_vpack::{MAX_ASSET_TEXTURE_DIM, NoiseGraphDocument};
@@ -155,6 +156,19 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         ("wasm", ".wasm", VmodEntryKind::WasmModule),
     ] {
         for (rel, bytes) in collect_files(root, subdirectory, extension)? {
+            project.passthrough_files.push(PassthroughFile {
+                kind,
+                relative_path: rel,
+                bytes,
+            });
+        }
+    }
+
+    for extension in [".json", ".ogg"] {
+        for (rel, bytes) in collect_files(root, "sounds", extension)? {
+            let Some(kind) = audio_entry_kind(&rel) else {
+                continue;
+            };
             project.passthrough_files.push(PassthroughFile {
                 kind,
                 relative_path: rel,
@@ -936,6 +950,17 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
             | VmodEntryKind::UiPatchJson
             | VmodEntryKind::UiTexturePng
             | VmodEntryKind::UiFont => {}
+            VmodEntryKind::SoundJson
+            | VmodEntryKind::AcousticMaterialJson
+            | VmodEntryKind::SoundPatchJson
+            | VmodEntryKind::AudioZoneJson
+            | VmodEntryKind::SoundAssetOgg => {
+                project.passthrough_files.push(PassthroughFile {
+                    kind: entry.kind,
+                    relative_path: entry.path,
+                    bytes: entry.data,
+                });
+            }
         }
     }
 

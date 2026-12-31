@@ -1,4 +1,5 @@
 pub mod atmosphere;
+pub mod audio;
 pub mod bbmodel;
 pub mod caves;
 pub mod format;
