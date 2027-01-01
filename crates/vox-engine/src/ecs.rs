@@ -49,6 +49,7 @@ use crate::voxel_engine::{
     StructureInstanceRef, VoxelEngine, WorldLifecycleEvent, chunk_coordinate_from_world,
 };
 use crate::voxel_gpu::VoxelGpu;
+use crate::voxel_mirror::MirrorManager;
 use crate::voxel_types::LightInstance;
 use crate::wasm_ecs_runtime::{
     BlockNameLookup, BlockTagLookup, ComponentRegistry, DynamicMessageBus, EventRouter,
@@ -61,7 +62,8 @@ pub const ECS_MAX_FRAME_DELTA_TIME: f32 = 0.25;
 pub const ECS_MAX_FIXED_STEPS_PER_FRAME: u32 = 5;
 pub const MAX_NEIGHBOR_CASCADE_DEPTH: u32 = 4;
 
-const RESTORED_BODY_OVERLAP_INSET: f32 = 0.05;
+const BURIED_BODY_OVERLAP_INSET: f32 = 0.05;
+const BURIED_BODY_MAX_LIFT_PER_STEP: u32 = 32;
 const GLFW_KEY_SPACE: i32 = 32;
 const GLFW_KEY_A: i32 = 65;
 const GLFW_KEY_D: i32 = 68;
@@ -142,7 +144,7 @@ pub struct PlayerController {
 }
 
 #[derive(Resource, Clone, Copy, Debug)]
-struct RestoredPlayerUnstuck;
+struct PlayerUnstuckPending;
 
 #[derive(Resource, Clone)]
 pub struct FluidHandle(pub Arc<crate::voxel_fluid_worker::FluidBridge>);
@@ -619,7 +621,7 @@ impl EcsWorld {
         render_pose.rotation = camera.rotation;
         render_pose.direction = camera.direction;
         render_pose.view_projection = camera.view_projection();
-        self.world.insert_resource(RestoredPlayerUnstuck);
+        self.world.insert_resource(PlayerUnstuckPending);
     }
 
     pub fn destroy_player(&mut self, _voxel_engine: &VoxelEngine) {
@@ -1991,8 +1993,34 @@ impl EcsWorld {
         );
     }
 
-    fn lift_player(&mut self, entity: Entity, mut controller: PlayerController) {
-        controller.body_min.y = controller.body_min.y.floor() + 1.0;
+    fn release_buried_player(
+        &mut self,
+        entity: Entity,
+        controller: PlayerController,
+        mirror: &MirrorManager,
+    ) -> bool {
+        if !self.world.contains_resource::<PlayerUnstuckPending>() {
+            return false;
+        }
+        let _zone = vox_tracy::zone_span("release_buried_player");
+        let free_body_min = raise_out_of_solid(controller.body_min, |voxel| {
+            mirror.voxel_get(voxel).is_some_and(|sample| sample.solid)
+        });
+        if free_body_min == controller.body_min {
+            self.world.remove_resource::<PlayerUnstuckPending>();
+            return false;
+        }
+        self.place_frozen_player(entity, controller, free_body_min);
+        true
+    }
+
+    fn place_frozen_player(
+        &mut self,
+        entity: Entity,
+        mut controller: PlayerController,
+        body_min: Vec3,
+    ) {
+        controller.body_min = body_min;
         controller.previous_body_min = controller.body_min;
         controller.velocity = Vec3::ZERO;
         controller.frozen = true;
@@ -2124,18 +2152,8 @@ impl EcsWorld {
             return;
         }
 
-        if self.world.contains_resource::<RestoredPlayerUnstuck>() {
-            let overlapping = {
-                let mirror = voxel_engine.mirror().read();
-                body_overlaps_solid(controller.body_min, |voxel| {
-                    mirror.voxel_get(voxel).is_some_and(|sample| sample.solid)
-                })
-            };
-            if overlapping {
-                self.lift_player(entity, controller);
-                return;
-            }
-            self.world.remove_resource::<RestoredPlayerUnstuck>();
+        if self.release_buried_player(entity, controller, &voxel_engine.mirror().read()) {
+            return;
         }
 
         if controller.frozen {
@@ -2244,13 +2262,23 @@ impl EcsWorld {
 }
 
 fn body_overlaps_solid(body_min: Vec3, mut is_solid: impl FnMut([i32; 3]) -> bool) -> bool {
-    let inset = Vec3::splat(RESTORED_BODY_OVERLAP_INSET);
+    let inset = Vec3::splat(BURIED_BODY_OVERLAP_INSET);
     let first = (body_min + inset).floor().as_ivec3();
     let last = (body_min + Vec3::from_array(PLAYER_SIZE) - inset)
         .floor()
         .as_ivec3();
     (first.x..=last.x)
         .any(|x| (first.y..=last.y).any(|y| (first.z..=last.z).any(|z| is_solid([x, y, z]))))
+}
+
+fn raise_out_of_solid(mut body_min: Vec3, mut is_solid: impl FnMut([i32; 3]) -> bool) -> Vec3 {
+    for _ in 0..BURIED_BODY_MAX_LIFT_PER_STEP {
+        if !body_overlaps_solid(body_min, &mut is_solid) {
+            break;
+        }
+        body_min.y = body_min.y.floor() + 1.0;
+    }
+    body_min
 }
 
 fn on_spawn_mob_action(
@@ -2359,6 +2387,7 @@ fn on_mouse_button_action(
 
 fn on_teleport_action(
     event: On<TeleportAction>,
+    mut commands: bevy_ecs::prelude::Commands,
     mut players: Query<
         (
             &mut PlayerController,
@@ -2389,6 +2418,7 @@ fn on_teleport_action(
     previous_transform.position = event.position;
     camera_rig.camera.position = event.position;
     camera_rig.camera.target = camera_rig.camera.position + camera_rig.camera.direction;
+    commands.insert_resource(PlayerUnstuckPending);
 }
 
 fn on_look_at_action(
@@ -2791,7 +2821,7 @@ fn publish_structure_voxel_message(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use crate::events::{KeyPayload, MouseMovePayload, Vec3fPayload, Vec3iPayload};
 
@@ -3208,6 +3238,97 @@ mod tests {
         assert!(body_overlaps_solid(Vec3::new(0.2, 9.0, 0.2), floor));
         let ceiling = |voxel: [i32; 3]| voxel == [0, 11, 0];
         assert!(body_overlaps_solid(Vec3::new(0.2, 10.0, 0.2), ceiling));
+    }
+
+    #[test]
+    fn buried_body_rises_to_the_first_gap_that_fits() {
+        let ground_with_gaps = |voxel: [i32; 3]| voxel[1] < 20 && ![8, 12, 13].contains(&voxel[1]);
+        let raised = raise_out_of_solid(Vec3::new(0.2, 5.4, 0.2), ground_with_gaps);
+        assert_eq!(raised, Vec3::new(0.2, 12.0, 0.2));
+        let free = Vec3::new(0.2, 20.5, 0.2);
+        assert_eq!(raise_out_of_solid(free, ground_with_gaps), free);
+    }
+
+    fn mirror_with_rock_below(ground_y: i32) -> MirrorManager {
+        let mut mirror = MirrorManager::new(8, 2);
+        for chunk_y in 0..3 {
+            let page_index = mirror.acquire_page([0, chunk_y, 0]).unwrap();
+            mirror.fill_empty(page_index, &[false, true]);
+            let solid_layers = (ground_y - chunk_y * 32).clamp(0, 32) as u32;
+            let column = ((1u64 << solid_layers) - 1) as u32;
+            mirror.pool[page_index].solid.fill(column);
+        }
+        mirror
+    }
+
+    fn release_steps_after_teleport(ecs: &mut EcsWorld, mirror: &MirrorManager, eye: Vec3) -> u32 {
+        let entity = ecs.player_entity.unwrap();
+        ecs.world.trigger(TeleportAction { position: eye });
+        ecs.world.flush();
+        let mut steps = 0;
+        loop {
+            let controller = *ecs.world.get::<PlayerController>(entity).unwrap();
+            if !ecs.release_buried_player(entity, controller, mirror) {
+                return steps;
+            }
+            steps += 1;
+            assert!(steps < 10, "o jogador nao saiu da rocha");
+        }
+    }
+
+    #[test]
+    fn teleport_into_rock_places_the_player_on_the_ground() {
+        let mut ecs = EcsWorld::new();
+        let entity = spawn_test_player(&mut ecs, Vec3::new(4.5, 90.0, 4.5));
+        let mirror = mirror_with_rock_below(70);
+
+        let steps = release_steps_after_teleport(&mut ecs, &mirror, Vec3::new(4.5, 12.0, 4.5));
+        assert_eq!(steps, 2);
+        let controller = *ecs.world.get::<PlayerController>(entity).unwrap();
+        assert_eq!(controller.body_min.y, 70.0);
+        assert_eq!(controller.previous_body_min, controller.body_min);
+        let eye_y = ecs.world.get::<Transform>(entity).unwrap().position.y;
+        assert!((eye_y - 70.0 - PLAYER_EYE_HEIGHT).abs() < 1e-4);
+        assert!(!ecs.world.contains_resource::<PlayerUnstuckPending>());
+    }
+
+    #[test]
+    fn teleport_into_open_space_keeps_the_requested_position() {
+        let mut ecs = EcsWorld::new();
+        let entity = spawn_test_player(&mut ecs, Vec3::new(4.5, 90.0, 4.5));
+        let mirror = mirror_with_rock_below(70);
+        let eye = Vec3::new(4.5, 80.0, 4.5);
+
+        assert_eq!(release_steps_after_teleport(&mut ecs, &mirror, eye), 0);
+        assert_eq!(ecs.world.get::<Transform>(entity).unwrap().position, eye);
+        assert!(!ecs.world.contains_resource::<PlayerUnstuckPending>());
+    }
+
+    #[test]
+    fn benchmark_replay_teleports_stay_above_the_ground() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pack_path = root.join("bin/game.vpack");
+        if !pack_path.exists() {
+            return;
+        }
+        let assets = VoxelAssets::load(&pack_path).expect("game.vpack");
+        let mut lookup = crate::biome_lookup::BiomeLookup::from_assets(&assets, None);
+        let replay = std::fs::read_to_string(
+            root.join(".agents/skills/vox-performance-analysis/resources/benchmark_replay.jsonl"),
+        )
+        .expect("benchmark_replay.jsonl");
+        let mut buried = Vec::new();
+        for line in replay.lines().filter(|line| line.contains("TeleportTo")) {
+            let event: serde_json::Value = serde_json::from_str(line).unwrap();
+            let position: [f32; 3] = serde_json::from_value(event["position"].clone()).unwrap();
+            let column = lookup
+                .column_info(position[0].floor() as i32, position[2].floor() as i32)
+                .expect("coluna");
+            if position[1] - PLAYER_EYE_HEIGHT < column.height as f32 + 1.0 {
+                buried.push((position, column.height));
+            }
+        }
+        assert!(buried.is_empty(), "teleportes dentro da rocha: {buried:?}");
     }
 }
 

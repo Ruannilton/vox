@@ -61,7 +61,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-94 | **Colisão lenta com o jogador preso na rocha** | Dentro de rocha sólida, cada passo do controlador do jogador custa de 1 a 10 ms na thread principal, contra cerca de 0,01 ms no chão. Aparece em teleporte para dentro do terreno. Ideia: tirar o jogador da rocha, como já acontece ao carregar um save (`RestoredPlayerUnstuck`) |
 
 ### Feature
 
