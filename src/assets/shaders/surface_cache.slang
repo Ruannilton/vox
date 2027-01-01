@@ -7,6 +7,8 @@ static const uint SC_WF_FLAG_TEMPLATE_COLOR = 1u << 29u;
 static const uint SC_WF_FLAG_EMITTER_RAY    = 1u << 29u;
 static const uint SC_FLAG_GLOBAL_RESET      = 1u << 0u;
 static const uint SC_NEE_CANDIDATES         = 8u;
+static const uint SC_REFRESH_INTERVAL       = 16u;
+static const uint SC_REFRESH_MAX_SAMPLES    = 4u;
 
 void sc_zero_tile_luxels(SurfaceCacheGlobals* sc, uint pool_slot, bool is_1x1) {
     SurfaceCacheLuxel empty_luxel;
@@ -155,6 +157,43 @@ uint sc_insert_or_touch(
     uint published;
     InterlockedExchange(table[target_slot].key_hi, key_hi, published);
     return target_slot;
+}
+
+bool sc_reserve_offscreen_update(SurfaceCacheGlobals* sc) {
+    uint offscreen_cap = sc.params_0.w >> 16u;
+    uint previous_updates;
+    InterlockedAdd(sc_counters(sc)[SC_COUNTER_OFFSCREEN], 1u, previous_updates);
+    return previous_updates < offscreen_cap;
+}
+
+uint sc_limit_history(uint stats_meta, uint max_samples) {
+    uint sample_count = min((stats_meta >> 16u) & 0xFFu, max_samples);
+    return (stats_meta & 0xFF00FFFFu) | (sample_count << 16u);
+}
+
+void sc_refresh_stale_tile(SurfaceCacheGlobals* sc, uint slot, uint current_frame) {
+    SurfaceCacheHashEntry* table = sc_hash_table(sc);
+    uint last_used_frame = table[slot].last_used_frame;
+    uint refresh_age = SC_REFRESH_INTERVAL + pcg_hash(slot) % SC_REFRESH_INTERVAL;
+    if (current_frame - last_used_frame <= refresh_age || !sc_reserve_offscreen_update(sc)) return;
+
+    uint previous_frame;
+    InterlockedCompareExchange(table[slot].last_used_frame, last_used_frame, current_frame, previous_frame);
+    if (previous_frame != last_used_frame) return;
+
+    SurfaceCacheTileHeader hdr = sc_tile_headers(sc)[slot];
+    sc_tile_headers(sc)[slot].last_used_frame = current_frame;
+    uint pool_slot = hdr.pool_slot_and_priority & 0xFFFFFu;
+    if ((hdr.meta & SC_TILE_FLAG_LOD_1X1) != 0u) {
+        uint stats_meta = sc_luxels_1x1(sc)[pool_slot].stats_meta;
+        sc_luxels_1x1(sc)[pool_slot].stats_meta = sc_limit_history(stats_meta, SC_REFRESH_MAX_SAMPLES);
+        return;
+    }
+    uint base_idx = pool_slot * SURFACE_CACHE_LUXELS_PER_4X4;
+    for (uint i = 0u; i < SURFACE_CACHE_LUXELS_PER_4X4; i++) {
+        uint stats_meta = sc_luxels_4x4(sc)[base_idx + i].stats_meta;
+        sc_luxels_4x4(sc)[base_idx + i].stats_meta = sc_limit_history(stats_meta, SC_REFRESH_MAX_SAMPLES);
+    }
 }
 
 float sc_luminance(float3 color) {
@@ -546,17 +585,14 @@ void sc_wf_hit_shade(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         uint hit_face = sc_face_index_from_normal(hit_normal);
         int3 hit_voxel = int3(floor(hit_point - hit_normal * 0.01));
         float2 hit_uv = sc_face_uv(hit_point, hit_voxel, hit_face);
-        float4 cached = sc_sample_face(sc, hit_voxel, hit_face, hit_uv, true);
+        uint cached_slot = sc_find_tile(sc, hit_voxel, hit_face);
+        float4 cached = sc_sample_tile(sc, cached_slot, hit_voxel, hit_face, hit_uv, true);
         if (cached.a > 0.0) {
             float3 bounce_albedo = min(hit_albedo, float3(max_albedo)) * (1.0 - metallic);
             immediate_radiance += bounce_albedo * cached.rgb;
-        } else {
-            uint offscreen_cap = sc.params_0.w >> 16u;
-            uint prev_alloc;
-            InterlockedAdd(sc_counters(sc)[SC_COUNTER_OFFSCREEN], 1u, prev_alloc);
-            if (prev_alloc < offscreen_cap) {
-                sc_insert_or_touch(sc, hit_voxel, hit_face, block_id, true, false, true, current_frame);
-            }
+            sc_refresh_stale_tile(sc, cached_slot, current_frame);
+        } else if (sc_reserve_offscreen_update(sc)) {
+            sc_insert_or_touch(sc, hit_voxel, hit_face, block_id, true, false, true, current_frame);
         }
 
         float3 nee_contrib = float3(0.0);
