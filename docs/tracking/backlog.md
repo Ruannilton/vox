@@ -58,7 +58,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-90 | ~~`extract_tracy_data.py` falha com `-nan(ind)`~~ | Resolvido em `profiling-suite` (`PRF-02`): `parse_finite_float` trata `nan`/`inf` como zero |
 
 ### Otimização
 
@@ -71,7 +70,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-17 | **Hot-reload de assets e mods em runtime** | Recarregar `.vmod`/`.vpack`, texturas, rigs/mobs e módulos WASM sem reiniciar a engine |
-| BLK-123 | **Aviso ao fechar o Mod Studio** | A janela fecha sem perguntar quando há alterações não salvas (visto em 2026-12-31) |
 | BLK-66 | **Instalador e distribuição do launcher** | Entregar launcher, jogo, `slangc` e ferramentas do Mod Studio a jogadores sem o repositório |
 | BLK-67 | **Baixar e atualizar mods pela internet** | Origem de mods, verificação e atualização dentro do launcher |
 | BLK-70 | **Erros estruturados do `vox-pack`** | Trocar o texto de `stderr` por um formato que aponte mod e arquivo |
