@@ -302,7 +302,7 @@ ChunkPage (RAM)                      memcpy (+ heights) → MATERIALIZED → rep
 
 O export (Seção 3.3) é condicionado à bolha de simulação — chunks fora dela não pagam nem a escrita densa nem a banda de PCIe. Na materialização, as edições retidas em `pending` são reaplicadas antes de a página abrir para leitura — a mesma semântica de pendências que o E1 já usa para chunks em geração.
 
-**Retry e descarte (implementado):** ring cheio ou tarefa já reivindicada → `mirror_service_retries` (todo frame) acopla slot a tarefa pendente ou agenda tarefa `export_only` (fila separada `pending_export_tasks`; worker: 1 por lote, **SEM pack** — repackar apagaria edições do packed). `mirror_forget_chunk` (evicção da bolha/unload) desacopla ring de tarefas pendentes e cancela exports pendentes; exports **EM VOO** são liberados só pelo handler de conclusão — anti-ABA por coord+geração, mesma disciplina do B1 (**nunca liberar slot de ring em voo**).
+**Retry e descarte (implementado):** ring cheio ou tarefa já reivindicada → `mirror_service_retries` (todo frame) acopla slot a tarefa pendente ou agenda tarefa `export_only` (fila separada `pending_export_tasks`; worker: até `chunks_per_batch` por lote, alternando com a geração quando as duas filas têm tarefas, **SEM pack** — repackar apagaria edições do packed). A evicção da bolha (`mirror_update_bubble`) tira da fila os exports de páginas esquecidas (`discard_unwanted_exports`) e nunca esquece os 26 vizinhos do chunk da câmera, que a física pode pedir mesmo com `simulation = 1`; exports **EM VOO** são liberados só pelo handler de conclusão — anti-ABA por coord+geração, mesma disciplina do B1 (**nunca liberar slot de ring em voo**).
 
 **Reconciliação de rejeições:** o mirror aplica otimisticamente; se o ring de resultados do E1 reportar a edição como rejeitada (chunk somente-leitura), a página reverte por replay do journal sem aquela edição. **Decisões descartadas:** leitura direta do device-local via Resizable BAR (latência de PCIe no hot path) e dual-execution do worldgen na CPU (exigiria determinismo bit-exato de float entre CPU e GPU).
 
@@ -321,7 +321,7 @@ O export (Seção 3.3) é condicionado à bolha de simulação — chunks fora d
 | Orçamento mesh shader | 256 vértices / 192 triângulos por grupo — garantido por subdivisão |
 | Lote do worker | até `chunks_per_batch` chunks (16) por vkQueueSubmit2 (1 claim = 1 lote = 1 timeline) |
 | Flush de edição | 100 ms; tetos 4.096 edições / 256 chunks / 1.024 por chunk |
-| ChunkPage (mirror) | ~70,1 KiB (VS-13; era ~68,1), y-major + heightmap 2 KiB z-contíguo, pool derivado: `mirror_pages = ⌈|esfera(simulation)| × 1,5⌉` (773 nos defaults, ~53 MiB) |
+| ChunkPage (mirror) | ~70,1 KiB (VS-13; era ~68,1), y-major + heightmap 2 KiB z-contíguo, pool derivado: `mirror_pages = ⌈max(|esfera(simulation)|, 27) × 1,5⌉` (773 nos defaults, ~53 MiB) |
 | Ring de mirror | `mirror_ring_slots = max(64, 2^⌈lg scratch⌉)` slots × 64 KiB host-visible (binding 16); ring de heightmap paralelo × 2 KiB (binding 20, VS-13) |
 | PushConstants | 92 B (com edit_job_offset e visible_chunk_capacity — VS-08) |
 | BlockDefinition | 48 B std430 |

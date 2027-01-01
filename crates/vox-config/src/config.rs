@@ -90,6 +90,7 @@ const SURFACE_CACHE_PERSISTENT_ESTIMATE_BYTES: u64 = 26_738_688;
 
 const MIRROR_PAGE_FACTOR_NUMERATOR: u64 = 3;
 const MIRROR_PAGE_FACTOR_DENOMINATOR: u64 = 2;
+const MIRROR_MIN_SIMULATED_CHUNKS: u64 = 27;
 const CONFIG_BUDGET_MARGIN_NUMERATOR: u64 = 9;
 const CONFIG_BUDGET_MARGIN_DENOMINATOR: u64 = 10;
 const TEXTURE_ANISOTROPY_MIN: u32 = 1;
@@ -2289,8 +2290,9 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
     }
 
     let work_items = (visible * BRICKS_PER_CHUNK).min(WORK_ITEM_CAPACITY_LIMIT);
+    let mirrored = simulation.max(MIRROR_MIN_SIMULATED_CHUNKS);
     let pages =
-        (simulation * MIRROR_PAGE_FACTOR_NUMERATOR).div_ceil(MIRROR_PAGE_FACTOR_DENOMINATOR);
+        (mirrored * MIRROR_PAGE_FACTOR_NUMERATOR).div_ceil(MIRROR_PAGE_FACTOR_DENOMINATOR);
     let ring = next_power_of_two(scratch).max(64);
 
     configuration.visible_capacity = visible as u32;
@@ -3008,6 +3010,12 @@ mod tests {
         let prof_cfg = Config::load(Some(&prof_ini)).expect("vox_profiling.ini deve carregar");
         assert!(prof_cfg.visible_capacity > 0);
         assert!(prof_cfg.provisioned_device_bytes > 0);
+    }
+
+    #[test]
+    fn mirror_pool_holds_every_neighbour_of_the_camera_chunk() {
+        let nearest = Config::parse_from_str("[streaming]\nsimulation=1\n", "nearest").unwrap();
+        assert!(u64::from(nearest.mirror_pages) >= MIRROR_MIN_SIMULATED_CHUNKS);
     }
 
     #[test]
