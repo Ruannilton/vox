@@ -53,6 +53,7 @@ pub mod simulation_scheduler;
 pub mod slang_linker;
 pub mod spatial_index;
 pub mod stateful_voxel;
+pub(crate) mod structure_overlap;
 pub(crate) mod structure_roads;
 pub(crate) mod structure_terrain_fit;
 pub(crate) mod structure_wfc;
