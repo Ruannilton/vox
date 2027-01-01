@@ -1,4 +1,5 @@
 import common;
+import lighting;
 import lib.wind;
 import lib.pbr;
 import lib.distance_fog;
@@ -25,6 +26,8 @@ static const float FLUID_MAX_SURFACE_ALPHA = 0.95;
 static const float FLUID_SHALLOW_TINT_SCALE = 1.3;
 static const float FLUID_SKY_REFLECTION_SCALE = 0.35;
 static const float FLUID_DEEP_TINT_SCALE = 0.6;
+static const float FLUID_LIGHT_RAY_BIAS = 0.02;
+static const float FLUID_MINIMUM_ENCLOSURE = 0.01;
 static const float3 FLUID_FOAM_COLOR = float3(0.45, 0.88, 0.96);
 
 static const float FLUID_FULL_CELL_HEIGHT = 0.88;
@@ -863,6 +866,17 @@ void build_macro_fluid_mesh(
     }
 }
 
+float3 fluid_enclosed_light(float3 world_position, float3 normal, float enclosure) {
+    if (enclosure <= FLUID_MINIMUM_ENCLOSURE) return float3(0.0);
+    bool entity_shadows = (light_globals.counts.z & RENDER_FLAG_ENTITY_SHADOWS) != 0u;
+    return enclosure * evaluate_direct_grid_lights(
+        world_position,
+        normal,
+        world_position + normal * FLUID_LIGHT_RAY_BIAS,
+        int3(2147483647, 2147483647, 2147483647),
+        entity_shadows);
+}
+
 [shader("fragment")]
 WboitOutput shade_fluid(FluidVertex input) {
     WboitOutput output;
@@ -911,8 +925,10 @@ WboitOutput shade_fluid(FluidVertex input) {
     float ggx = a2 / max(3.14159265 * denom * denom, 1e-5);
     bool is_lit = (light_globals.counts.z & RENDER_FLAG_LIT) != 0u;
     float sky_exposure = sky_exposure_at_surface(input.world_position, normal);
-    float3 sun_light = light_globals.sun_color.rgb * cloud_shadow(input.world_position);
-    float3 sky_reflect = light_globals.sky_tint.rgb * pbr_sky_environment_reflection(
+    float sky_factor = sky_exposure_ambient_factor(sky_exposure);
+    float3 sun_light = light_globals.sun_color.rgb
+        * (cloud_shadow(input.world_position) * sky_exposure_untraced_sun(sky_exposure));
+    float3 sky_reflect = (light_globals.sky_tint.rgb * sky_factor) * pbr_sky_environment_reflection(
         reflect(-view_dir, normal),
         sun_dir,
         light_globals.sun_color.rgb,
@@ -924,7 +940,9 @@ WboitOutput shade_fluid(FluidVertex input) {
         light_globals.sky_zenith.rgb,
         normal.y * 0.5 + 0.5);
     float3 water_lit = is_lit
-        ? base_color * (sky_ambient * 0.85 + sun_light * (0.60 * ndotl))
+        ? base_color * (sky_ambient * (0.85 * sky_factor)
+            + sun_light * (0.60 * ndotl)
+            + fluid_enclosed_light(input.world_position, normal, 1.0 - sky_factor))
         : base_color;
     float3 color = lerp(water_lit, sky_reflect, fresnel * FLUID_SKY_REFLECTION_SCALE)
         + sun_light * (ggx * fresnel * ndotl * 0.25)

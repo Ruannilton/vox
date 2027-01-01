@@ -14,7 +14,6 @@ Salas e cavernas sem abertura ficam escuras em todos os níveis com luz (`BLK-64
 
 ### Não escopo
 
-- Reflexo do céu na água dentro de cavernas.
 - Cor da luz que atravessa vidro ou água.
 - Terreno além do volume, que continua com exposição total.
 
