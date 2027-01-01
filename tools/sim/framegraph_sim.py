@@ -419,7 +419,7 @@ def build_vox_engine_dag(
     coarse_work_queue = fg.import_resource("coarse_work_queue", ResourceKind.BUFFER)
     heavy_queue_state = fg.import_resource("heavy_queue_state", ResourceKind.BUFFER)
     heavy_queue_items = fg.import_resource("heavy_queue_items", ResourceKind.BUFFER)
-    heavy_readback = fg.import_resource("heavy_queue_readback", ResourceKind.BUFFER)
+    usage_readback = fg.import_resource("queue_usage_readback", ResourceKind.BUFFER)
     entity_light_readback = fg.import_resource("entity_light_state_readback", ResourceKind.BUFFER)
     hiz_pyramid = fg.import_resource("hiz_pyramid", ResourceKind.IMAGE, initial_layout=ImageLayout.SHADER_READ_ONLY_OPTIMAL)
     history_a = fg.import_resource("rt_history_a", ResourceKind.IMAGE, initial_layout=ImageLayout.GENERAL)
@@ -540,9 +540,9 @@ def build_vox_engine_dag(
         gbuffer2 = fg.write(p_gb, gbuffer2, ResourceUsage.COLOR_ATTACHMENT_WRITE)
 
         if visible_count > 0:
-            p_hrb = fg.add_pass("heavy_queue_readback", has_side_effects=True)
+            p_hrb = fg.add_pass("queue_usage_readback", has_side_effects=True)
             fg.read(p_hrb, heavy_queue_state, ResourceUsage.TRANSFER_SRC)
-            heavy_readback = fg.write(p_hrb, heavy_readback, ResourceUsage.TRANSFER_DST)
+            usage_readback = fg.write(p_hrb, usage_readback, ResourceUsage.TRANSFER_DST)
 
         p_lc = fg.add_pass("light_collect_emitters", queue=QueueType.ASYNC_COMPUTE)
         fg.read(p_lc, chunk_pool, ResourceUsage.COMPUTE_READ)
@@ -665,7 +665,7 @@ def run_tests():
     check("cenario_4_mundo_vazio_ui_clear", active_empty == ["ui_overlay", "present_transition"] and fg_empty.passes[0].resolved_ui_load_op == LoadOp.CLEAR, f"active={active_empty}")
 
     active_full_set = set(active_names)
-    check("cenario_5_side_effects_preservados", {"apply_voxel_edits", "hiz_build_p2", "heavy_queue_readback", "entity_light_readback"}.issubset(active_full_set))
+    check("cenario_5_side_effects_preservados", {"apply_voxel_edits", "hiz_build_p2", "queue_usage_readback", "entity_light_readback"}.issubset(active_full_set))
 
     fg_cycle = FrameGraph()
     res_a = fg_cycle.create_resource("a", ResourceKind.BUFFER, 64)

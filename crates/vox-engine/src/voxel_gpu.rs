@@ -12,6 +12,7 @@ use crate::slang_linker::WorldgenEntryPoint;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_gpu_pipelines::{create_composite_pipeline, init_pipelines_and_descriptors};
 use crate::voxel_gpu_uploads::upload_initial_assets;
+use crate::voxel_queue_usage::QueueUsageReadback;
 use crate::voxel_types::{
     BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BlockDefinition,
     CHUNK_EMITTER_MASK_WORDS_PER_SLOT, CHUNK_SIZE, CHUNK_VOXEL_COUNT, COARSE_BATCHES_IN_FLIGHT,
@@ -26,9 +27,9 @@ use crate::voxel_types::{
     MAX_MOB_VISIBLE_MESHLETS, MeshTemplate, MobArchetypeGpu,
     MobGpuTable, MobMeshletHeader, MobPartFrameDesc, MobProxyInstance, MobRenderInstance,
     MobShadowDisc, MobTextureDesc, MobVertex, MobVisibleMeshletItem, BoneTransform,
-    NEIGHBOR_SLOT_INVALID, OCCUPANCY_WORDS_PER_CHUNK, RtGlobals, SPECIAL_RECORDS_PER_CHUNK,
-    SparseTemplateDescriptor, SpecialVoxelRecord, StampChunkJob, TargetHighlightUbo,
-    TemplateMeshlet, VisibleChunk, VisibleCoarseChunk, WORK_QUEUE_STATE_WORDS,
+    NEIGHBOR_SLOT_INVALID, OCCUPANCY_WORDS_PER_CHUNK, RtGlobals,
+    SparseTemplateDescriptor, StampChunkJob, TargetHighlightUbo, TemplateMeshlet,
+    VisibleChunk, VisibleCoarseChunk, WORK_QUEUE_STATE_WORDS,
 };
 use crate::voxel_underground_gpu::UndergroundGpu;
 use crate::voxel_vegetation_gpu::{VegetationGpu, create_vegetation_gpu};
@@ -77,7 +78,6 @@ pub struct VoxelGpu {
     pub occupancy_pool: GpuBuffer,
     pub material_plane_pool: GpuBuffer,
     pub chunk_headers: GpuBuffer,
-    pub special_voxel_records: GpuBuffer,
     pub block_registry: GpuBuffer,
     pub visible_chunks: GpuBuffer,
     pub mesh_templates: GpuBuffer,
@@ -89,7 +89,7 @@ pub struct VoxelGpu {
     pub template_meshlets: GpuBuffer,
     pub heavy_queue_state: GpuBuffer,
     pub heavy_queue_items: GpuBuffer,
-    pub heavy_queue_readback: GpuBuffer,
+    pub queue_usage: QueueUsageReadback,
     pub work_queue: GpuBuffer,
     pub edit_jobs: GpuBuffer,
     pub voxel_edits: GpuBuffer,
@@ -193,6 +193,7 @@ pub struct VoxelGpu {
     pub worldgen_probe_pipeline: vk::Pipeline,
     pub packing_pipeline: vk::Pipeline,
     pub stamp_pipeline: vk::Pipeline,
+    pub export_mirror_pipeline: vk::Pipeline,
     pub edit_pipeline: vk::Pipeline,
     pub build_work_queue_pipeline: vk::Pipeline,
     pub finalize_work_queue_pipeline: vk::Pipeline,
@@ -304,13 +305,6 @@ impl VoxelGpu {
             (config.resident_slots as u64) * (size_of::<ChunkHeader>() as u64),
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
         )?;
-        let special_voxel_records = GpuBuffer::create(
-            gpu,
-            (config.resident_slots as u64)
-                * (SPECIAL_RECORDS_PER_CHUNK as u64)
-                * (size_of::<SpecialVoxelRecord>() as u64),
-            vk::BufferUsageFlags::STORAGE_BUFFER,
-        )?;
         let block_registry = GpuBuffer::create(
             gpu,
             ((assets.registry.len() as u64) * (size_of::<BlockDefinition>() as u64)).max(16),
@@ -379,13 +373,7 @@ impl VoxelGpu {
                 * (size_of::<HeavyWorkItem>() as u64),
             vk::BufferUsageFlags::STORAGE_BUFFER,
         )?;
-        let heavy_queue_readback = GpuBuffer::create_host_sequential(
-            gpu,
-            (config.frames_in_flight as u64)
-                * (WORK_QUEUE_STATE_WORDS as u64)
-                * (size_of::<u32>() as u64),
-            vk::BufferUsageFlags::TRANSFER_DST,
-        )?;
+        let queue_usage = QueueUsageReadback::create(gpu, config.frames_in_flight)?;
         let work_queue = GpuBuffer::create(
             gpu,
             (config.frames_in_flight as u64)
@@ -799,7 +787,6 @@ impl VoxelGpu {
             occupancy_pool,
             material_plane_pool,
             chunk_headers,
-            special_voxel_records,
             block_registry,
             visible_chunks,
             mesh_templates,
@@ -811,7 +798,7 @@ impl VoxelGpu {
             template_meshlets,
             heavy_queue_state,
             heavy_queue_items,
-            heavy_queue_readback,
+            queue_usage,
             work_queue,
             edit_jobs,
             voxel_edits,
@@ -932,6 +919,7 @@ impl VoxelGpu {
             worldgen_probe_pipeline: vk::Pipeline::null(),
             packing_pipeline: vk::Pipeline::null(),
             stamp_pipeline: vk::Pipeline::null(),
+            export_mirror_pipeline: vk::Pipeline::null(),
             edit_pipeline: vk::Pipeline::null(),
             build_work_queue_pipeline: vk::Pipeline::null(),
             finalize_work_queue_pipeline: vk::Pipeline::null(),
@@ -1007,7 +995,6 @@ impl VoxelGpu {
                 occupancy_pool,
                 material_plane_pool,
                 chunk_headers,
-                special_voxel_records,
                 chunk_emitter_masks,
                 chunk_result_flags,
             );
@@ -1028,7 +1015,6 @@ impl VoxelGpu {
                 template_meshlets,
                 heavy_queue_state,
                 heavy_queue_items,
-                heavy_queue_readback,
                 work_queue,
                 edit_jobs,
                 voxel_edits,
@@ -1100,7 +1086,6 @@ impl VoxelGpu {
         self.occupancy_pool.destroy(gpu);
         self.material_plane_pool.destroy(gpu);
         self.chunk_headers.destroy(gpu);
-        self.special_voxel_records.destroy(gpu);
         self.visible_chunks.destroy(gpu);
         self.work_queue.destroy(gpu);
         self.chunk_result_flags.destroy(gpu);
@@ -1139,13 +1124,6 @@ impl VoxelGpu {
             gpu,
             (config.resident_slots as u64) * (size_of::<ChunkHeader>() as u64),
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
-        )?;
-        self.special_voxel_records = GpuBuffer::create(
-            gpu,
-            (config.resident_slots as u64)
-                * (SPECIAL_RECORDS_PER_CHUNK as u64)
-                * (size_of::<SpecialVoxelRecord>() as u64),
-            vk::BufferUsageFlags::STORAGE_BUFFER,
         )?;
         self.visible_chunks = GpuBuffer::create_host_sequential(
             gpu,
@@ -1296,7 +1274,6 @@ impl VoxelGpu {
                 occupancy_pool,
                 material_plane_pool,
                 chunk_headers,
-                special_voxel_records,
                 chunk_emitter_masks,
                 chunk_result_flags,
             );
@@ -1426,6 +1403,7 @@ impl VoxelGpu {
                 &mut self.build_work_queue_pipeline,
                 &mut self.edit_pipeline,
                 &mut self.stamp_pipeline,
+                &mut self.export_mirror_pipeline,
                 &mut self.packing_pipeline,
                 &mut self.worldgen_probe_pipeline,
                 &mut self.generation_pipeline,
@@ -1565,7 +1543,7 @@ impl VoxelGpu {
         self.voxel_edits.destroy(gpu);
         self.edit_jobs.destroy(gpu);
         self.work_queue.destroy(gpu);
-        self.heavy_queue_readback.destroy(gpu);
+        self.queue_usage.destroy(gpu);
         self.heavy_queue_items.destroy(gpu);
         self.heavy_queue_state.destroy(gpu);
         self.template_meshlets.destroy(gpu);
@@ -1577,7 +1555,6 @@ impl VoxelGpu {
         self.mesh_templates.destroy(gpu);
         self.visible_chunks.destroy(gpu);
         self.block_registry.destroy(gpu);
-        self.special_voxel_records.destroy(gpu);
         self.chunk_headers.destroy(gpu);
         self.material_plane_pool.destroy(gpu);
         self.occupancy_pool.destroy(gpu);

@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-12-29
+ultima_atualizacao: 2027-01-01
 ---
 
 # Backlog consolidado
@@ -10,12 +10,6 @@ ultima_atualizacao: 2026-12-29
 Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daqui quando viram diretório de feature em `docs/especificacoes/<slug>/` (com `plan.md` e `tasks.md`).
 
 ## Render e Shading
-
-### Correção
-
-| ID | Item | Notas |
-| --- | --- | --- |
-| BLK-89 | **Linha fina na água vista do alto** | No lago `(1728, 576)` aparece uma linha branca de 1 pixel e pontos alinhados; conferir se é a emenda entre a malha distante e a dos chunks simulados |
 
 ### Otimização
 
@@ -35,7 +29,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-95 | **Chunks sem gerar por causa das exportações do mirror** | Em `voxel_worker.rs`, as exportações passam na frente da geração; a 51 mil blocos da origem, 9 chunks ficaram em `generating`, com e sem mundo salvo. Só visto na nuvem, com placa simulada; conferir no PC |
+| BLK-125 | **Margem do lago sem água ao chegar** | No PC, uns 18 s depois de chegar ao lago, a água da margem às vezes ainda não carregou e a borda fica em degraus de 32 blocos; visto ao conferir a BLK-89, causa não investigada |
 
 ### Otimização
 
@@ -57,20 +51,17 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-90 | ~~`extract_tracy_data.py` falha com `-nan(ind)`~~ | Resolvido em `profiling-suite` (`PRF-02`): `parse_finite_float` trata `nan`/`inf` como zero |
 
 ### Otimização
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-94 | **Colisão lenta com o jogador preso na rocha** | Dentro de rocha sólida, cada passo do controlador do jogador custa de 1 a 10 ms na thread principal, contra cerca de 0,01 ms no chão. Aparece em teleporte para dentro do terreno. Ideia: tirar o jogador da rocha, como já acontece ao carregar um save (`RestoredPlayerUnstuck`) |
 
 ### Feature
 
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-17 | **Hot-reload de assets e mods em runtime** | Recarregar `.vmod`/`.vpack`, texturas, rigs/mobs e módulos WASM sem reiniciar a engine |
-| BLK-123 | **Aviso ao fechar o Mod Studio** | A janela fecha sem perguntar quando há alterações não salvas (visto em 2026-12-31) |
 | BLK-66 | **Instalador e distribuição do launcher** | Entregar launcher, jogo, `slangc` e ferramentas do Mod Studio a jogadores sem o repositório |
 | BLK-67 | **Baixar e atualizar mods pela internet** | Origem de mods, verificação e atualização dentro do launcher |
 | BLK-70 | **Erros estruturados do `vox-pack`** | Trocar o texto de `stderr` por um formato que aponte mod e arquivo |
@@ -82,7 +73,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-92 | **Resto de luz no Surface Cache ao apagar a tocha** | Em sala fechada, apagar a tocha do jogador deixa um brilho avermelhado fraco (4 de 255) que não some; investigar faces fora da tela, lidas pelos raios sem serem recalculadas |
 | BLK-93 | **Ajustes finos de luz em ambientes fechados** | `gi_quality = reduced` ainda mostra granulação fina e pontos claros em alguns tijolos; a água em cavernas ainda reflete o céu |
 
 ### Feature
@@ -96,7 +86,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Instanciar corpos `rapier3d` dinâmicos e render para sub-estruturas desconectadas retornadas por `MultiblockRegistry::find_disconnected_bfs6` |
 | BLK-60 | **Queda d'água entre patamares de rio** | Desenhar a água caindo de um patamar para o outro nos rios em encosta |
 | BLK-115 | **Animais selvagens que se aproximam de quem anda devagar** | Parte que faltou da interação INT-12 do [core-living-world](../especificacoes/core-living-world/plan.md): hoje só os domésticos chegam perto |
-| BLK-116 | **Estruturas pequenas que podem se sobrepor** | Duas estruturas comuns em células vizinhas de 16 blocos podem ocupar o mesmo lugar |
 | BLK-117 | **Texturas do `core` de origem não confirmada** | Refazer as listadas em [texturas-do-core](../obsidian/texturas-do-core.md) antes de distribuir o jogo |
 | BLK-118 | **Subir por escadas de mão e cipós** | A engine não tem escalada; as casas na árvore usam degraus |
 

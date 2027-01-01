@@ -275,7 +275,7 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
     uint occupancy_base = chunk.storage_slot_index * OCCUPANCY_WORDS_PER_CHUNK;
     uint queue_base = work_queue_base_words();
     uint* rejected_bricks = hiz_rejected_full_bricks_ptr();
-    uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
+    uint max_bricks = work_item_capacity();
     uint step_count = BRICKS_PER_CHUNK / 128u;
 
     for (uint step = 0u; step < step_count; step++) {
@@ -317,7 +317,7 @@ void finalize_work_queue() {
     uint queue_base = work_queue_base_words();
     uint* rejected_chunks_ptr = hiz_rejected_full_chunks_ptr();
     uint* rejected_bricks_ptr = hiz_rejected_full_bricks_ptr();
-    uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
+    uint max_bricks = work_item_capacity();
 
     uint phase1_count = min(work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], max_bricks);
     work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD]     = phase1_count;
@@ -359,7 +359,7 @@ void build_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : SV
     float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
     uint occupancy_base = chunk.storage_slot_index * OCCUPANCY_WORDS_PER_CHUNK;
     uint queue_base = work_queue_base_words();
-    uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
+    uint max_bricks = work_item_capacity();
     uint step_count = BRICKS_PER_CHUNK / 128u;
 
     for (uint step = 0u; step < step_count; step++) {
@@ -390,7 +390,7 @@ void build_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : SV
 [numthreads(64, 1, 1)]
 void build_work_queue_p2_bricks(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
     uint rejected_index = group_id.x * 64u + local_id.x;
-    uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
+    uint max_bricks = work_item_capacity();
     uint* rejected_bricks = hiz_rejected_full_bricks_ptr();
     uint rejected_count = min(rejected_bricks[0u], max_bricks);
     if (rejected_index >= rejected_count) {
@@ -441,7 +441,7 @@ void build_work_queue_p2_bricks(uint3 group_id : SV_GroupID, uint3 local_id : SV
 void finalize_work_queue_p2() {
     uint queue_base = work_queue_base_words();
     uint* rejected_bricks = hiz_rejected_full_bricks_ptr();
-    uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
+    uint max_bricks = work_item_capacity();
 
     uint total_count = min(work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], max_bricks);
     uint phase1_count = rejected_bricks[5u];

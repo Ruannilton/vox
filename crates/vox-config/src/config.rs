@@ -13,6 +13,9 @@ pub const MAX_FRAMES_IN_FLIGHT: u32 = 4;
 pub const MAX_LIGHT_JOBS_PER_FLUSH: u32 = 1024;
 pub const BRICKS_PER_CHUNK: u64 = 1024;
 pub const WORK_QUEUE_STATE_WORDS: u32 = 8;
+pub const WORK_ITEM_CAPACITY_LIMIT: u64 = 1 << 20;
+pub const COARSE_WORK_ITEM_CAPACITY_LIMIT: u64 = 1 << 19;
+pub const HIZ_REJECTED_STATE_WORDS: u64 = 8;
 pub const COARSE_REGIONS_PER_CHUNK: u64 = 64;
 pub const COARSE_WORK_QUEUE_STATE_WORDS: u32 = 8;
 pub const CLOUD_HEIGHT_DEFAULT: u32 = 288;
@@ -87,6 +90,7 @@ const SURFACE_CACHE_PERSISTENT_ESTIMATE_BYTES: u64 = 26_738_688;
 
 const MIRROR_PAGE_FACTOR_NUMERATOR: u64 = 3;
 const MIRROR_PAGE_FACTOR_DENOMINATOR: u64 = 2;
+const MIRROR_MIN_SIMULATED_CHUNKS: u64 = 27;
 const CONFIG_BUDGET_MARGIN_NUMERATOR: u64 = 9;
 const CONFIG_BUDGET_MARGIN_DENOMINATOR: u64 = 10;
 const TEXTURE_ANISOTROPY_MIN: u32 = 1;
@@ -581,6 +585,7 @@ pub struct Config {
     pub work_queue_slot_words: u32,
     pub coarse_visible_capacity: u32,
     pub coarse_resident_slots: u32,
+    pub coarse_work_item_capacity: u32,
     pub coarse_work_queue_slot_words: u32,
     pub provisioned_device_bytes: u64,
     pub pack_path: String,
@@ -788,6 +793,7 @@ impl Default for Config {
             work_queue_slot_words: 0,
             coarse_visible_capacity: 0,
             coarse_resident_slots: 0,
+            coarse_work_item_capacity: 0,
             coarse_work_queue_slot_words: 0,
             provisioned_device_bytes: 0,
             pack_path: ASSETS_DEFAULT_PACK_PATH.to_owned(),
@@ -2283,9 +2289,10 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         )));
     }
 
-    let work_items = visible * BRICKS_PER_CHUNK;
+    let work_items = (visible * BRICKS_PER_CHUNK).min(WORK_ITEM_CAPACITY_LIMIT);
+    let mirrored = simulation.max(MIRROR_MIN_SIMULATED_CHUNKS);
     let pages =
-        (simulation * MIRROR_PAGE_FACTOR_NUMERATOR).div_ceil(MIRROR_PAGE_FACTOR_DENOMINATOR);
+        (mirrored * MIRROR_PAGE_FACTOR_NUMERATOR).div_ceil(MIRROR_PAGE_FACTOR_DENOMINATOR);
     let ring = next_power_of_two(scratch).max(64);
 
     configuration.visible_capacity = visible as u32;
@@ -2306,19 +2313,25 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
             configuration.lod_radius_coarse, coarse_visible
         )));
     }
-    let coarse_items = coarse_visible * COARSE_REGIONS_PER_CHUNK;
+    let coarse_items =
+        (coarse_visible * COARSE_REGIONS_PER_CHUNK).min(COARSE_WORK_ITEM_CAPACITY_LIMIT);
     configuration.coarse_visible_capacity = coarse_visible as u32;
     configuration.coarse_resident_slots = coarse_resident as u32;
+    configuration.coarse_work_item_capacity = coarse_items as u32;
     configuration.coarse_work_queue_slot_words =
-        COARSE_WORK_QUEUE_STATE_WORDS + coarse_items as u32;
+        COARSE_WORK_QUEUE_STATE_WORDS + configuration.coarse_work_item_capacity;
 
     let frames = configuration.frames_in_flight as u64;
     let scratch_bytes = scratch * 32768 * 4;
-    let full_pool_bytes = resident * (3170 * 4 + 8192 * 4 + 2064 + 256 * 12 + 33 * 4);
+    let full_pool_bytes = resident * (3170 * 4 + 8192 * 4 + 2064 + 33 * 4);
     let work_queue_bytes = frames * (configuration.work_queue_slot_words as u64) * 4;
     let heavy_queue_bytes = frames * 131072 * 12;
     let coarse_pool_bytes = coarse_resident * (16 * 4 + 512 * 2 + 16);
     let coarse_queue_bytes = frames * (configuration.coarse_work_queue_slot_words as u64) * 4;
+    let rejected_queue_bytes = frames
+        * (6 * HIZ_REJECTED_STATE_WORDS * 4
+            + (2 * visible + coarse_visible + work_items + coarse_items) * 4
+            + 131072 * 12);
     let legacy_light_bytes = if configuration.legacy_block_light {
         light_resident * 32768 * 2
     } else {
@@ -2384,6 +2397,7 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         + heavy_queue_bytes
         + coarse_pool_bytes
         + coarse_queue_bytes
+        + rejected_queue_bytes
         + legacy_light_bytes
         + entity_light_bytes
         + surface_cache_bytes
@@ -2987,7 +3001,7 @@ mod tests {
         assert!(cfg.provisioned_device_bytes > 0);
         assert_eq!(
             cfg.work_item_capacity as u64,
-            cfg.visible_capacity as u64 * 1024
+            (cfg.visible_capacity as u64 * 1024).min(WORK_ITEM_CAPACITY_LIMIT)
         );
 
         let prof_ini = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2996,6 +3010,30 @@ mod tests {
         let prof_cfg = Config::load(Some(&prof_ini)).expect("vox_profiling.ini deve carregar");
         assert!(prof_cfg.visible_capacity > 0);
         assert!(prof_cfg.provisioned_device_bytes > 0);
+    }
+
+    #[test]
+    fn mirror_pool_holds_every_neighbour_of_the_camera_chunk() {
+        let nearest = Config::parse_from_str("[streaming]\nsimulation=1\n", "nearest").unwrap();
+        assert!(u64::from(nearest.mirror_pages) >= MIRROR_MIN_SIMULATED_CHUNKS);
+    }
+
+    #[test]
+    fn work_queues_stop_growing_at_the_capacity_limit() {
+        let far = Config::parse_from_str(
+            "[streaming]\nvision=24\ngeneration=24\nunload=25\n[lod]\nradius_full=14\nradius_coarse=24\n",
+            "far",
+        )
+        .unwrap();
+        assert_eq!(far.work_item_capacity as u64, WORK_ITEM_CAPACITY_LIMIT);
+        assert_eq!(
+            far.coarse_work_item_capacity as u64,
+            COARSE_WORK_ITEM_CAPACITY_LIMIT
+        );
+        assert_eq!(
+            far.work_queue_slot_words,
+            WORK_QUEUE_STATE_WORDS + far.work_item_capacity
+        );
     }
 
     #[test]

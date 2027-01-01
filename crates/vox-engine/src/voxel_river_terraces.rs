@@ -40,7 +40,7 @@ pub(crate) fn terrace_river_beds_with_jobs(
     tiles: &[Arc<HydroTile>],
     sea_level: i32,
     sample_height: impl Fn(i32, i32) -> i32 + Sync,
-    job_system: Option<&JobSystem>,
+    job_system: Option<(&JobSystem, JobPriority)>,
 ) -> Vec<Arc<HydroTile>> {
     let _zone = vox_tracy::zone_span("river_terraces");
     let Some(mut grid) = RiverGrid::from_tiles(tiles) else {
@@ -148,7 +148,7 @@ impl RiverGrid {
         &self,
         sea_level: i32,
         sample_height: &(impl Fn(i32, i32) -> i32 + Sync),
-        job_system: Option<&JobSystem>,
+        job_system: Option<(&JobSystem, JobPriority)>,
     ) -> Vec<i32> {
         let mut is_needed = vec![false; self.samples.len()];
         for index in (0..self.samples.len()).filter(|&index| self.is_river(index)) {
@@ -161,13 +161,11 @@ impl RiverGrid {
             .filter(|&index| is_needed[index])
             .collect();
         let mut lowest_ground = vec![i32::MAX; self.samples.len()];
-        if let Some(job_system) = job_system {
-            let measured = job_system.parallel_map(
-                JobPriority::Background,
-                &needed,
-                TERRACE_GROUND_BATCH_SIZE,
-                |&index| (index, self.lowest_ground(index, sample_height)),
-            );
+        if let Some((job_system, priority)) = job_system {
+            let measured =
+                job_system.parallel_map(priority, &needed, TERRACE_GROUND_BATCH_SIZE, |&index| {
+                    (index, self.lowest_ground(index, sample_height))
+                });
             for (index, ground) in measured {
                 lowest_ground[index] = ground;
             }

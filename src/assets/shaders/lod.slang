@@ -196,7 +196,7 @@ void build_coarse_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_Gr
     }
 
     uint queue_base = push_constants.edit_job_offset;
-    uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
+    uint capacity_items = coarse_work_item_capacity();
 
     uint region = local_id.x;
     int3 region_base = int3(int(region & 3u), int(region >> 4u), int((region >> 2u) & 3u)) * COARSE_REGION_SIZE;
@@ -227,7 +227,7 @@ void build_coarse_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_Gr
 [numthreads(1, 1, 1)]
 void finalize_coarse_work_queue() {
     uint queue_base = push_constants.edit_job_offset;
-    uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
+    uint capacity_items = coarse_work_item_capacity();
     uint phase1_count = min(coarse_work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], capacity_items);
     coarse_work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD]     = phase1_count;
     coarse_work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 1] = 1u;
@@ -273,7 +273,7 @@ void build_coarse_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_
         !aabb_occluded_by_hiz(region_min, region_max, push_constants.view_projection_matrix);
 
     uint queue_base = push_constants.edit_job_offset;
-    uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
+    uint capacity_items = coarse_work_item_capacity();
     coarse_append_surviving_regions(visible_index, region, emit_region, queue_base, capacity_items);
 }
 
@@ -281,7 +281,7 @@ void build_coarse_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_
 [numthreads(64, 1, 1)]
 void build_coarse_work_queue_p2_regions(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
     uint* rejected_regions_ptr = hiz_rejected_coarse_regions_ptr();
-    uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
+    uint capacity_items = coarse_work_item_capacity();
     uint rejected_regions = min(rejected_regions_ptr[0u], capacity_items);
     uint item_index = group_id.x * 64u + local_id.x;
     if (item_index >= rejected_regions) return;
@@ -309,7 +309,7 @@ void build_coarse_work_queue_p2_regions(uint3 group_id : SV_GroupID, uint3 local
 [numthreads(1, 1, 1)]
 void finalize_coarse_work_queue_p2() {
     uint queue_base = push_constants.edit_job_offset;
-    uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
+    uint capacity_items = coarse_work_item_capacity();
     uint total_count = min(coarse_work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], capacity_items);
 
     uint phase1_count = hiz_rejected_coarse_regions_ptr()[5u];

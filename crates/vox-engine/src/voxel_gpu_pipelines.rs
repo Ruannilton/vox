@@ -74,6 +74,8 @@ pub(crate) fn init_pipelines_and_descriptors(
         create_compute_pipeline(gpu, voxel_gpu.shader_module, c"pack_chunk")?;
     voxel_gpu.stamp_pipeline =
         create_compute_pipeline(gpu, voxel_gpu.shader_module, c"stamp_chunk_voxels")?;
+    voxel_gpu.export_mirror_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.shader_module, c"export_mirror")?;
     voxel_gpu.edit_pipeline = create_compute_pipeline(gpu, voxel_gpu.edit_shader_module, c"main")?;
 
     voxel_gpu.build_work_queue_pipeline =
@@ -1034,7 +1036,6 @@ pub(crate) fn update_descriptor_set(gpu: &GpuContext, config: &Config, voxel_gpu
     binding_buffers[2] = voxel_gpu.occupancy_pool.handle;
     binding_buffers[3] = voxel_gpu.material_plane_pool.handle;
     binding_buffers[4] = voxel_gpu.chunk_headers.handle;
-    binding_buffers[5] = voxel_gpu.special_voxel_records.handle;
     binding_buffers[6] = voxel_gpu.visible_chunks.handle;
     binding_buffers[7] = voxel_gpu.block_registry.handle;
     binding_buffers[10] = voxel_gpu.mesh_templates.handle;

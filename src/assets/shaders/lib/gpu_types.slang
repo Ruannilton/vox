@@ -17,12 +17,6 @@ struct ChunkHeader {
     uint refcount[PALETTE_SIZE_MAXIMUM];
 };
 
-struct SpecialVoxelRecord {
-    uint voxel_index;
-    uint shape_and_orientation;
-    uint block_identifier;
-};
-
 struct SparseVoxelHeader {
     uint grid_dimension;
     uint source_size_x;

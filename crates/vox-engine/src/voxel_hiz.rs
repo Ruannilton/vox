@@ -5,12 +5,11 @@ use ash::vk;
 use glam::Mat4;
 use vox_framegraph::push_descriptors;
 
-use crate::config::{BRICKS_PER_CHUNK, Config};
+use crate::config::Config;
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_gpu_pipelines::load_shader_module;
 use crate::voxel_types::{
-    COARSE_REGIONS_PER_CHUNK, HEAVY_QUEUE_CAPACITY, HIZ_REJECTED_STATE_WORDS, HeavyWorkItem,
-    HiZGlobals, HiZPushConstants,
+    HEAVY_QUEUE_CAPACITY, HIZ_REJECTED_STATE_WORDS, HeavyWorkItem, HiZGlobals, HiZPushConstants,
 };
 use crate::vulkan::{GpuBuffer, GpuContext, GpuImage, submit_one_time_graphics};
 
@@ -61,8 +60,7 @@ impl HiZRejectedFrameBuffers {
         )?;
         let full_bricks = GpuBuffer::create(
             gpu,
-            ((HIZ_REJECTED_STATE_WORDS as u64)
-                + (config.visible_capacity as u64) * BRICKS_PER_CHUNK)
+            ((HIZ_REJECTED_STATE_WORDS as u64) + (config.work_item_capacity as u64))
                 * (size_of::<u32>() as u64),
             usage,
         )?;
@@ -74,8 +72,7 @@ impl HiZRejectedFrameBuffers {
         )?;
         let coarse_regions = GpuBuffer::create(
             gpu,
-            ((HIZ_REJECTED_STATE_WORDS as u64)
-                + (config.coarse_visible_capacity as u64) * (COARSE_REGIONS_PER_CHUNK as u64))
+            ((HIZ_REJECTED_STATE_WORDS as u64) + (config.coarse_work_item_capacity as u64))
                 * (size_of::<u32>() as u64),
             usage,
         )?;

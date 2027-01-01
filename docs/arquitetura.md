@@ -88,7 +88,7 @@ Quando a GPU recebe o lote, ela opera em duas fases via Compute Shaders, transfo
                                                    Fases do pack:
                                                    A  ocupação do brick + presença de blocos + custo geométrico pior-caso (Caminho B)
                                                    B1/B2  coarse cells + scan de prefixo (popcount) → ranking da paleta sem busca linear
-                                                   B3  paleta no header — INVARIANTE: slot 0 = AR; overflow → SpecialVoxelRecord
+                                                   B3  paleta no header — INVARIANTE: slot 0 = AR; overflow → flag + contador
                                                    C  planos de material (índice = rank + 1) + bits de subdivisão por brick
 ```
 
@@ -97,7 +97,7 @@ Quando a GPU recebe o lote, ela opera em duas fases via Compute Shaders, transfo
 **Correção B3 — pack completo:** o pack shader era um esboço; agora implementa quatro fases reais. A paleta é montada por ranking de prefixo popcount — cada voxel descobre seu índice em O(1), sem busca linear. Duas invariantes:
 
 - **O slot 0 da paleta é sempre AR.** Sem isso, voxels de ar decodificariam como o primeiro bloco sólido e o mesh shader desenharia geometria no céu. Capacidade efetiva: 255 tipos + AR.
-- **Overflow vira dado, não corrupção:** chunks com mais de 255 tipos recebem a flag `CHUNK_FLAG_PALETTE_OVERFLOW` e preservam os excedentes como SpecialVoxelRecords (degradam para ar na renderização — seguro por construção).
+- **Overflow vira dado, não corrupção:** chunks com mais de 255 tipos recebem a flag `CHUNK_FLAG_PALETTE_OVERFLOW` e contam os excedentes em `special_voxel_count` (degradam para ar na renderização — seguro por construção).
 
 **Caminho B — custo geométrico por brick:** como cada voxel pode ter uma malha customizada, o pack também soma o custo pior-caso de geometria de cada brick e grava 2 bits de subdivisão por brick na região de ocupação (Etapa 4).
 
@@ -375,7 +375,7 @@ A vegetação é um detalhe aplicado depois do terreno. A GPU marca, em paralelo
 
 ## Água em Todo o Mundo (`water-streaming`)
 
-- **Dono**: a thread `vox-hydrology` calcula rios, lagos e mar em blocos de 2048 × 2048 colunas, do mais próximo ao mais distante da câmera, e publica retratos imutáveis com uma revisão. Primeiro sai o relevo escavado, depois a água assentada.
+- **Dono**: jobs do `JobSystem` calculam rios, lagos e mar em blocos de 2048 × 2048 colunas, do mais próximo ao mais distante da câmera, e publicam retratos imutáveis com uma revisão. O relevo escavado e a água assentada correm em vagas separadas, e o relevo tem prioridade.
 - **Blocos independentes**: rios e lagos terminam em margem na divisa, então um bloco nunca depende do vizinho.
 - **GPU**: uma tabela circular de regiões aponta para os dados. A `voxel_worker` invalida a posição, espera a timeline gráfica e só então regrava.
 - **Simulação**: a thread de fluidos só mexe em regiões assentadas. Água parada longe do jogador devolve a página densa quando elas ficam escassas, e plantas colocadas em água parada só registram o sólido, sem ocupar página.

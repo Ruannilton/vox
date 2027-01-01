@@ -805,6 +805,8 @@ def t2_fa4_04_zero_stamp_job_count_and_invalid_mirror_slot_contract() -> tuple[b
         "OpDecorate %stamp_jobs Binding 46",
         "OpDecorate %stamp_edits Binding 47",
         "OpDecorate %temporary_dense_chunks Binding 0",
+        "OpEntryPoint GLCompute %export_mirror",
+        "OpExecutionMode %export_mirror LocalSize 64 1 1",
         "OpDecorate %mirror_export_ring Binding 16",
     ):
         if req not in spv_text:
@@ -818,12 +820,17 @@ def t2_fa4_04_zero_stamp_job_count_and_invalid_mirror_slot_contract() -> tuple[b
         "OpUGreaterThanEqual",
         "OpBranchConditional",
         "%temporary_dense_chunks",
-        "OpSGreaterThanEqual",
-        "%mirror_export_ring",
     ):
         if fn_req not in fn_body:
             return False, f"stamp_chunk_voxels OpFunction missing '{fn_req}'"
-    return True, "stamp_chunk_voxels SPIR-V entry point, bindings 46/47/0/16, and bounds guards verified"
+
+    ok_export, export_body = _extract_spirv_function_body(spv_text, "export_mirror")
+    if not ok_export:
+        return False, export_body
+    for fn_req in ("OpSLessThan", "OpBranchConditional", "%temporary_dense_chunks", "%mirror_export_ring"):
+        if fn_req not in export_body:
+            return False, f"export_mirror OpFunction missing '{fn_req}'"
+    return True, "stamp_chunk_voxels and export_mirror SPIR-V entry points, bindings 46/47/0/16, and bounds guards verified"
 
 
 def t2_fa4_05_lod_stamp_cells_bounds_and_empty_flag_contract() -> tuple[bool, str]:

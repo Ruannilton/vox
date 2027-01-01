@@ -47,7 +47,6 @@ Estes são os 21 bindings do descriptor set (o que um descriptor set é: a "toma
 | `occupancy_pool` | 2 | Bitmask de ocupação por slot residente (`config.resident_slots × OCCUPANCY_WORDS_PER_CHUNK`). O **pack** escreve; builder e mesh shader leem. `TRANSFER_SRC/DST` — fonte de readback de debug e exportação. |
 | `material_plane_pool` | 3 | Planos de bits de paleta por slot (`MATERIAL_WORDS_PER_CHUNK` words). O **pack** escreve a codificação packed; o mesh shader decodifica. |
 | `chunk_headers` | 4 | Um `ChunkHeader` por slot (paleta, `plane_count`, flags). O **pack** escreve; todos os estágios seguintes leem. |
-| `special_voxel_records` | 5 | Registros de voxels especiais por slot (`SPECIAL_RECORDS_PER_CHUNK`). O **pack** escreve; consumidores de voxels especiais leem. |
 | `block_registry` | 6 | 256 `BlockDefinition` (template de mesh, faces de albedo, flags). Preenchido **uma vez no init** (por `upload_asset_registry` ou `upload_block_registry`). `TRANSFER_DST`. |
 | `visible_chunks` (host-mapped) | 7 | Lista de chunks visíveis por frame em voo (`NUM_FRAMES_IN_FLIGHT × config.visible_capacity`). A **CPU** monta o frame no publish; o builder da fila de trabalho consome. |
 | `mesh_templates` | 10 | 256 `MeshTemplate` (offsets de vértices/triângulos/UVs, `worst_case_tris`, flags). Preenchido **no init**; lido pelo mesh shader todo frame. |
@@ -58,7 +57,7 @@ Estes são os 21 bindings do descriptor set (o que um descriptor set é: a "toma
 | `edit_jobs` (host-mapped) | 13 | `EditChunkJob` por flush (`NUM_FRAMES_IN_FLIGHT × MAX_EDIT_JOBS_PER_FLUSH`). A **CPU** grava no flush da worker; o compute de edição consome. |
 | `voxel_edits` (host-mapped) | 14 | Edições voxel a voxel (`MAX_EDITS_PER_FLUSH` por frame). A **CPU** grava no flush; o compute de edição consome. |
 | `edit_results` (host-mapped) | 15 | Feedback por edição. O compute de edição escreve; a **CPU lê o resultado 2 frames depois**. `HOST_ACCESS_RANDOM`. |
-| `mirror_export_ring` (host-mapped) | 16 | Ring de exportação denso u16 (`config.mirror_ring_slots × 32768`). O compute de geração escreve (a escrita **é** o readback — a ponte GPU→RAM de [[visao-geral]]); a worker lê para atualizar o mirror. 1 claim = 1 slot; só o handler de conclusão libera (regra 4). |
+| `mirror_export_ring` (host-mapped) | 16 | Ring de exportação denso u16 (`config.mirror_ring_slots × 32768`). O passe `export_mirror` escreve (a escrita **é** o readback — a ponte GPU→RAM de [[visao-geral]]); a worker lê para atualizar o mirror. 1 claim = 1 slot; só o handler de conclusão libera (regra 4). |
 | `mirror_heightmap_ring` (host-mapped) | 20 | Ring paralelo de heightmaps u16 (1.024 por slot, 2 KiB); **mesmo índice de slot** do ring denso (VS-13). Mesmo protocolo de quem escreve/lê acima. |
 | `chunk_result_flags` (host-mapped) | 18 | Flags de resultado do pack por slot residente (VS-10). O pack escreve; a **CPU lê após a timeline do lote** (B1). `HOST_ACCESS_RANDOM`. |
 | `target_highlight_ubo` (host-mapped) | 21 | UBO dinâmico do realce de alvo (VS-20). `NUM_FRAMES_IN_FLIGHT` slots com stride `target_highlight_alignment` (≥ `minUniformBufferOffsetAlignment`); a CPU grava o alvo a cada frame, e o offset do slot vem do bind por frame. |
@@ -219,7 +218,7 @@ Ao final do init, `telemetry_name_object` ([[ref-physics-tracing|telemetry.odin]
 - **Buffers**: `scratch_dense`, `occupancy_pool`, `material_plane_pool`, `chunk_headers`, `visible_chunks`, `work_queue`, `edit_jobs`, `voxel_edits`, `edit_results`, `mirror_export_ring`, `mirror_heightmap_ring`, `chunk_result_flags`, `template_uvs`, `target_highlight_ubo`.
 - **Pipelines**: `pipeline_generate`, `pipeline_pack`, `pipeline_apply_voxel_edits`, `pipeline_build_work_queue`, `pipeline_finalize_work_queue`, `pipeline_mesh_draw`.
 
-Note que `generation_jobs`, `mesh_templates`, `template_vertices`, `template_triangles`, `block_registry`, `special_voxel_records`, `voxel_edits` (parcial) e `dummy_buffer` **não** recebem nome — ao adicionar um buffer novo, siga a lista acima ou a estenda conscientemente.
+Note que `generation_jobs`, `mesh_templates`, `template_vertices`, `template_triangles`, `block_registry`, `voxel_edits` (parcial) e `dummy_buffer` **não** recebem nome — ao adicionar um buffer novo, siga a lista acima ou a estenda conscientemente.
 
 ---
 

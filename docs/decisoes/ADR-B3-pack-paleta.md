@@ -24,13 +24,13 @@ O pack precisa transformar o scratch denso em ocupação, coarse, paleta e plano
 
 O pack executa quatro fases: ocupação/presença/custo; coarse e prefixo; paleta; planos e subdivisão. O índice no plano é `rank + 1`, mantendo o slot 0 sempre como AR.
 
-A capacidade efetiva é 255 tipos sólidos mais AR. Excedentes recebem `CHUNK_FLAG_PALETTE_OVERFLOW` e `SpecialVoxelRecord`; chunks em overflow são somente-leitura para edição.
+A capacidade efetiva é 255 tipos sólidos mais AR. Excedentes recebem `CHUNK_FLAG_PALETTE_OVERFLOW` e contam em `special_voxel_count`; chunks em overflow são somente-leitura para edição.
 
 ## Consequências
 
 - AR nunca pode ser reciclado, inclusive pela edição E1.
 - Refcounts e crescimento de planos devem preservar a decodificação dos voxels existentes.
-- O caminho de leitura de `SpecialVoxelRecord` permanece backlog separado.
+- O buffer `special_voxel_records` foi removido em `streaming-hitch-and-vram`: nada o lia e ele custava 3 KiB por slot residente.
 - Integração ocorre em [[VS-01-streaming-generate-pack|VS-01]] e [[VS-03-edicao-e1|VS-03]].
 
 ## Rastreabilidade

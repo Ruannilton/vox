@@ -144,8 +144,14 @@ impl GpuContext {
             })
         };
         let debug_utils_supported = has_instance_extension(ash::ext::debug_utils::NAME);
-        let validation_features_supported =
-            has_instance_extension(ash::ext::validation_features::NAME);
+        let synchronization_validation_supported = validation_enabled
+            && unsafe {
+                entry.enumerate_instance_extension_properties(Some(VALIDATION_LAYER_NAME))?
+            }
+            .iter()
+            .any(|ext| {
+                cstr_from_vulkan_name(&ext.extension_name) == ash::ext::validation_features::NAME
+            });
 
         let mut instance_extensions =
             ash_window::enumerate_required_extensions(display_handle.as_raw())?.to_vec();
@@ -154,8 +160,13 @@ impl GpuContext {
         } else {
             warn!("VK_EXT_debug_utils ausente; mensagens de validacao detalhadas desativadas");
         }
-        if validation_enabled && validation_features_supported {
+        if synchronization_validation_supported {
             instance_extensions.push(ash::ext::validation_features::NAME.as_ptr());
+            info!("Validacao de sincronizacao ativa");
+        } else if validation_enabled {
+            warn!(
+                "VK_EXT_validation_features ausente na camada de validacao; validacao de sincronizacao desligada"
+            );
         }
 
         let application_info = vk::ApplicationInfo::default()
@@ -186,7 +197,7 @@ impl GpuContext {
         if debug_utils_supported {
             instance_create_info = instance_create_info.push_next(&mut debug_messenger_info);
         }
-        if validation_enabled && validation_features_supported {
+        if synchronization_validation_supported {
             instance_create_info = instance_create_info.push_next(&mut validation_features);
         }
 

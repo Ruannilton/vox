@@ -178,6 +178,7 @@ CHUNK_SIZE = 32
 CHUNK_VOXEL_COUNT = 32 ** 3
 BRICK_SIZE = (4, 2, 4)
 BRICKS_PER_CHUNK = 1024
+WORK_ITEM_CAPACITY_LIMIT = 1 << 20
 VOXELS_PER_BRICK = 32
 MESH_VERTEX_MAXIMUM = 256
 MESH_TRIANGLE_MAXIMUM = 192
@@ -210,7 +211,7 @@ VISIBLE_CAPACITY_MIN = sphere_count(2)            # 33
 VISIBLE_CAPACITY_DEFAULT = sphere_count(8)        # 2109
 VISIBLE_CAPACITY_MAX = sphere_count(9)            # 3053
 MAXIMUM_VISIBLE_CHUNKS = VISIBLE_CAPACITY_DEFAULT # nome legado dos checks
-WORK_ITEM_CAPACITY = MAXIMUM_VISIBLE_CHUNKS * BRICKS_PER_CHUNK
+WORK_ITEM_CAPACITY = min(VISIBLE_CAPACITY_DEFAULT * BRICKS_PER_CHUNK, WORK_ITEM_CAPACITY_LIMIT)
 WORK_QUEUE_SLOT_WORDS = WORK_QUEUE_STATE_WORDS + WORK_ITEM_CAPACITY
 BRICKS_PER_CHUNK_AXIS = (8, 16, 8)
 CHUNK_FLAG_EMPTY = 1
@@ -595,7 +596,7 @@ def unpack_work_item(item):
 def work_queue_base_words(visible_chunk_offset, visible_capacity=MAXIMUM_VISIBLE_CHUNKS):
     """Derivacao do slot do ring (2 frames) — espelha common.slang (VS-08:
     a capacidade vem do push constant visible_chunk_capacity)."""
-    slot_words = WORK_QUEUE_STATE_WORDS + visible_capacity * BRICKS_PER_CHUNK
+    slot_words = WORK_QUEUE_STATE_WORDS + work_item_capacity(visible_capacity)
     return (visible_chunk_offset // visible_capacity) * slot_words
 
 
@@ -609,6 +610,10 @@ def brick_aabb(origin, brick_idx):
     return lo, tuple(lo[i] + float(BRICK_SIZE[i]) for i in range(3))
 
 
+def work_item_capacity(visible_capacity):
+    return min(visible_capacity * BRICKS_PER_CHUNK, WORK_ITEM_CAPACITY_LIMIT)
+
+
 def build_work_queue(chunks, visible_slots, frustum_planes=None,
                      visible_capacity=MAXIMUM_VISIBLE_CHUNKS, registry=None):
     """Espelha o builder: 1 workgroup por chunk visivel; append atomico global
@@ -616,7 +621,7 @@ def build_work_queue(chunks, visible_slots, frustum_planes=None,
     Com frustum_planes (VS-06): early-out de chunk e culling por brick na
     mesma ordem do shader (vazio -> frustum -> oclusao).
     Retorna (items, total, overflow)."""
-    work_item_capacity = visible_capacity * BRICKS_PER_CHUNK
+    item_capacity = work_item_capacity(visible_capacity)
     items = []
     total = 0
     overflow = False
@@ -645,7 +650,7 @@ def build_work_queue(chunks, visible_slots, frustum_planes=None,
             subdivision = chunk["subdivisions"][brick_idx]
             for part in range(1 << subdivision):
                 total += 1
-                if len(items) < work_item_capacity:
+                if len(items) < item_capacity:
                     items.append(pack_work_item(visible_index, brick_idx, part, subdivision))
                 else:
                     overflow = True
@@ -654,7 +659,7 @@ def build_work_queue(chunks, visible_slots, frustum_planes=None,
 
 def finalize_work_queue(append_count, visible_capacity=MAXIMUM_VISIBLE_CHUNKS):
     """Espelha finalize_work_queue: x do draw indireto = min(count, capacidade)."""
-    return min(append_count, visible_capacity * BRICKS_PER_CHUNK), 1, 1
+    return min(append_count, work_item_capacity(visible_capacity)), 1, 1
 
 
 # --- mesh shader (build_brick_mesh, somente contagens) ---
@@ -759,7 +764,8 @@ def scenario_selection():
 
     # capacidade derivada cobre o pior caso dos templates atuais: visiveis x
     # 1024 bricks (cubos/plantas nunca subdividem)
-    check("capacidade global = visiveis x bricks", WORK_ITEM_CAPACITY == VISIBLE_CAPACITY_DEFAULT * 1024)
+    check("capacidade global = min(visiveis x bricks, teto)",
+          WORK_ITEM_CAPACITY == min(VISIBLE_CAPACITY_DEFAULT * 1024, 1 << 20))
     # um chunk pesado isolado (1024 bricks x 4 partes) cabe com folga na fila
     check("chunk pesado isolado cabe na fila", 1024 * 4 <= WORK_ITEM_CAPACITY)
 
@@ -1334,18 +1340,18 @@ def scenario_config():
 
     # ring da fila e offsets de slot para mín/default/máx capacidade
     for cap in (VISIBLE_CAPACITY_MIN, VISIBLE_CAPACITY_DEFAULT, VISIBLE_CAPACITY_MAX):
-        slot_words = WORK_QUEUE_STATE_WORDS + cap * BRICKS_PER_CHUNK
+        slot_words = WORK_QUEUE_STATE_WORDS + work_item_capacity(cap)
         check(f"cap {cap}: base do frame 0 = 0", work_queue_base_words(0, cap) == 0)
         check(f"cap {cap}: base do frame 1 = slot inteiro",
               work_queue_base_words(cap, cap) == slot_words)
         check(f"cap {cap}: base do frame 2 = 2 slots",
               work_queue_base_words(2 * cap, cap) == 2 * slot_words)
         check(f"cap {cap}: slot = estado + capacidade",
-              slot_words == WORK_QUEUE_STATE_WORDS + cap * BRICKS_PER_CHUNK)
+              slot_words == WORK_QUEUE_STATE_WORDS + work_item_capacity(cap))
         check(f"cap {cap}: finalize sem overflow",
               finalize_work_queue(123, cap) == (123, 1, 1))
         check(f"cap {cap}: finalize clampa na capacidade",
-              finalize_work_queue(cap * 1024 + 999, cap) == (cap * 1024, 1, 1))
+              finalize_work_queue(cap * 1024 + 999, cap) == (min(cap * 1024, 1 << 20), 1, 1))
 
     # overflow espelhando o builder para a capacidade mínima (33 visíveis)
     registry = {3: BlockDef(3)}  # template pesado: 1024 bricks x 4 partes
@@ -1428,9 +1434,9 @@ def scenario_config():
     # capacidades representativas: default / vision 10 / máxima (REQ-SIM-06)
     for cap, label in ((2109, "default (vision 8)"), (4169, "vision 10"),
                        (65535, "máxima (vision 25)")):
-        slot_words = WORK_QUEUE_STATE_WORDS + cap * BRICKS_PER_CHUNK
-        check(f"cap {label}: finalize clampa em cap x 1024",
-              finalize_work_queue(cap * 1024 + 999, cap) == (cap * 1024, 1, 1))
+        slot_words = WORK_QUEUE_STATE_WORDS + work_item_capacity(cap)
+        check(f"cap {label}: finalize clampa em min(cap x 1024, teto)",
+              finalize_work_queue(cap * 1024 + 999, cap) == (min(cap * 1024, 1 << 20), 1, 1))
         check(f"cap {label}: 2 slots do ring cabem em u32",
               2 * slot_words < (1 << 32))
 

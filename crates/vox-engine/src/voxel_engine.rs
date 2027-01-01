@@ -50,6 +50,12 @@ pub const TASK_DISTANCE_BUCKET_SHIFT: u32 = 4;
 pub const OPPOSITE_NEIGHBOR_INDEX: [usize; 6] = [1, 0, 3, 2, 5, 4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BatchKind {
+    Generation,
+    MirrorExport,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChunkState {
     Generating,
     Cached,
@@ -265,6 +271,7 @@ pub struct WorkerGpuHandles {
     pub worldgen_probe_pipeline: vk::Pipeline,
     pub packing_pipeline: vk::Pipeline,
     pub stamp_pipeline: vk::Pipeline,
+    pub export_mirror_pipeline: vk::Pipeline,
     pub lod_generate_pipeline: vk::Pipeline,
     pub coarse_stamp_pipeline: vk::Pipeline,
     pub compute_command_buffers: Vec<vk::CommandBuffer>,
@@ -382,6 +389,7 @@ pub(crate) struct WorkerState {
     pub(crate) task_bucket_center: ChunkCoordinate,
     pub(crate) task_bucket_initialized: bool,
     pub(crate) pending_export_tasks: Vec<GenerationTask>,
+    pub(crate) last_batch_kind: Option<BatchKind>,
     pub(crate) pending_empty_transitions: Vec<crate::voxel_edit::SubmittedEditJobMeta>,
     pub(crate) submitted_batches: VecDeque<SubmittedBatch>,
     pub(crate) last_mirror_camera_chunk: ChunkCoordinate,
@@ -562,6 +570,7 @@ impl VoxelEngine {
             worldgen_probe_pipeline: voxel_gpu.worldgen_probe_pipeline,
             packing_pipeline: voxel_gpu.packing_pipeline,
             stamp_pipeline: voxel_gpu.stamp_pipeline,
+            export_mirror_pipeline: voxel_gpu.export_mirror_pipeline,
             lod_generate_pipeline: voxel_gpu.lod_generate_pipeline,
             coarse_stamp_pipeline: voxel_gpu.coarse_stamp_pipeline,
             compute_command_buffers: voxel_gpu.compute_command_buffers.clone(),
@@ -647,6 +656,7 @@ impl VoxelEngine {
             task_bucket_center: [0, 0, 0],
             task_bucket_initialized: false,
             pending_export_tasks: Vec::new(),
+            last_batch_kind: None,
             pending_empty_transitions: Vec::new(),
             submitted_batches: VecDeque::new(),
             last_mirror_camera_chunk: [i32::MAX, i32::MAX, i32::MAX],

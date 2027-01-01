@@ -112,9 +112,9 @@ Por fim, a pergunta "quantos slots cabem?" não tem resposta fixa no código: **
 | `visible_capacity` | \|esfera(vision)\| | o publish publica até esse teto; excedente nunca ocorre por construção |
 | `resident_slots` | ⌈\|esfera(unload)\| × 1,05⌉ | o conjunto vivo é a esfera de **unload** (CACHED incluído, histerese até lá) + o transitório de aposentadoria B1; a emenda da VS-08 absorve o backlog B5 |
 | `scratch_chunks` | `batches_in_flight × chunks_per_batch` (≤ 256) | ring de jobs/scratch dos lotes |
-| `mirror_pages` | ⌈\|esfera(simulation)\| × 1,5⌉ | folga de 50% no pool de páginas do mirror |
+| `mirror_pages` | ⌈max(\|esfera(simulation)\|, 27) × 1,5⌉ | folga de 50% no pool de páginas do mirror |
 | `mirror_ring_slots` | `max(64, 2^⌈log2(scratch)⌉)` | ring de export do mirror |
-| `work_item_capacity` | `visible_capacity × BRICKS_PER_CHUNK` | fila de trabalho do builder |
+| `work_item_capacity` | `min(visible_capacity × BRICKS_PER_CHUNK, 2²⁰)` | fila de trabalho do builder |
 
 A histerese é validada estritamente: `vision ≤ generation < unload`, `1 ≤ vision ≤ 25` (limite de formato do `visible_index` de 16 bits da VS-09), `resident_slots ≤ 65535`, `chunks_per_batch ≤ 64`, `batches_in_flight ≤ 8`. E depois do VMA vem a **validação de máquina** (REQ-CFG-04): `config_device_bytes_required` (`config.odin:156`) soma os bytes device requeridos (pools de slots, fila de trabalho, scratch, visíveis, jobs, flags) e compara com o budget da heap device-local (`GetHeapBudgets`) × 0,9. Excedeu → erro fatal sugerindo reduzir `unload` (piso `generation + 1`). Configuração impossível morre antes de janela, não em runtime.
 

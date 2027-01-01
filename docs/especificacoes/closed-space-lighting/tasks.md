@@ -7,7 +7,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-ag597d`
 - **Atualizado em**: 2026-12-27 00:45
-- **Próximo passo**: nenhum; restos no backlog (`BLK-92`, `BLK-93`)
+- **Próximo passo**: nenhum; resto no backlog (`BLK-93`)
 - **Bloqueios e achados**:
   - PC (RTX 3050, 720p), pixels que mudam mais de 8 níveis em sala fechada: HighGi de 37% para 2,7%, Ultra reduzido 1,9%, Low 0,7%. `SkyExposure` 0,13 ms em média; quadro no replay padrão de 3,92 para 4,06 ms de GPU contra a 0.1.149; VRAM +4 MiB.
   - `0 VUIDs` e `untracked_frees = 0` em Low, HighGi e Ultra reduzido. Low não foi comparado direto com a `main`, e a troca de nível com o jogo aberto não foi testada.

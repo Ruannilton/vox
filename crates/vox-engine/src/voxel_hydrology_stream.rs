@@ -19,7 +19,7 @@ const BLOCK_FIRST_REGION: i32 = -2;
 const BLOCK_COLUMNS: i32 = BLOCK_REGIONS * HYDRO_REGION_SIZE;
 const PREFETCH_COLUMNS: i32 = 256;
 const RETAIN_COLUMNS: i32 = 768;
-const SETTLE_DELAY_COLUMNS: i32 = 256;
+const HYDROLOGY_STAGE_COUNT: usize = 2;
 const GENERATED_WATER_ID: u8 = 1;
 const TILE_REVISION: u64 = 1;
 
@@ -56,6 +56,7 @@ struct HydrologyDriver {
     stream: Arc<HydrologyStream>,
     terrain: Arc<GeneratedTerrain>,
     job_system: Arc<JobSystem>,
+    window_reach: i32,
     load_reach: i32,
     retain_reach: i32,
     blocks: Mutex<HashMap<Block, BlockWater>>,
@@ -66,13 +67,13 @@ struct HydrologyDriver {
 }
 
 struct HydrologyScheduleState {
-    in_flight: bool,
+    in_flight: [bool; HYDROLOGY_STAGE_COUNT],
     stopping: bool,
 }
 
-struct HydrologyJobPanicGuard {
+struct HydrologyStageGuard {
     driver: Arc<HydrologyDriver>,
-    armed: bool,
+    stage: HydrologyStage,
 }
 
 struct BlockWater {
@@ -81,9 +82,9 @@ struct BlockWater {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BlockStep {
-    Carve(Block),
-    Settle(Block),
+enum HydrologyStage {
+    Carve,
+    Settle,
 }
 
 impl HydrologyStream {
@@ -134,6 +135,10 @@ impl HydrologyStream {
         self.notify_publish_listeners();
     }
 
+    fn camera(&self) -> Option<[i32; 2]> {
+        *self.camera_columns.lock()
+    }
+
     fn set_camera_listener(&self, listener: Option<HydrologyListener>) {
         *self.on_camera_moved.lock() = listener;
     }
@@ -167,14 +172,9 @@ impl HydrologyStream {
 }
 
 impl HydrologyJobHandle {
-    pub(crate) fn apply_scheduler_config(
-        &self,
-        config: &vox_config::SimulationSchedulerConfig,
-    ) {
+    pub(crate) fn apply_scheduler_config(&self, config: &vox_config::SimulationSchedulerConfig) {
         let delay_ms = u64::from(config.hydrology_interval_ticks.saturating_sub(1)) * 1000 / 60;
-        self.driver
-            .step_delay_ms
-            .store(delay_ms, Ordering::Relaxed);
+        self.driver.step_delay_ms.store(delay_ms, Ordering::Relaxed);
         self.driver.settlement_rows_per_band.store(
             config.hydrology_settlement_rows_per_band.max(4) as usize,
             Ordering::Relaxed,
@@ -186,7 +186,7 @@ impl HydrologyJobHandle {
         self.driver.stream.set_camera_listener(None);
         let mut schedule = self.driver.schedule.lock();
         schedule.stopping = true;
-        while schedule.in_flight {
+        while schedule.in_flight.contains(&true) {
             self.driver.idle_condvar.wait(&mut schedule);
         }
     }
@@ -198,14 +198,60 @@ impl Drop for HydrologyJobHandle {
     }
 }
 
-impl Drop for HydrologyJobPanicGuard {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
+impl HydrologyStage {
+    const ALL: [Self; HYDROLOGY_STAGE_COUNT] = [Self::Carve, Self::Settle];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Carve => "terreno",
+            Self::Settle => "agua",
         }
-        let mut schedule = self.driver.schedule.lock();
-        schedule.in_flight = false;
-        self.driver.idle_condvar.notify_all();
+    }
+
+    fn is_pending(self, water: Option<&BlockWater>) -> bool {
+        match self {
+            Self::Carve => water.is_none(),
+            Self::Settle => water.is_some_and(|water| water.settled_tiles.is_none()),
+        }
+    }
+
+    fn priority(self, distance: i32, window_reach: i32) -> JobPriority {
+        match self {
+            Self::Carve if distance <= window_reach => JobPriority::Simulation,
+            Self::Carve | Self::Settle => JobPriority::Background,
+        }
+    }
+}
+
+impl HydrologyDriver {
+    fn next_work(&self, stage: HydrologyStage) -> Option<(Block, JobPriority)> {
+        let camera = self.stream.camera()?;
+        let (distance, block) = next_block(&self.blocks.lock(), camera, self.load_reach, stage)?;
+        Some((block, stage.priority(distance, self.window_reach)))
+    }
+
+    fn release_stage(&self, stage: HydrologyStage) {
+        self.schedule.lock().in_flight[stage as usize] = false;
+        self.idle_condvar.notify_all();
+    }
+
+    fn store_and_publish(&self, store: impl FnOnce(&mut HashMap<Block, BlockWater>)) -> usize {
+        let camera = self.stream.camera();
+        let mut blocks = self.blocks.lock();
+        if let Some(camera) = camera {
+            blocks.retain(|&known, _| block_distance(known, camera) <= self.retain_reach);
+        }
+        store(&mut blocks);
+        if !self.stream.is_stopping() {
+            self.stream.publish(&blocks);
+        }
+        blocks.len()
+    }
+}
+
+impl Drop for HydrologyStageGuard {
+    fn drop(&mut self) {
+        self.driver.release_stage(self.stage);
     }
 }
 
@@ -219,11 +265,12 @@ pub(crate) fn start_hydrology_stream(
         stream: Arc::clone(&stream),
         terrain: Arc::new(terrain),
         job_system,
+        window_reach,
         load_reach: window_reach + PREFETCH_COLUMNS,
         retain_reach: window_reach + RETAIN_COLUMNS,
         blocks: Mutex::new(HashMap::new()),
         schedule: Mutex::new(HydrologyScheduleState {
-            in_flight: false,
+            in_flight: [false; HYDROLOGY_STAGE_COUNT],
             stopping: false,
         }),
         idle_condvar: Condvar::new(),
@@ -233,10 +280,10 @@ pub(crate) fn start_hydrology_stream(
     let camera_driver: Weak<HydrologyDriver> = Arc::downgrade(&driver);
     stream.set_camera_listener(Some(Arc::new(move || {
         if let Some(driver) = camera_driver.upgrade() {
-            try_schedule_hydrology(&driver);
+            schedule_hydrology(&driver, 0);
         }
     })));
-    try_schedule_hydrology(&driver);
+    schedule_hydrology(&driver, 0);
     HydrologyJobHandle { driver }
 }
 
@@ -251,11 +298,11 @@ pub(crate) fn build_carved_tiles(
 pub(crate) fn build_carved_tiles_with_jobs(
     regions: &[[i32; 2]],
     terrain: &GeneratedTerrain,
-    job_system: Option<&JobSystem>,
+    job_system: Option<(&JobSystem, JobPriority)>,
 ) -> Vec<Arc<HydroTile>> {
     let _zone = vox_tracy::zone_span("hydrology_carve_block");
-    let raw_tiles: Vec<Arc<HydroTile>> = if let Some(job_system) = job_system {
-        job_system.parallel_map(JobPriority::Background, regions, 1, |&region| {
+    let raw_tiles: Vec<Arc<HydroTile>> = if let Some((job_system, priority)) = job_system {
+        job_system.parallel_map(priority, regions, 1, |&region| {
             Arc::new(build_hydro_tile_with_sampler(
                 region,
                 terrain.sea_level,
@@ -329,179 +376,118 @@ pub(crate) fn lower_background_thread_priority() {
     }
 }
 
-fn try_schedule_hydrology(driver: &Arc<HydrologyDriver>) {
-    let next = {
-        let mut schedule = driver.schedule.lock();
-        if schedule.stopping || schedule.in_flight || driver.stream.is_stopping() {
-            None
-        } else if let Some(camera) = *driver.stream.camera_columns.lock() {
-            let step = next_step(&driver.blocks.lock(), camera, driver.load_reach);
-            if let Some(step) = step {
-                schedule.in_flight = true;
-                Some((camera, step))
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    };
-    let Some((camera, step)) = next else {
-        return;
-    };
-    let worker_driver = Arc::clone(driver);
-    let submitted = driver
-        .job_system
-        .submit(JobPriority::Background, move || {
-            run_hydrology_step(worker_driver, camera, step);
-        });
-    if !submitted {
-        let mut schedule = driver.schedule.lock();
-        schedule.in_flight = false;
-        driver.idle_condvar.notify_all();
+fn schedule_hydrology(driver: &Arc<HydrologyDriver>, delay_ms: u64) {
+    for stage in HydrologyStage::ALL {
+        schedule_hydrology_stage(driver, stage, delay_ms);
     }
 }
 
-fn run_hydrology_step(driver: Arc<HydrologyDriver>, camera: [i32; 2], step: BlockStep) {
-    let _zone = vox_tracy::zone_span("job_hydrology_step");
-    let mut panic_guard = HydrologyJobPanicGuard {
-        driver: Arc::clone(&driver),
-        armed: true,
+fn schedule_hydrology_stage(driver: &Arc<HydrologyDriver>, stage: HydrologyStage, delay_ms: u64) {
+    let priority = {
+        let mut schedule = driver.schedule.lock();
+        if schedule.stopping || schedule.in_flight[stage as usize] || driver.stream.is_stopping() {
+            return;
+        }
+        let Some((_, priority)) = driver.next_work(stage) else {
+            return;
+        };
+        schedule.in_flight[stage as usize] = true;
+        priority
     };
-    if !driver.stream.is_stopping() {
+    let worker_driver = Arc::clone(driver);
+    let work = move || run_hydrology_stage(worker_driver, stage);
+    let submitted = if delay_ms > 0 {
+        driver
+            .job_system
+            .submit_after(Duration::from_millis(delay_ms), priority, work)
+    } else {
+        driver.job_system.submit(priority, work)
+    };
+    if !submitted {
+        driver.release_stage(stage);
+    }
+}
+
+fn run_hydrology_stage(driver: Arc<HydrologyDriver>, stage: HydrologyStage) {
+    let _zone = vox_tracy::zone_span("job_hydrology_step");
+    let stage_guard = HydrologyStageGuard {
+        driver: Arc::clone(&driver),
+        stage,
+    };
+    if !driver.stream.is_stopping()
+        && let Some((block, priority)) = driver.next_work(stage)
+    {
         let start = Instant::now();
-        let (block, stage, block_count) = match step {
-            BlockStep::Carve(block) => {
-                let hydro_tiles = build_carved_tiles_with_jobs(
-                    &block_regions(block),
-                    &driver.terrain,
-                    Some(&driver.job_system),
-                );
-                let mut blocks = driver.blocks.lock();
-                blocks.retain(|&known, _| block_distance(known, camera) <= driver.retain_reach);
-                blocks.insert(
-                    block,
-                    BlockWater {
-                        hydro_tiles,
-                        settled_tiles: None,
-                    },
-                );
-                if !driver.stream.is_stopping() {
-                    driver.stream.publish(&blocks);
-                }
-                (block, "terreno", blocks.len())
-            }
-            BlockStep::Settle(block) => {
-                let hydro_tiles = driver
-                    .blocks
-                    .lock()
-                    .get(&block)
-                    .map(|water| water.hydro_tiles.clone());
-                let rows_per_band = driver.settlement_rows_per_band.load(Ordering::Relaxed);
-                let settled_tiles = hydro_tiles.map(|tiles| {
-                    settle_carved_tiles_with_jobs(
-                        &tiles,
-                        &driver.terrain,
-                        Some(&driver.job_system),
-                        rows_per_band,
-                    )
-                });
-                let mut blocks = driver.blocks.lock();
-                blocks.retain(|&known, _| block_distance(known, camera) <= driver.retain_reach);
-                if let (Some(water), Some(settled_tiles)) = (blocks.get_mut(&block), settled_tiles) {
-                    water.settled_tiles = Some(settled_tiles);
-                }
-                if !driver.stream.is_stopping() {
-                    driver.stream.publish(&blocks);
-                }
-                (block, "agua", blocks.len())
-            }
+        let block_count = match stage {
+            HydrologyStage::Carve => carve_block(&driver, block, priority),
+            HydrologyStage::Settle => settle_block(&driver, block),
         };
         if !driver.stream.is_stopping() {
             info!(
                 "Hidrologia: {} do bloco {:?} em {} ms ({} blocos na memoria)",
-                stage,
+                stage.label(),
                 block,
                 start.elapsed().as_millis(),
                 block_count
             );
         }
     }
-    let follow_up = {
-        let mut schedule = driver.schedule.lock();
-        if schedule.stopping || driver.stream.is_stopping() {
-            schedule.in_flight = false;
-            driver.idle_condvar.notify_all();
-            panic_guard.armed = false;
-            None
-        } else if let Some(next_camera) = *driver.stream.camera_columns.lock() {
-            if let Some(next_step) =
-                next_step(&driver.blocks.lock(), next_camera, driver.load_reach)
-            {
-                panic_guard.armed = false;
-                Some((next_camera, next_step))
-            } else {
-                schedule.in_flight = false;
-                driver.idle_condvar.notify_all();
-                panic_guard.armed = false;
-                None
-            }
-        } else {
-            schedule.in_flight = false;
-            driver.idle_condvar.notify_all();
-            panic_guard.armed = false;
-            None
-        }
-    };
-    if let Some((next_camera, next_step)) = follow_up {
-        let next_driver = Arc::clone(&driver);
-        let delay_ms = driver.step_delay_ms.load(Ordering::Relaxed);
-        let submitted = if delay_ms > 0 {
-            driver.job_system.submit_after(
-                Duration::from_millis(delay_ms),
-                JobPriority::Background,
-                move || {
-                    run_hydrology_step(next_driver, next_camera, next_step);
-                },
-            )
-        } else {
-            driver
-                .job_system
-                .submit(JobPriority::Background, move || {
-                    run_hydrology_step(next_driver, next_camera, next_step);
-                })
-        };
-        if !submitted {
-            let mut schedule = driver.schedule.lock();
-            schedule.in_flight = false;
-            driver.idle_condvar.notify_all();
-        }
-    }
+    drop(stage_guard);
+    schedule_hydrology(&driver, driver.step_delay_ms.load(Ordering::Relaxed));
 }
 
-fn next_step(
+fn carve_block(driver: &HydrologyDriver, block: Block, priority: JobPriority) -> usize {
+    let hydro_tiles = build_carved_tiles_with_jobs(
+        &block_regions(block),
+        &driver.terrain,
+        Some((&driver.job_system, priority)),
+    );
+    driver.store_and_publish(|blocks| {
+        blocks.insert(
+            block,
+            BlockWater {
+                hydro_tiles,
+                settled_tiles: None,
+            },
+        );
+    })
+}
+
+fn settle_block(driver: &HydrologyDriver, block: Block) -> usize {
+    let hydro_tiles = driver
+        .blocks
+        .lock()
+        .get(&block)
+        .map(|water| water.hydro_tiles.clone());
+    let rows_per_band = driver.settlement_rows_per_band.load(Ordering::Relaxed);
+    let settled_tiles = hydro_tiles.map(|tiles| {
+        settle_carved_tiles_with_jobs(
+            &tiles,
+            &driver.terrain,
+            Some(&driver.job_system),
+            rows_per_band,
+        )
+    });
+    driver.store_and_publish(|blocks| {
+        if let (Some(water), Some(settled_tiles)) = (blocks.get_mut(&block), settled_tiles) {
+            water.settled_tiles = Some(settled_tiles);
+        }
+    })
+}
+
+fn next_block(
     blocks: &HashMap<Block, BlockWater>,
     camera: [i32; 2],
     load_reach: i32,
-) -> Option<BlockStep> {
+    stage: HydrologyStage,
+) -> Option<(i32, Block)> {
     let first = camera.map(|axis| block_axis(axis - load_reach));
     let last = camera.map(|axis| block_axis(axis + load_reach));
     (first[0]..=last[0])
         .flat_map(|block_x| (first[1]..=last[1]).map(move |block_z| [block_x, block_z]))
-        .filter_map(|block| {
-            let distance = block_distance(block, camera);
-            match blocks.get(&block) {
-                None => Some((distance, block, BlockStep::Carve(block))),
-                Some(water) if water.settled_tiles.is_none() => Some((
-                    distance + SETTLE_DELAY_COLUMNS,
-                    block,
-                    BlockStep::Settle(block),
-                )),
-                Some(_) => None,
-            }
-        })
-        .min_by_key(|&(priority, block, _)| (priority, block))
-        .map(|(_, _, step)| step)
+        .filter(|block| stage.is_pending(blocks.get(block)))
+        .map(|block| (block_distance(block, camera), block))
+        .min()
 }
 
 fn block_axis(world_axis: i32) -> i32 {
@@ -600,37 +586,101 @@ mod tests {
     }
 
     #[test]
-    fn hydrology_stream_serves_the_nearest_block_first() {
+    fn hydrology_stream_serves_the_nearest_block_of_each_stage() {
         let mut blocks = HashMap::new();
         let camera = [900, 0];
         let load_reach = 512;
-        let mut steps = Vec::new();
-        while let Some(step) = next_step(&blocks, camera, load_reach) {
-            steps.push(step);
-            match step {
-                BlockStep::Carve(block) => {
-                    blocks.insert(
-                        block,
-                        BlockWater {
-                            hydro_tiles: Vec::new(),
-                            settled_tiles: None,
-                        },
-                    );
-                }
-                BlockStep::Settle(block) => {
-                    blocks.get_mut(&block).unwrap().settled_tiles = Some(Vec::new());
-                }
-            }
+        assert_eq!(
+            next_block(&blocks, camera, load_reach, HydrologyStage::Settle),
+            None
+        );
+        for expected in [[0, 0], [1, 0]] {
+            let (_, block) =
+                next_block(&blocks, camera, load_reach, HydrologyStage::Carve).unwrap();
+            assert_eq!(block, expected);
+            blocks.insert(
+                block,
+                BlockWater {
+                    hydro_tiles: Vec::new(),
+                    settled_tiles: None,
+                },
+            );
         }
         assert_eq!(
-            steps,
-            [
-                BlockStep::Carve([0, 0]),
-                BlockStep::Carve([1, 0]),
-                BlockStep::Settle([0, 0]),
-                BlockStep::Settle([1, 0]),
-            ]
+            next_block(&blocks, camera, load_reach, HydrologyStage::Carve),
+            None
         );
+        for expected in [[0, 0], [1, 0]] {
+            let (_, block) =
+                next_block(&blocks, camera, load_reach, HydrologyStage::Settle).unwrap();
+            assert_eq!(block, expected);
+            blocks.get_mut(&block).unwrap().settled_tiles = Some(Vec::new());
+        }
+        assert_eq!(
+            next_block(&blocks, camera, load_reach, HydrologyStage::Settle),
+            None
+        );
+    }
+
+    #[test]
+    fn hydrology_prioritizes_only_terrain_inside_the_window() {
+        let window_reach = 512;
+        for (stage, distance, expected) in [
+            (HydrologyStage::Carve, 0, JobPriority::Simulation),
+            (HydrologyStage::Carve, 512, JobPriority::Simulation),
+            (HydrologyStage::Carve, 513, JobPriority::Background),
+            (HydrologyStage::Settle, 0, JobPriority::Background),
+        ] {
+            assert!(stage.priority(distance, window_reach) == expected);
+        }
+    }
+
+    #[test]
+    fn hydrology_carves_a_new_place_while_old_water_still_settles() {
+        let stream = Arc::new(HydrologyStream::new());
+        let release_water = Arc::new(AtomicBool::new(false));
+        let terrain_stream = Arc::clone(&stream);
+        let terrain_release = Arc::clone(&release_water);
+        let old_water_started = Arc::new(AtomicBool::new(false));
+        let terrain_old_water_started = Arc::clone(&old_water_started);
+        let terrain = GeneratedTerrain {
+            sea_level: SEA_LEVEL,
+            sample_height: Box::new(move |world_x, _| {
+                let start = Instant::now();
+                let is_old_water = world_x < 4 * BLOCK_COLUMNS && terrain_stream.revision() > 0;
+                if is_old_water {
+                    terrain_old_water_started.store(true, Ordering::Release);
+                }
+                while is_old_water
+                    && !terrain_release.load(Ordering::Acquire)
+                    && start.elapsed() < Duration::from_secs(60)
+                {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                SEA_LEVEL - 1
+            }),
+        };
+        let job_system = Arc::new(JobSystem::new(4));
+        let worker =
+            start_hydrology_stream(Arc::clone(&stream), terrain, 0, Arc::clone(&job_system));
+        stream.follow_camera([0, 0, 0]);
+        wait_for_revision(&stream, 1);
+        let start = Instant::now();
+        while !old_water_started.load(Ordering::Acquire) {
+            assert!(start.elapsed() < Duration::from_secs(60));
+            thread::sleep(Duration::from_millis(1));
+        }
+        stream.follow_camera([4096, 0, -4096]);
+        let carved = wait_for_revision(&stream, 2);
+        assert!(carved.hydro_tiles.contains_key(&[256, -256]));
+        assert!(carved.settled_water.tile([0, 0]).is_none());
+        assert!(carved.settled_water.tile([256, -256]).is_none());
+        release_water.store(true, Ordering::Release);
+        let settled = wait_for_revision(&stream, 4);
+        worker.stop_and_wait();
+        job_system.shutdown();
+        assert!(settled.hydro_tiles.contains_key(&[256, -256]));
+        assert!(settled.settled_water.tile([256, -256]).is_some());
     }
 
     #[test]

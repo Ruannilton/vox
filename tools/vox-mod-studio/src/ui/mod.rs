@@ -1,5 +1,6 @@
 pub mod app_shell;
 mod app_shell_audio;
+mod app_shell_close;
 mod app_shell_ecs;
 mod app_shell_mob_spawn;
 mod app_shell_ores;

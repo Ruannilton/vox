@@ -10,12 +10,16 @@ use vox_vpack::{
     STRUCTURE_FLAG_RANDOM_YAW, STRUCTURE_FLAG_WEATHERING, STRUCTURE_KIND_PROCEDURAL,
     STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC, StructureCellCandidate, StructureDefinition,
     StructurePaletteEntry, StructureParam, WfcSolveError, structure_cell_candidate,
-    structure_rotate_local_coordinate, terrain_fit::{CompiledStructureRoads, CompiledTerrainFit, TerrainFitMode},
+    structure_rotate_local_coordinate,
+    terrain_fit::{
+        CompiledStructureRoads, CompiledTerrainFit, MAX_TERRAIN_FIT_MARGIN, TerrainFitMode,
+    },
     worldgen_column_cpu, worldgen_column_topographic_cpu,
 };
 
 use crate::audio_zones::{StructureVolume, ZoneVolume};
 use crate::flora_tickers::NativeTickerCatalog;
+use crate::structure_overlap::StructureFootprint;
 use crate::structure_roads::RoadBlueprint;
 use crate::structure_terrain_fit::{GroundSample, compute_terrain_fit};
 use crate::structure_wfc::{GroundColumn, WfcArea};
@@ -47,6 +51,8 @@ use crate::world_regions::RegionCoordinate;
 pub const MAX_BFS_EXPANSIONS_PER_TICK: usize = 512;
 const LARGE_CELL_SIZE: i32 = 2 * MAX_WFC_EXTENT_XZ as i32;
 const LARGE_CELL_SEED_SALT: u32 = 0x5743_4641;
+const STANDARD_NEIGHBOR_REACH: i32 =
+    2 * MAX_STRUCTURE_EXTENT_XZ as i32 + MAX_TERRAIN_FIT_MARGIN + STRUCTURE_CELL_SIZE;
 const MAX_CACHED_LARGE_AREAS: usize = 48;
 const MAX_CACHED_VEGETATION_BLUEPRINTS: usize = 4096;
 pub const MULTIBLOCK_HANDLE_INVALID: MultiblockHandle = MultiblockHandle {
@@ -306,6 +312,31 @@ impl MultiblockAssetsView {
         }
     }
 
+    fn standard_chance_ceiling(&self) -> u32 {
+        self.biomes
+            .iter()
+            .filter_map(|biome| self.biome_structure_entries(biome))
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter(|entry| {
+                        self.structure_tier(entry.structure_index) == StructureTier::Standard
+                    })
+                    .fold(0u32, |total, entry| {
+                        total.saturating_add(entry.spawn_chance_per_mille)
+                    })
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn biome_structure_entries(&self, biome: &BiomeDefinition) -> Option<&[BiomeStructureEntry]> {
+        let first_entry = (biome.packed_structures & 0xFFFF) as usize;
+        let entry_count = ((biome.packed_structures >> 16) & 0xFFFF) as usize;
+        self.biome_structures
+            .get(first_entry..first_entry + entry_count)
+    }
+
     fn coarse_coverage(&self, block_id: u16) -> Option<CoarseCoverage> {
         if block_id == 0 {
             return None;
@@ -470,6 +501,12 @@ struct SelectedStructure {
     instance_seed: u32,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct StructureReservation {
+    footprint: StructureFootprint,
+    priority: (u32, [i32; 2]),
+}
+
 pub struct BudgetedBfsJob {
     pub origin: [i32; 3],
     pub max_nodes: usize,
@@ -600,6 +637,8 @@ pub struct MultiblockRegistry {
     spawned_structures: BTreeMap<(u32, [i32; 3]), SpawnedEntry>,
     spawned_by_chunk: HashMap<ChunkCoordinate, Vec<(u32, [i32; 3])>>,
     active_tiers: Vec<StructureTier>,
+    standard_chance_ceiling: u32,
+    standard_reservations: HashMap<StructureCell, Option<StructureReservation>>,
     pub assets: Arc<MultiblockAssetsView>,
     pub instances: Vec<MultiblockHeader>,
     free_indices: Vec<u32>,
@@ -685,6 +724,8 @@ impl MultiblockRegistry {
             spawned_structures: BTreeMap::new(),
             spawned_by_chunk: HashMap::new(),
             active_tiers: assets.active_tiers(),
+            standard_chance_ceiling: assets.standard_chance_ceiling(),
+            standard_reservations: HashMap::new(),
             assets: Arc::new(assets),
             instances: Vec::new(),
             free_indices: Vec::new(),
@@ -1272,6 +1313,9 @@ impl MultiblockRegistry {
             for tier_index in 0..self.active_tiers.len() {
                 let tier = self.active_tiers[tier_index];
                 let margin = match tier {
+                    StructureTier::Standard if !self.assets.can_use_cpu_worldgen_parity => {
+                        STANDARD_NEIGHBOR_REACH
+                    }
                     StructureTier::Standard | StructureTier::Vegetation => 0,
                     StructureTier::Large => standard_margin,
                 };
@@ -1282,7 +1326,11 @@ impl MultiblockRegistry {
                     {
                         continue;
                     }
-                    let (_, anchor) = cell_candidate(self.assets.biome_globals.semente, cell);
+                    let (candidate, anchor) =
+                        cell_candidate(self.assets.biome_globals.semente, cell);
+                    if !self.can_roll_structure(cell.tier, &candidate) {
+                        continue;
+                    }
                     if self.assets.can_use_cpu_worldgen_parity {
                         let column = evaluate_column_cpu(&self.assets, anchor[0], anchor[1]);
                         self.cell_column_cache.insert(cell, column);
@@ -2047,7 +2095,7 @@ impl MultiblockRegistry {
         if !self.active_tiers.contains(&StructureTier::Large) {
             return false;
         }
-        cells_reaching_area([anchor[0], anchor[2]], 1, StructureTier::Large, 0)
+        cells_reaching_area([anchor[0], anchor[2]], [1; 2], StructureTier::Large, 0)
             .into_iter()
             .any(|cell| {
                 self.ensure_cell_blueprint(cell);
@@ -2083,6 +2131,9 @@ impl MultiblockRegistry {
     fn select_cell_structure(&self, cell: StructureCell) -> Option<SelectedStructure> {
         let (candidate, [anchor_x, anchor_z]) =
             cell_candidate(self.assets.biome_globals.semente, cell);
+        if !self.can_roll_structure(cell.tier, &candidate) {
+            return None;
+        }
         let (terrain_height, biome_index) = self
             .cell_column_cache
             .get(&cell)
@@ -2090,12 +2141,7 @@ impl MultiblockRegistry {
             .unwrap_or_else(|| evaluate_column_cpu(&self.assets, anchor_x, anchor_z));
         let terrain_y = terrain_height as i32;
         let biome = self.assets.biomes.get(biome_index as usize)?;
-        let first_entry = (biome.packed_structures & 0xFFFF) as usize;
-        let entry_count = ((biome.packed_structures >> 16) & 0xFFFF) as usize;
-        let entries = self
-            .assets
-            .biome_structures
-            .get(first_entry..first_entry + entry_count)?;
+        let entries = self.assets.biome_structure_entries(biome)?;
         let mut accumulated_chance = 0u32;
         let definition_index = entries
             .iter()
@@ -2125,6 +2171,68 @@ impl MultiblockRegistry {
         })
     }
 
+    fn can_roll_structure(&self, tier: StructureTier, candidate: &StructureCellCandidate) -> bool {
+        tier != StructureTier::Standard || candidate.roll_per_mille < self.standard_chance_ceiling
+    }
+
+    fn standard_reservation(&mut self, cell: StructureCell) -> Option<StructureReservation> {
+        if let Some(&reservation) = self.standard_reservations.get(&cell) {
+            return reservation;
+        }
+        let reservation = self.select_cell_structure(cell).and_then(|structure| {
+            Some(StructureReservation {
+                footprint: self.structure_footprint(structure)?,
+                priority: (structure.instance_seed, cell.coordinate),
+            })
+        });
+        self.standard_reservations.insert(cell, reservation);
+        reservation
+    }
+
+    fn structure_footprint(&self, structure: SelectedStructure) -> Option<StructureFootprint> {
+        let structure_index = structure.definition_index as usize;
+        let definition = self.assets.structure_definitions.get(structure_index)?;
+        let fit = self
+            .assets
+            .structure_terrain_fits
+            .get(structure_index)
+            .copied()
+            .unwrap_or_default();
+        if definition.kind == STRUCTURE_KIND_PROCEDURAL {
+            StructureFootprint::from_voxels(&self.emit_procedural_voxels(structure), &fit)
+        } else {
+            StructureFootprint::from_definition(
+                definition,
+                structure.anchor,
+                structure.rotation_yaw,
+                &fit,
+            )
+        }
+    }
+
+    fn is_displaced_by_neighbor(&mut self, cell: StructureCell) -> bool {
+        let _zone = vox_tracy::zone_span("structure_overlap");
+        let Some(reservation) = self.standard_reservation(cell) else {
+            return false;
+        };
+        let (origin, sides) = reservation.footprint.horizontal_area();
+        cells_reaching_area(
+            origin,
+            sides,
+            StructureTier::Standard,
+            MAX_TERRAIN_FIT_MARGIN,
+        )
+        .into_iter()
+        .any(|neighbor| {
+            let (candidate, _) = cell_candidate(self.assets.biome_globals.semente, neighbor);
+            (candidate.cell_hash, neighbor.coordinate) > reservation.priority
+                && self.can_roll_structure(neighbor.tier, &candidate)
+                && self
+                    .standard_reservation(neighbor)
+                    .is_some_and(|other| other.footprint.overlaps(&reservation.footprint))
+        })
+    }
+
     fn ensure_cell_blueprint(&mut self, cell: StructureCell) {
         if self.cell_blueprints.contains_key(&cell) {
             return;
@@ -2142,7 +2250,10 @@ impl MultiblockRegistry {
             return;
         }
         let blueprint = match selected {
-            Some(structure) if !self.is_covered_by_large_area(structure.anchor) => {
+            Some(structure)
+                if !self.is_covered_by_large_area(structure.anchor)
+                    && !self.is_displaced_by_neighbor(cell) =>
+            {
                 self.build_standard_blueprint(structure)
             }
             _ => CellBlueprint::empty(),
@@ -2178,22 +2289,7 @@ impl MultiblockRegistry {
                 &mut emitted_voxels,
             );
         } else if definition.kind == STRUCTURE_KIND_PROCEDURAL {
-            let resolved_handler = self
-                .assets
-                .structure_handlers
-                .get(structure.definition_index as usize)
-                .and_then(|name| self.resolve_handler_id(name))
-                .and_then(|id| self.handlers.get(id.0 as usize));
-            if let Some(handler) = resolved_handler {
-                self.invoke_generate_handler(
-                    handler,
-                    structure.definition_index,
-                    structure.anchor,
-                    structure.rotation_yaw,
-                    structure.instance_seed,
-                    &mut emitted_voxels,
-                );
-            }
+            emitted_voxels = self.emit_procedural_voxels(structure);
         }
         if emitted_voxels.is_empty() {
             return CellBlueprint::empty();
@@ -2237,6 +2333,27 @@ impl MultiblockRegistry {
             blueprint.column_tops = column_tops_map;
         }
         blueprint
+    }
+
+    fn emit_procedural_voxels(&self, structure: SelectedStructure) -> Vec<MultiblockVoxelEntry> {
+        let mut emitted_voxels = Vec::new();
+        let resolved_handler = self
+            .assets
+            .structure_handlers
+            .get(structure.definition_index as usize)
+            .and_then(|name| self.resolve_handler_id(name))
+            .and_then(|id| self.handlers.get(id.0 as usize));
+        if let Some(handler) = resolved_handler {
+            self.invoke_generate_handler(
+                handler,
+                structure.definition_index,
+                structure.anchor,
+                structure.rotation_yaw,
+                structure.instance_seed,
+                &mut emitted_voxels,
+            );
+        }
+        emitted_voxels
     }
 
     fn ensure_cell_instance(&mut self, cell: StructureCell, world_edits: &WorldEditStore) {
@@ -2544,7 +2661,7 @@ fn cells_reaching_chunk(
             chunk_coordinate[0] * CHUNK_SIZE,
             chunk_coordinate[2] * CHUNK_SIZE,
         ],
-        CHUNK_SIZE,
+        [CHUNK_SIZE; 2],
         tier,
         margin,
     )
@@ -2552,7 +2669,7 @@ fn cells_reaching_chunk(
 
 fn cells_reaching_area(
     origin: [i32; 2],
-    side: i32,
+    sides: [i32; 2],
     tier: StructureTier,
     margin: i32,
 ) -> Vec<StructureCell> {
@@ -2562,7 +2679,9 @@ fn cells_reaching_area(
         StructureTier::Vegetation => (1, MAX_STRUCTURE_EXTENT_XZ as i32),
     };
     let first = origin.map(|start| (start - reach - margin).div_euclid(cell_size));
-    let last = origin.map(|start| (start + side - 1 + reach + margin).div_euclid(cell_size));
+    let last = [0, 1].map(|axis| {
+        (origin[axis] + sides[axis] - 1 + reach + margin).div_euclid(cell_size)
+    });
     (first[0]..=last[0])
         .flat_map(|cell_x| {
             (first[1]..=last[1]).map(move |cell_z| StructureCell {
@@ -3121,6 +3240,149 @@ mod tests {
             ..Default::default()
         }];
         assets
+    }
+
+    fn crowded_assets() -> MultiblockAssetsView {
+        let mut assets = empty_assets();
+        assets.structure_definitions = vec![
+            StructureDefinition {
+                kind: STRUCTURE_KIND_STATIC,
+                flags: STRUCTURE_FLAG_RANDOM_YAW,
+                size: [13, 4, 9],
+                anchor_offset: [-6, 1, -4],
+                ..Default::default()
+            },
+            StructureDefinition {
+                kind: STRUCTURE_KIND_PROCEDURAL,
+                ..Default::default()
+            },
+        ];
+        assets.structure_handlers = vec![String::new(), "wide_bridge".to_owned()];
+        assets.structure_voxels = vec![1; 13 * 4 * 9];
+        assets.biome_structures = [(0, 150), (1, 50)]
+            .map(|(structure_index, spawn_chance_per_mille)| BiomeStructureEntry {
+                structure_index,
+                spawn_chance_per_mille,
+                min_terrain_y: 0,
+                max_terrain_y: 45,
+            })
+            .to_vec();
+        assets.biome_globals.num_biomas = 1;
+        assets.biome_globals.terrain_graph_id = NOISE_GRAPH_INVALID_ID;
+        assets.biomes = vec![BiomeDefinition {
+            altura_base: 40.0,
+            packed_structures: 2 << 16,
+            ..Default::default()
+        }];
+        assets
+    }
+
+    fn gen_wide_bridge(ctx: &mut MultiblockContext<'_>) {
+        for offset in -14..=14 {
+            multiblock_emit_voxel(ctx, [offset, 1, 0], 2);
+            multiblock_emit_voxel(ctx, [offset, 1, 1], 2);
+        }
+    }
+
+    fn crowded_registry(assets: MultiblockAssetsView) -> MultiblockRegistry {
+        let mut registry = MultiblockRegistry::new(assets);
+        registry.register_handler(
+            "wide_bridge",
+            StructureHandler::Native(NativeStructureHandler {
+                on_generate: Some(gen_wide_bridge),
+            }),
+        );
+        registry
+    }
+
+    fn placed_standard_voxels(registry: &MultiblockRegistry) -> Vec<HashSet<[i32; 3]>> {
+        registry
+            .cell_blueprints
+            .values()
+            .filter(|blueprint| blueprint.has_structure)
+            .map(|blueprint| {
+                blueprint
+                    .voxels
+                    .iter()
+                    .map(|entry| entry.world_voxel)
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn small_structures_never_share_a_voxel_and_ignore_the_chunk_order() {
+        let chunks: Vec<ChunkCoordinate> = (-5..5)
+            .flat_map(|x| (-5..5).map(move |z| [x, 1, z]))
+            .collect();
+        let reversed: Vec<ChunkCoordinate> = chunks.iter().rev().copied().collect();
+        let mut registry = crowded_registry(crowded_assets());
+        let world = stamp_chunks(&mut registry, &chunks);
+        let mut reversed_registry = crowded_registry(crowded_assets());
+        assert_eq!(world, stamp_chunks(&mut reversed_registry, &reversed));
+
+        let placed = placed_standard_voxels(&registry);
+        let mut occupied = HashSet::new();
+        for voxels in &placed {
+            for &voxel in voxels {
+                assert!(occupied.insert(voxel), "voxel repetido em {voxel:?}");
+            }
+        }
+
+        let cells: Vec<StructureCell> = registry.cell_blueprints.keys().copied().collect();
+        let mut displaced_count = 0;
+        for cell in cells {
+            let Some(reservation) = registry.standard_reservation(cell) else {
+                continue;
+            };
+            if registry.cell_blueprints[&cell].has_structure {
+                continue;
+            }
+            displaced_count += 1;
+            let has_winner = registry.standard_reservations.values().flatten().any(|other| {
+                other.priority > reservation.priority
+                    && other.footprint.overlaps(&reservation.footprint)
+            });
+            assert!(has_winner, "estrutura retirada sem vizinha em {cell:?}");
+        }
+        assert!(displaced_count > 0);
+        assert!(placed.len() > displaced_count);
+    }
+
+    #[test]
+    fn small_structures_probed_on_the_gpu_ignore_the_chunk_order() {
+        let chunks: Vec<ChunkCoordinate> = (-4..4)
+            .flat_map(|x| (-4..4).map(move |z| [x, 1, z]))
+            .collect();
+        let reversed: Vec<ChunkCoordinate> = chunks.iter().rev().copied().collect();
+        let probe_and_stamp = |order: &[ChunkCoordinate]| {
+            let mut assets = crowded_assets();
+            assets.can_use_cpu_worldgen_parity = false;
+            let mut registry = crowded_registry(assets);
+            let mut world = HashMap::new();
+            for &coordinate in order {
+                let probed: Vec<(StructureCell, u32, u32)> = registry
+                    .collect_missing_cell_columns(&[coordinate])
+                    .into_iter()
+                    .map(|(cell, [world_x, _])| {
+                        let height = if world_x.div_euclid(24) % 3 == 0 { 90 } else { 42 };
+                        (cell, height, 0)
+                    })
+                    .collect();
+                registry.insert_probed_cell_columns(&probed);
+                world.extend(stamp_chunks(&mut registry, &[coordinate]));
+            }
+            let uncached = registry
+                .standard_reservations
+                .keys()
+                .filter(|cell| !registry.cell_column_cache.contains_key(cell))
+                .count();
+            assert_eq!(uncached, 0);
+            world
+        };
+        let world = probe_and_stamp(&chunks);
+        assert!(!world.is_empty());
+        assert_eq!(world, probe_and_stamp(&reversed));
     }
 
     fn stamp_chunks(

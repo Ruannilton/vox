@@ -1220,6 +1220,7 @@ impl SettledRegions {
         }
         solid_sources.generated_water = GeneratedWater::from_tiles(self.tiles.values());
         snapshot.generated_water = solid_sources.generated_water.clone();
+        fluid.generated_water = solid_sources.generated_water.clone();
         self.restore_solids(solid_sources);
         true
     }

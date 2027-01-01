@@ -341,6 +341,8 @@ pub struct VoxModStudioApp {
     pub sim_seed: u32,
     pub sim_event_logs: Vec<String>,
     pub root_focus_handle: FocusHandle,
+    pub(crate) close_prompt_open: bool,
+    pub(crate) unsaved_memory_items: bool,
     pub status_message: String,
     library_directory: Option<PathBuf>,
     pub validation_issues: Vec<ValidationIssue>,
@@ -2523,6 +2525,8 @@ impl VoxModStudioApp {
             sim_seed: 1337,
             sim_event_logs: Vec::new(),
             root_focus_handle,
+            close_prompt_open: false,
+            unsaved_memory_items: false,
             status_message,
             library_directory: arguments.library_directory,
             validation_issues,
@@ -2736,6 +2740,7 @@ impl VoxModStudioApp {
         app.split_ecs_sources_on_load();
         app.sync_ecs_unified_editor(window, cx);
         app.sync_active_tab_attachments(window, cx);
+        app.watch_window_close(window, cx);
         app
     }
 
@@ -4314,9 +4319,13 @@ impl VoxModStudioApp {
             } else {
                 Ok(())
             };
+            let wrote = path.is_dir()
+                || path.extension().and_then(|s| s.to_str()) == Some("vmod");
             match result {
                 Ok(()) => {
-                    self.project.dirty = false;
+                    if wrote {
+                        self.sync_all_saved_snapshots();
+                    }
                     if path.is_dir() {
                         self.record_ecs_sources_written();
                     }
@@ -5315,6 +5324,7 @@ impl VoxModStudioApp {
         self.saved_biomes = project.biomes.clone();
         self.saved_folders = project.folders.clone();
         self.item_rename_origin = None;
+        self.unsaved_memory_items = false;
         self.saved_static_structures = project.static_structures.clone();
         self.saved_procedural_structures = project.procedural_structures.clone();
         self.saved_wfc_structures = project.wfc_structures.clone();
@@ -5846,6 +5856,7 @@ impl VoxModStudioApp {
             }
         }
         graph.dirty = false;
+        self.unsaved_memory_items = true;
         self.status_message = format!("Grafo '{}' marcado como salvo no projeto", name);
     }
 
@@ -6684,6 +6695,7 @@ impl VoxModStudioApp {
 
     fn sync_all_saved_snapshots(&mut self) {
         self.project.dirty = false;
+        self.unsaved_memory_items = false;
         self.saved_blocks = self.project.blocks.clone();
         self.saved_biomes = self.project.biomes.clone();
         self.saved_folders = self.project.folders.clone();
@@ -6805,21 +6817,7 @@ impl VoxModStudioApp {
     }
 
     fn recompute_project_dirty(&mut self) {
-        self.project.dirty = [
-            StudioTab::Blocks,
-            StudioTab::Biomes,
-            StudioTab::Structures,
-            StudioTab::Mobs,
-            StudioTab::Ecs,
-            StudioTab::Scripts,
-            StudioTab::WorldgenGraphs,
-            StudioTab::Manifest,
-            StudioTab::Vegetation,
-            StudioTab::Ores,
-            StudioTab::Audio,
-        ]
-        .into_iter()
-        .any(|tab| self.is_tab_dirty(tab));
+        self.project.dirty = self.any_tab_dirty();
     }
 
     pub(crate) fn save_collection_item(
@@ -7092,6 +7090,7 @@ impl VoxModStudioApp {
 
         match write_result {
             Ok(msg) => {
+                self.unsaved_memory_items |= dir.is_none();
                 self.recompute_project_dirty();
                 self.revalidate();
                 self.status_message = msg;
@@ -7315,46 +7314,55 @@ impl VoxModStudioApp {
 
     pub(crate) fn save_project_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dir) = self.project.source_path.clone().filter(|p| p.is_dir()) {
-            let conflicts = self.pull_external_ecs_edits();
-            match save_mod_directory(&mut self.project, &dir) {
-                Ok(()) => {
-                    self.record_ecs_sources_written();
-                    self.remove_replaced_ecs_schemas(&dir);
-                    self.sync_all_saved_snapshots();
-                    self.sync_ecs_unified_editor(window, cx);
-                    self.status_message = format!(
-                        "Mod salvo em {}{}",
-                        dir.display(),
-                        replaced_on_disk_note(&conflicts)
-                    );
-                }
-                Err(err) => {
-                    self.status_message = format!("Erro ao salvar: {err}");
-                }
-            }
-            cx.notify();
+            self.save_project_to_directory(&dir, window, cx);
         } else {
             self.save_project_as_action(window, cx);
         }
+    }
+
+    pub(crate) fn save_project_to_directory(
+        &mut self,
+        dir: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_current_source = self.project.source_path.as_deref() == Some(dir);
+        let conflicts = if is_current_source {
+            self.pull_external_ecs_edits()
+        } else {
+            Vec::new()
+        };
+        let saved = match save_mod_directory(&mut self.project, dir) {
+            Ok(()) => {
+                self.project.source_path = Some(dir.to_path_buf());
+                self.record_ecs_sources_written();
+                if is_current_source {
+                    self.remove_replaced_ecs_schemas(dir);
+                }
+                self.sync_all_saved_snapshots();
+                self.sync_ecs_unified_editor(window, cx);
+                self.status_message = format!(
+                    "Mod salvo em {}{}",
+                    dir.display(),
+                    replaced_on_disk_note(&conflicts)
+                );
+                true
+            }
+            Err(err) => {
+                self.status_message = format!("Erro ao salvar: {err}");
+                false
+            }
+        };
+        cx.notify();
+        saved
     }
 
     fn save_project_as_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             if let Some(handle) = rfd::AsyncFileDialog::new().pick_folder().await {
                 let dir = handle.path().to_path_buf();
-                let _ = this.update_in(cx, |this, _, cx| {
-                    match save_mod_directory(&mut this.project, &dir) {
-                        Ok(()) => {
-                            this.project.source_path = Some(dir.clone());
-                            this.record_ecs_sources_written();
-                            this.sync_all_saved_snapshots();
-                            this.status_message = format!("Mod salvo em {}", dir.display());
-                        }
-                        Err(err) => {
-                            this.status_message = format!("Erro ao salvar: {err}");
-                        }
-                    }
-                    cx.notify();
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.save_project_to_directory(&dir, window, cx);
                 });
             }
         })
@@ -7384,6 +7392,9 @@ impl VoxModStudioApp {
                 let _ = this.update_in(cx, |this, _, cx| {
                     match export_vmod_file(&this.project, &path) {
                         Ok(()) => {
+                            if this.project.source_path.as_deref() == Some(path.as_path()) {
+                                this.sync_all_saved_snapshots();
+                            }
                             this.status_message = format!("Exportado .vmod em {}", path.display());
                         }
                         Err(err) => {

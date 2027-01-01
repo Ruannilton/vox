@@ -157,19 +157,30 @@ pub struct DormantFluidRun {
 #[derive(Default, Debug)]
 pub struct DormantFluidStore {
     chunks: HashMap<ChunkCoordinate, Vec<DormantFluidRun>>,
+    resting_chunks: HashSet<ChunkCoordinate>,
 }
 
 impl DormantFluidStore {
     pub fn store_page(&mut self, page: &FluidDensePage) {
         self.chunks.insert(page.coord, page_runs(page));
+        if page.has_active_bricks() {
+            self.resting_chunks.remove(&page.coord);
+        } else {
+            self.resting_chunks.insert(page.coord);
+        }
     }
 
     pub(crate) fn restore_chunk(&mut self, coord: ChunkCoordinate, runs: Vec<DormantFluidRun>) {
         self.chunks.insert(coord, runs);
+        self.resting_chunks.remove(&coord);
     }
 
     pub(crate) fn runs(&self, coord: ChunkCoordinate) -> Option<&[DormantFluidRun]> {
         self.chunks.get(&coord).map(Vec::as_slice)
+    }
+
+    pub(crate) fn is_resting(&self, coord: ChunkCoordinate) -> bool {
+        self.resting_chunks.contains(&coord)
     }
 
     pub(crate) fn chunks_in(
@@ -185,6 +196,7 @@ impl DormantFluidStore {
 
     pub fn store_drained(&mut self, coord: ChunkCoordinate) {
         self.chunks.insert(coord, Vec::new());
+        self.resting_chunks.remove(&coord);
     }
 
     pub fn contains_chunk(&self, coord: ChunkCoordinate) -> bool {
@@ -196,6 +208,7 @@ impl DormantFluidStore {
     }
 
     pub fn take_chunk(&mut self, coord: ChunkCoordinate) -> Option<Vec<DormantFluidRun>> {
+        self.resting_chunks.remove(&coord);
         self.chunks.remove(&coord)
     }
 
@@ -254,6 +267,7 @@ pub struct FluidManager {
     pub dormant_store: DormantFluidStore,
     pub dirty_chunks: HashSet<ChunkCoordinate>,
     pub active_brick_budget: u32,
+    pub(crate) generated_water: GeneratedWater,
     settled_bricks: HashSet<(ChunkCoordinate, usize)>,
     revision_counter: u64,
     brick_cursor: usize,
@@ -285,6 +299,7 @@ impl FluidManager {
             dormant_store: DormantFluidStore::default(),
             dirty_chunks: HashSet::new(),
             active_brick_budget,
+            generated_water: GeneratedWater::default(),
             settled_bricks: HashSet::new(),
             revision_counter: 1,
             brick_cursor: 0,
@@ -418,6 +433,9 @@ impl FluidManager {
         }
         if self.dormant_store.contains_chunk(coord) {
             return self.hydrate_chunk(coord);
+        }
+        if self.free_pages.is_empty() {
+            return false;
         }
         let origin_x = coord[0] * CHUNK_SIZE;
         let origin_y = coord[1] * CHUNK_SIZE;
@@ -596,6 +614,7 @@ impl FluidManager {
     }
 
     fn restore_dormant_runs(&mut self, coord: ChunkCoordinate, page_index: usize) -> bool {
+        let is_resting = self.dormant_store.is_resting(coord);
         let Some(runs) = self.dormant_store.take_chunk(coord) else {
             return false;
         };
@@ -610,8 +629,10 @@ impl FluidManager {
                     page.boundary_flags[idx] = run.boundary_flags;
                     page.local_body_id[idx] = local_body;
                     page.drain_dist[idx] = FLUID_DRAIN_NONE;
-                    let (lx, ly, lz) = fluid_local_coord(idx);
-                    page.wake_voxel(lx, ly, lz);
+                    if !is_resting {
+                        let (lx, ly, lz) = fluid_local_coord(idx);
+                        page.wake_voxel(lx, ly, lz);
+                    }
                 }
             }
         }
@@ -687,8 +708,7 @@ impl FluidManager {
                                     origin[2] + lz as i32,
                                 ];
                                 let below = [world[0], world[1] - 1, world[2]];
-                                if !is_solid(below)
-                                    && self.fluid_sample_at(below).mass < FLUID_MASS_UNIT
+                                if !is_solid(below) && self.settled_mass_at(below) < FLUID_MASS_UNIT
                                 {
                                     should_wake = true;
                                     break 'brick_loop;
@@ -707,7 +727,7 @@ impl FluidManager {
                                     if is_solid(nb) {
                                         continue;
                                     }
-                                    let nb_mass = self.fluid_sample_at(nb).mass as i32;
+                                    let nb_mass = i32::from(self.settled_mass_at(nb));
                                     if (nb_mass == 0 && mass > FLUID_MIN_LATERAL_SPREAD_MASS)
                                         || (nb_mass > 0
                                             && mass - nb_mass > FLUID_LATERAL_EQUILIBRIUM_THRESHOLD)
@@ -1665,6 +1685,13 @@ impl FluidManager {
                                 world[2] + offset[2],
                             ];
                             let (nb_coord, _) = fluid_chunk_and_local(nb_world);
+                            let is_resting_side = || offset[1] == 0
+                                && page.drain_dist[idx] >= FLUID_CURRENT_PULL_RANGE
+                                && self.resting_mass_at(nb_world).is_some_and(|resting_mass| {
+                                    resting_mass > 0
+                                        && page.mass[idx].abs_diff(resting_mass)
+                                            <= FLUID_LATERAL_EQUILIBRIUM_THRESHOLD as u16
+                                });
                             if nb_coord != coord
                                 && !matches!(
                                     self.chunks.get(&nb_coord),
@@ -1672,6 +1699,7 @@ impl FluidManager {
                                 )
                                 && !is_solid(nb_world)
                                 && !needed_neighbors.contains(&nb_coord)
+                                && !is_resting_side()
                             {
                                 needed_neighbors.push(nb_coord);
                             }
@@ -1681,6 +1709,30 @@ impl FluidManager {
             }
         }
         needed_neighbors
+    }
+
+    fn settled_mass_at(&self, world_voxel: [i32; 3]) -> u16 {
+        self.resting_mass_at(world_voxel)
+            .unwrap_or_else(|| self.fluid_sample_at(world_voxel).mass)
+    }
+
+    fn resting_mass_at(&self, world_voxel: [i32; 3]) -> Option<u16> {
+        let (coord, local) = fluid_chunk_and_local(world_voxel);
+        if self.chunks.contains_key(&coord) {
+            return None;
+        }
+        if let Some(runs) = self.dormant_store.runs(coord) {
+            let index = fluid_local_index(local[0], local[1], local[2]);
+            let following_run = runs.partition_point(|run| usize::from(run.start_index) <= index);
+            let covering_run = following_run
+                .checked_sub(1)
+                .map(|run_index| &runs[run_index])
+                .filter(|run| index < usize::from(run.start_index) + usize::from(run.count));
+            return Some(covering_run.map_or(0, |run| run.mass));
+        }
+        self.generated_water
+            .column_at(world_voxel[0], world_voxel[2])
+            .map(|column| column.mass_at(world_voxel[1]))
     }
 
     fn prepare_simulation_scratch(&mut self) -> u32 {
@@ -2066,6 +2118,7 @@ fn stable_bottom_mass(total: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::voxel_fluid_bodies::WaterBodyRegistry;
 
     #[test]
     fn closed_conservation_and_symmetry_in_dense_chunk() {
@@ -2474,6 +2527,93 @@ mod tests {
                 assert_eq!(manager.fluid_sample_at([x, 4, z]).flow_xz, [0.0, 0.0]);
             }
         }
+    }
+
+    fn manager_with_generated_lake() -> (FluidManager, WaterBodyRegistry) {
+        let mut manager = FluidManager::new(8, 4096);
+        manager.generated_water = GeneratedWater::uniform([0, 0], 3, 20);
+        let mut bodies = WaterBodyRegistry::new();
+        let generated_water = manager.generated_water.clone();
+        assert!(manager.hydrate_chunk_from_generation(
+            [1, 0, 1],
+            &generated_water,
+            &is_lake_solid,
+            &mut bodies,
+        ));
+        (manager, bodies)
+    }
+
+    fn is_lake_solid(world: [i32; 3]) -> bool {
+        world[1] <= 3
+    }
+
+    fn step_with_generated_neighbors(manager: &mut FluidManager, bodies: &mut WaterBodyRegistry) {
+        let generated_water = manager.generated_water.clone();
+        manager.step_simulation_with_seeder(is_lake_solid, |fluid, coord| {
+            if !fluid.hydrate_chunk_from_generation(
+                coord,
+                &generated_water,
+                &is_lake_solid,
+                bodies,
+            ) {
+                let _ = fluid.ensure_dense_page(coord);
+            }
+        });
+    }
+
+    #[test]
+    fn resting_water_does_not_load_or_wake_its_equal_neighbors() {
+        let (mut manager, mut bodies) = manager_with_generated_lake();
+        assert_eq!(
+            manager.audit_sleeping_frontiers(&[[1, 0, 1]], is_lake_solid),
+            0
+        );
+        manager
+            .pages
+            .iter_mut()
+            .filter(|page| page.coord == [1, 0, 1])
+            .for_each(|page| page.wake_voxel(0, 10, 16));
+        for _ in 0..FLUID_SLEEP_TICKS + 2 {
+            step_with_generated_neighbors(&mut manager, &mut bodies);
+        }
+        assert_eq!(manager.dense_page_count(), 1);
+        assert!(!manager.has_active_dense_pages());
+    }
+
+    #[test]
+    fn border_water_that_drops_still_pulls_in_its_neighbor() {
+        let (mut manager, mut bodies) = manager_with_generated_lake();
+        manager.add_mass([32, 10, 48], 1, -(FLUID_MASS_UNIT as i32 / 2));
+        step_with_generated_neighbors(&mut manager, &mut bodies);
+        assert!(matches!(
+            manager.chunks.get(&[0, 0, 1]),
+            Some(FluidChunkStorage::Dense(_))
+        ));
+    }
+
+    #[test]
+    fn resting_dormant_water_returns_asleep() {
+        let (mut manager, _) = manager_with_generated_lake();
+        let resting_mass = manager.total_dense_mass();
+        manager.dehydrate_chunk([1, 0, 1]);
+        assert_eq!(
+            manager.settled_mass_at([40, 10, 40]),
+            manager
+                .generated_water
+                .column_at(40, 40)
+                .map_or(0, |column| column.mass_at(10))
+        );
+        assert!(manager.hydrate_chunk([1, 0, 1]));
+        assert!(!manager.has_active_dense_pages());
+        assert_eq!(manager.total_dense_mass(), resting_mass);
+        manager
+            .pages
+            .iter_mut()
+            .filter(|page| page.coord == [1, 0, 1])
+            .for_each(|page| page.wake_voxel(8, 10, 8));
+        manager.dehydrate_chunk([1, 0, 1]);
+        assert!(manager.hydrate_chunk([1, 0, 1]));
+        assert!(manager.has_active_dense_pages());
     }
 
     #[test]

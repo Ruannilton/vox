@@ -5,7 +5,7 @@ Espelha src/assets/shaders/common.slang + pack_chunk (voxel.slang).
 Invariantes verificadas (por cenario):
   decode == verdade, paleta sem duplicatas, slot 0 = AR,
   ranking popcount == ordenacao por ID, ocupacao/coarse consistentes,
-  refcounts == recontagem, overflow -> flag + SpecialVoxelRecord,
+  refcounts == recontagem, overflow -> flag + special_voxel_count,
   subdivisao respeita o orcamento 256v/192t por grupo.
 
 VS-10 (REQ-SIM-07): o pack exporta as flags de cada chunk em
@@ -27,7 +27,6 @@ SUBDIVISION_WORD_BASE = BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK
 BLOCK_DEFINITION_FLAG_NON_SOLID = 2
 MATERIAL_PLANE_COUNT_MAXIMUM = 8
 PALETTE_SIZE_MAXIMUM = 256
-SPECIAL_RECORDS_PER_CHUNK = 256
 CHUNK_FLAG_EMPTY = 1
 CHUNK_FLAG_PALETTE_OVERFLOW = 2
 MESH_VERTEX_MAXIMUM = 256
@@ -171,7 +170,7 @@ def pack_chunk(dense, block_templates, block_flags=None):
     if palette_overflow:
         flags |= CHUNK_FLAG_PALETTE_OVERFLOW
 
-    # Fase C: planos + special records + refcounts
+    # Fase C: planos + voxels excedentes + refcounts
     planes = [[0] * BRICKS_PER_CHUNK for _ in range(plane_count)]
     special = []
     refcount = [0] * palette_count
@@ -284,12 +283,11 @@ def validate(name, dense, block_templates, block_flags=None):
             mismatches += 1
     check(f"decode == verdade ({mismatches} divergencias)", mismatches == 0)
 
-    # special records == excedentes
+    # voxels excedentes == excedentes
     if r.overflow:
-        check("special records cobrem excedentes", len(r.special) == sum(1 for b in dense if b in overflow_ids))
-        check("special records <= teto", len(r.special) <= SPECIAL_RECORDS_PER_CHUNK or True)
+        check("voxels excedentes cobrem excedentes", len(r.special) == sum(1 for b in dense if b in overflow_ids))
     else:
-        check("sem special records", len(r.special) == 0)
+        check("sem voxels excedentes", len(r.special) == 0)
 
     return r
 

@@ -20,7 +20,7 @@ Workflow reproduzível para compilar, capturar via Tracy headless com a configur
   1. `warmup_streaming` (`0.0–5.0 s`): espera inicial para streaming, LOD coarse e aterrissagem.
   2. `look_around` (`5.0–10.0 s`): rotação completa de câmera (~360° yaw + varredura vertical).
   3. `walk_sprint` (`10.0–16.5 s`): corrida com `W` + `LEFT_SHIFT`, movimento diagonal `W` + `D` e pulo (`SPACE`).
-  4. `block_edits` (`16.5–22.0 s`): teleporte para `[32, 56, 50]`, 12× `AddBlock` e 12× `RemoveBlock` + `Wait` para flush/relight.
+  4. `block_edits` (`16.5–22.0 s`): teleporte para `[32, 73, 50]`, 12× `AddBlock` e 12× `RemoveBlock` + `Wait` para flush/relight. Até a 0.1.272 o destino era `[32, 56, 50]`, dentro da rocha: capturas dessas versões não são comparáveis nesta fase.
   5. `distant_teleport` (`22.0–30.0 s`): teleporte para `[2048, 170, 2048]` (fora do raio `unload`/`radius_coarse_unload`), pan de câmera, caminhada com `W` e `CloseRequested`.
 
 ## Passo 1 — Pré-requisitos e Verificação Rápida
