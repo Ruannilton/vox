@@ -11,12 +11,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 ## Render e Shading
 
-### Correção
-
-| ID | Item | Notas |
-| --- | --- | --- |
-| BLK-89 | **Linha fina na água vista do alto** | No lago `(1728, 576)` aparece uma linha branca de 1 pixel e pontos alinhados; conferir se é a emenda entre a malha distante e a dos chunks simulados |
-
 ### Otimização
 
 | ID | Item | Notas |
