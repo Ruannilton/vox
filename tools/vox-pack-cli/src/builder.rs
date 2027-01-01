@@ -9,23 +9,24 @@ use vox_vpack::{
     BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT, BLOCK_DEFINITION_FLAG_CAST_SHADOWS,
     BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK, BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER,
     BLOCK_DEFINITION_FLAG_FOLIAGE_SCATTER, BLOCK_DEFINITION_FLAG_FOLIAGE_SOFT_LIGHT,
-    BLOCK_DEFINITION_FLAG_FOLIAGE_TUFTS, BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL,
-    BLOCK_DEFINITION_FLAG_NON_SOLID, BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES,
-    BLOCK_DEFINITION_FLAG_SUBVOXEL, BLOCK_DEFINITION_FLAG_TRANSLUCENT,
-    BLOCK_DEFINITION_FLAG_TRANSPARENT, BLOCK_WIND_STYLE_SHIFT, BlockBehaviorDefinition,
-    BlockDefinition, FLUID_FLAG_DAMAGING, FLUID_FLAG_EXTINGUISH_FIRE, FLUID_FLAG_OCEAN_DEFAULT,
-    FLUID_FLAG_WAVE_ANIMATION, FluidDefinition, LIGHT_FLAG_AURA_BOX, LIGHT_FLAG_CAST_SHADOWS,
-    LIGHT_FLAG_FLICKER, LIGHT_FLAG_LOCAL_ROTATION, LIGHT_TYPE_AURA, LIGHT_TYPE_DIRECTIONAL,
-    LIGHT_TYPE_POINT, LIGHT_TYPE_SPOT, LightEmitterDefinition, NOISE_GRAPH_INVALID_ID,
-    PHYSICS_DEFAULT_FRICTION, PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING,
-    PHYSICS_FLAG_HITTABLE, PHYSICS_FLAG_SUBVOXEL_EXACT, PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB,
-    PhysicsDefinition, StructureDefinition, StructurePaletteEntry, StructureParam,
-    TEMPLATE_FLAG_FULL_CUBE, TEMPLATE_FLAG_VMESH, VpackBiomeProperties, VpackBlockRule,
-    VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEcsWasmModule, VpackMobRig,
-    VpackMobSpecies, VpackMobTag, VpackModInfo, VpackOreRule, VpackParticleEffect,
-    VpackStructureProperties, VpackStructureTag, VpackUiFont, VpackUiPatch, VpackUiScreen,
-    VpackUiStyle, VpackUiTexture, VpackVegetationRule, VpackWasmModule, VpackWfcRules,
-    VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph, VpackWorldgenModule,
+    BLOCK_DEFINITION_FLAG_FOLIAGE_TUFTS,
+    BLOCK_DEFINITION_FLAG_NON_SOLID, BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL,
+    BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES, BLOCK_DEFINITION_FLAG_SUBVOXEL,
+    BLOCK_DEFINITION_FLAG_TRANSLUCENT, BLOCK_DEFINITION_FLAG_TRANSPARENT,
+    BLOCK_WIND_STYLE_SHIFT, BlockBehaviorDefinition, BlockDefinition, FLUID_FLAG_DAMAGING,
+    FLUID_FLAG_EXTINGUISH_FIRE, FLUID_FLAG_OCEAN_DEFAULT, FLUID_FLAG_WAVE_ANIMATION,
+    FluidDefinition, LIGHT_FLAG_AURA_BOX, LIGHT_FLAG_CAST_SHADOWS, LIGHT_FLAG_FLICKER,
+    LIGHT_FLAG_LOCAL_ROTATION, LIGHT_TYPE_AURA, LIGHT_TYPE_DIRECTIONAL, LIGHT_TYPE_POINT,
+    LIGHT_TYPE_SPOT, LightEmitterDefinition, NOISE_GRAPH_INVALID_ID, PHYSICS_DEFAULT_FRICTION,
+    PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
+    PHYSICS_FLAG_SUBVOXEL_EXACT, PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB, PhysicsDefinition,
+    StructureDefinition, StructurePaletteEntry, StructureParam, TEMPLATE_FLAG_FULL_CUBE,
+    TEMPLATE_FLAG_VMESH, VpackBiomeProperties, VpackBlockRule, VpackBlockTag, VpackBlockbenchModel,
+    VpackData, VpackEcsWasmModule, VpackMobRig, VpackMobSpecies, VpackMobTag, VpackModInfo,
+    VpackOreRule, VpackParticleEffect, VpackStructureProperties, VpackStructureTag, VpackUiFont,
+    VpackUiPatch, VpackUiScreen, VpackUiStyle, VpackUiTexture, VpackVegetationRule,
+    VpackWasmModule, VpackWfcRules, VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph,
+    VpackWorldgenModule,
 };
 
 use crate::audio::{AudioResourceNames, build_audio};
@@ -227,12 +228,12 @@ pub(crate) fn build_vpack_data(
             solid_value = false;
         }
 
+        flags |= parse_block_foliage(&context_label, fields, is_full_cube)?;
+
         let emission_color = parse_emission_color(&context_label, fields.get("emission"))?;
 
         let mut emitter_def_index = 0u32;
         let mut dynamic_light_requested = false;
-        flags |= parse_block_foliage(&context_label, fields, is_full_cube)?;
-
         if let Some(dyn_val) = fields.get("dynamic_light").filter(|value| !value.is_null()) {
             dynamic_light_requested = dyn_val
                 .as_bool()
@@ -1167,20 +1168,6 @@ fn parse_block_wind(context_label: &str, fields: &Map<String, Value>) -> Result<
     Ok(pack_block_wind(style, strength))
 }
 
-fn inferred_wind_style(fields: &Map<String, Value>) -> u32 {
-    let Some(tags) = fields.get("tags").and_then(Value::as_array) else {
-        return 0;
-    };
-    let is_cube = fields.get("mesh").and_then(Value::as_str) == Some("builtin:cube");
-    for tag_value in tags {
-        match tag_value.as_str().unwrap_or("") {
-            "leaves" => return BLOCK_WIND_STYLE_LEAVES,
-            "vine" if !is_cube => return BLOCK_WIND_STYLE_HANGING,
-            "crop" | "edible_grass" | "flower" | "sapling" | "shrub" | "sprout" if !is_cube => {
-                return BLOCK_WIND_STYLE_BLADE;
-            }
-            _ => {}
-        }
 fn parse_block_foliage(
     context_label: &str,
     fields: &Map<String, Value>,
@@ -1227,6 +1214,20 @@ fn parse_block_foliage(
     Ok(flags)
 }
 
+fn inferred_wind_style(fields: &Map<String, Value>) -> u32 {
+    let Some(tags) = fields.get("tags").and_then(Value::as_array) else {
+        return 0;
+    };
+    let is_cube = fields.get("mesh").and_then(Value::as_str) == Some("builtin:cube");
+    for tag_value in tags {
+        match tag_value.as_str().unwrap_or("") {
+            "leaves" => return BLOCK_WIND_STYLE_LEAVES,
+            "vine" if !is_cube => return BLOCK_WIND_STYLE_HANGING,
+            "crop" | "edible_grass" | "flower" | "sapling" | "shrub" | "sprout" if !is_cube => {
+                return BLOCK_WIND_STYLE_BLADE;
+            }
+            _ => {}
+        }
     }
     0
 }

@@ -294,17 +294,19 @@ pub(crate) fn resolve_and_decode_texture_layer(
         ));
     }
 
-    if state.texture_width == 0 {
     let (layer_width, layer_height) = (width as usize, height as usize);
+    if state.texture_width == 0 {
         state.texture_width = layer_width;
         state.texture_height = layer_height;
     }
-    let fits_current = layer_width <= state.texture_width
-        && state.texture_width.is_multiple_of(layer_width)
-        && state.texture_height * layer_width == layer_height * state.texture_width;
-    let extends_current = layer_width > state.texture_width
-        && layer_width.is_multiple_of(state.texture_width)
-        && state.texture_height * layer_width == layer_height * state.texture_width;
+    let same_proportion =
+        state.texture_height * layer_width == layer_height * state.texture_width;
+    let fits_current = same_proportion
+        && layer_width <= state.texture_width
+        && state.texture_width.is_multiple_of(layer_width);
+    let extends_current = same_proportion
+        && layer_width > state.texture_width
+        && layer_width.is_multiple_of(state.texture_width);
     if extends_current {
         state.texture_width = layer_width;
         state.texture_height = layer_height;
@@ -355,7 +357,6 @@ pub(crate) fn build_texture_mip_chain(
     ))
 }
 
-fn validate_texture_object_keys(
 fn enlarged_layer_pixels(layer: &DecodedTextureLayer, target_width: usize) -> Cow<'_, [u8]> {
     let factor = target_width / layer.width;
     if factor <= 1 {
@@ -380,6 +381,7 @@ fn vertex_fits_block_or_foliage(vertex: &[f64; 3]) -> bool {
             && (FOLIAGE_MESH_BOTTOM..=FOLIAGE_MESH_TOP).contains(&vertex[1]))
 }
 
+fn validate_texture_object_keys(
     context_label: &str,
     object: &Map<String, Value>,
 ) -> Result<(), String> {
