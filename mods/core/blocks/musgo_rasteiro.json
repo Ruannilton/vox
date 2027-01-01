@@ -1,6 +1,6 @@
 {
   "name": "musgo_rasteiro",
-  "mesh": "meshes/rasteira.json",
+  "mesh": "meshes/tapete_vivo.json",
   "texture": "plants/musgo_rasteiro",
   "solid": false,
   "transparent": true,
@@ -40,5 +40,9 @@
   ],
   "biome_tint": {
     "kind": "grass"
+  },
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
   }
 }

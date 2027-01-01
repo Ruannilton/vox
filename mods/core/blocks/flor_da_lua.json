@@ -1,7 +1,7 @@
 {
   "name": "flor_da_lua",
-  "mesh": "builtin:cross",
-  "texture": "plants/flor_da_lua",
+  "mesh": "meshes/flor.json",
+  "texture": "foliage/flor_da_lua",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -45,5 +45,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

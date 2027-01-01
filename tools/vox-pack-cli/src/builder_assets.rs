@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use image::ImageFormat;
@@ -20,7 +21,14 @@ use crate::resolver::ResolvedPack;
 
 pub(crate) const TEXTURE_FACE_TO_SLOT: [usize; 6] = [2, 3, 4, 5, 1, 0];
 
+const FOLIAGE_MESH_RADIUS: f64 = 0.88;
+const FOLIAGE_MESH_BOTTOM: f64 = -0.25;
+const FOLIAGE_MESH_TOP: f64 = 1.4;
+const FOLIAGE_MESH_TOLERANCE: f64 = 1e-6;
+
 pub(crate) struct DecodedTextureLayer {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
     pub(crate) rgba_pixels: Vec<u8>,
 }
 
@@ -287,11 +295,22 @@ pub(crate) fn resolve_and_decode_texture_layer(
     }
 
     if state.texture_width == 0 {
-        state.texture_width = width as usize;
-        state.texture_height = height as usize;
-    } else if width as usize != state.texture_width || height as usize != state.texture_height {
+    let (layer_width, layer_height) = (width as usize, height as usize);
+        state.texture_width = layer_width;
+        state.texture_height = layer_height;
+    }
+    let fits_current = layer_width <= state.texture_width
+        && state.texture_width.is_multiple_of(layer_width)
+        && state.texture_height * layer_width == layer_height * state.texture_width;
+    let extends_current = layer_width > state.texture_width
+        && layer_width.is_multiple_of(state.texture_width)
+        && state.texture_height * layer_width == layer_height * state.texture_width;
+    if extends_current {
+        state.texture_width = layer_width;
+        state.texture_height = layer_height;
+    } else if !fits_current {
         return Err(format!(
-            "{context_label}: textura '{texture_name}' tem dimensões {width}x{height}, divergente de {}x{}",
+            "{context_label}: textura '{texture_name}' tem dimensões {width}x{height}, que não são múltiplo inteiro de {}x{}",
             state.texture_width, state.texture_height
         ));
     }
@@ -300,9 +319,11 @@ pub(crate) fn resolve_and_decode_texture_layer(
     flip_rows_rgba(&mut rgba_pixels, width as usize, height as usize);
 
     let layer_index = state.texture_layers.len() as u32;
-    state
-        .texture_layers
-        .push(DecodedTextureLayer { rgba_pixels });
+    state.texture_layers.push(DecodedTextureLayer {
+        width: layer_width,
+        height: layer_height,
+        rgba_pixels,
+    });
     state
         .texture_hash_cache
         .insert(entry.content_hash, layer_index);
@@ -322,7 +343,7 @@ pub(crate) fn build_texture_mip_chain(
     let layer_bytes = (width as usize) * (height as usize) * 4;
     let mut mip0 = Vec::with_capacity(layer_bytes * (layer_count as usize));
     for layer in &state.texture_layers {
-        mip0.extend_from_slice(&layer.rgba_pixels);
+        mip0.extend_from_slice(&enlarged_layer_pixels(layer, state.texture_width));
     }
     Ok(texture_mip_chain_generate(
         &mip0,
@@ -335,6 +356,30 @@ pub(crate) fn build_texture_mip_chain(
 }
 
 fn validate_texture_object_keys(
+fn enlarged_layer_pixels(layer: &DecodedTextureLayer, target_width: usize) -> Cow<'_, [u8]> {
+    let factor = target_width / layer.width;
+    if factor <= 1 {
+        return Cow::Borrowed(&layer.rgba_pixels);
+    }
+    let mut enlarged = Vec::with_capacity(layer.rgba_pixels.len() * factor * factor);
+    for row in 0..layer.height * factor {
+        let source_row = row / factor;
+        for column in 0..target_width {
+            let source = (source_row * layer.width + column / factor) * 4;
+            enlarged.extend_from_slice(&layer.rgba_pixels[source..source + 4]);
+        }
+    }
+    Cow::Owned(enlarged)
+}
+
+fn vertex_fits_block_or_foliage(vertex: &[f64; 3]) -> bool {
+    let inside_block = vertex.iter().all(|value| (0.0..=1.0).contains(value));
+    let radius = (vertex[0] - 0.5).hypot(vertex[2] - 0.5);
+    inside_block
+        || (radius <= FOLIAGE_MESH_RADIUS + FOLIAGE_MESH_TOLERANCE
+            && (FOLIAGE_MESH_BOTTOM..=FOLIAGE_MESH_TOP).contains(&vertex[1]))
+}
+
     context_label: &str,
     object: &Map<String, Value>,
 ) -> Result<(), String> {
@@ -476,11 +521,10 @@ fn append_inline_mesh_data(
         ));
     }
     for (vertex_index, vertex) in mesh_vertices.iter().enumerate() {
-        if !(0.0..=1.0).contains(&vertex[0])
-            || !(0.0..=1.0).contains(&vertex[1])
-            || !(0.0..=1.0).contains(&vertex[2])
-        {
-            return Err(format!("{context_label}: vértice {vertex_index} fora de [0,1]³"));
+        if !vertex_fits_block_or_foliage(vertex) {
+            return Err(format!(
+                "{context_label}: vértice {vertex_index} fora de [0,1]³ e da sobra de folhagem (raio {FOLIAGE_MESH_RADIUS}, altura de {FOLIAGE_MESH_BOTTOM} a {FOLIAGE_MESH_TOP})"
+            ));
         }
     }
     if let Some(uvs) = mesh_uvs
@@ -583,4 +627,32 @@ fn append_inline_mesh_data(
     }
     state.triangles.extend_from_slice(&packed_triangles);
     Ok(template_index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smaller_textures_grow_by_repeating_pixels() {
+        let layer = DecodedTextureLayer {
+            width: 2,
+            height: 1,
+            rgba_pixels: vec![1, 2, 3, 4, 5, 6, 7, 8],
+        };
+        let row = [1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 5, 6, 7, 8];
+        assert_eq!(
+            enlarged_layer_pixels(&layer, 4).as_ref(),
+            [row, row].concat()
+        );
+        assert_eq!(enlarged_layer_pixels(&layer, 2).as_ref(), layer.rgba_pixels);
+    }
+
+    #[test]
+    fn foliage_vertices_may_leave_the_block_only_inside_the_margin() {
+        assert!(vertex_fits_block_or_foliage(&[1.0, 1.0, 1.0]));
+        assert!(vertex_fits_block_or_foliage(&[1.3, 1.2, 0.5]));
+        assert!(!vertex_fits_block_or_foliage(&[1.5, 0.5, 0.5]));
+        assert!(!vertex_fits_block_or_foliage(&[0.5, 1.5, 0.5]));
+    }
 }

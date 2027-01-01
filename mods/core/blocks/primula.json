@@ -1,7 +1,7 @@
 {
   "name": "primula",
-  "mesh": "builtin:cross",
-  "texture": "plants/primula",
+  "mesh": "meshes/flor.json",
+  "texture": "foliage/primula",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -40,5 +40,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

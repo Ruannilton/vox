@@ -1,7 +1,7 @@
 {
   "name": "cipo_luminoso",
-  "mesh": "builtin:cross",
-  "texture": "cave_vines",
+  "mesh": "meshes/coluna.json",
+  "texture": "foliage/cipo_luminoso",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -35,5 +35,9 @@
   },
   "tags": [
     "vine"
-  ]
+  ],
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
+  }
 }

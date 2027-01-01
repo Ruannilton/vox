@@ -1,7 +1,7 @@
 {
   "name": "cana",
-  "mesh": "builtin:cross",
-  "texture": "sugar_cane",
+  "mesh": "meshes/coluna.json",
+  "texture": "foliage/sugar_cane",
   "transparent": true,
   "tags": [
     "plant",
@@ -48,5 +48,11 @@
       "ticker": "vox:column_growth",
       "mean_interval_seconds": 120.0
     }
-  ]
+  ],
+  "solid": false,
+  "cast_shadows": false,
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
+  }
 }

@@ -1,11 +1,15 @@
 {
   "name": "brain_coral",
-  "mesh": "builtin:cross",
-  "texture": "brain_coral",
+  "mesh": "meshes/arbusto_baixo.json",
+  "texture": "foliage/brain_coral",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "tags": [
     "aquatic_plant"
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

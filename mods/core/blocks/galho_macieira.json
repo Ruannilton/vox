@@ -13,5 +13,10 @@
       "next_block": "core:galho_macieira_florido",
       "mean_interval_seconds": 900.0
     }
-  ]
+  ],
+  "foliage": {
+    "tufts": true,
+    "soft_light": true
+  },
+  "cull_neighbors": true
 }

@@ -179,7 +179,7 @@ MeshTemplate :: struct {
 
 ### 6.1 Contrato de carga
 
-- **Regra do voxel unitário:** todo voxel ocupa 1 unidade³; vértices do template devem estar em [0,1]³ (rejeitados no load caso contrário). Objetos maiores são divididos em múltiplos voxels-parte no registro.
+- **Regra do voxel unitário:** todo voxel ocupa 1 unidade³; vértices do template devem estar em [0,1]³ (o empacotador rejeita o resto). A exceção é a sobra de folhagem: raio horizontal de até `0,88` a partir do centro e altura de `-0,25` a `1,4`. Objetos maiores são divididos em múltiplos voxels-parte no registro.
 - **Regra das UVs (VS-11):** quando o template tem pool de UVs (`uv_offset != 0xFFFFFFFF`), todo vértice deve ter UV em [0,1]² — o load rejeita com o índice do template e do vértice (mesmo padrão da regra do voxel unitário). Template sem pool de UVs é válido: o mesh shader emite a sentinela `(-1,-1)` e o fragment usa o triplanar (fallback).
 - **Limites por template:** até 32 vértices e 24 triângulos pior-caso. Com esses limites, a subdivisão ×4 (8 voxels/grupo) sempre cabe no orçamento: 8×32 = 256 vértices, 8×24 = 192 triângulos.
 - **worst_case_tris** é pré-computado pela CPU: triângulos nunca culpados +, por eixo, max(tris na face+, tris na face−).
@@ -879,6 +879,15 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Não executado**: `.\vox build`, `.\vox build --tracy`, replay com `--validation --full-teardown` e captura Tracy. Nenhum número de desempenho foi medido.
 - **Pendências**: lista completa em `00-especificacao-raiz.md`, seção "Terreno sob estruturas e proteção de construções", e em `docs/tracking/backlog.md` (`BLK-103`, `BLK-110`).
 - **Vox Mod Studio**: campos numéricos de `terrain_fit` e `roads` ficam em `struct_fit_inputs`, ligados a `set_terrain_fit_number`, com limites de `vox_vpack::terrain_fit`.
+
+## Folhagem cheia (`living-foliage`)
+
+- **Campo `foliage`** dos blocos: `tufts`, `scatter` e `soft_light`, nos bits `10`, `11` e `12` de `BlockDefinition.flags`. Exemplos em [estrutura-mod-vmod.md](sdk/estrutura-mod-vmod.md).
+- **Tufos** (`lib/foliage.slang`): no caminho rápido do cubo, cada face visível emite mais um quad, maior que o bloco, com giro, inclinação e distância próprios por posição. A face do cubo usa só o miolo da textura, escurecido.
+- **Orçamento**: uma folha com tufos custa até `24` vértices e `12` triângulos. `block_worst_case_triangles` conta o dobro para ela em `voxel.slang` e `edit.slang`, o que escolhe a subdivisão certa do brick.
+- **Culling**: a caixa de chunks e de bricks com algum bloco não opaco cresce `0,7` bloco (`FOLIAGE_OVERHANG`).
+- **Distância**: o tufo encolhe entre `72` e `96` blocos e depois deixa de ser emitido. O LOD coarse não muda.
+- **Simulação**: `python tools/sim/foliage_sim.py` confere orçamento e sobra, lendo as constantes do shader.
 
 ## Conteúdo do mod `core`
 

@@ -1,7 +1,7 @@
 {
   "name": "samambaia_dourada",
-  "mesh": "builtin:cross",
-  "texture": "plants/samambaia_dourada",
+  "mesh": "meshes/samambaia.json",
+  "texture": "foliage/samambaia_dourada",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -39,5 +39,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

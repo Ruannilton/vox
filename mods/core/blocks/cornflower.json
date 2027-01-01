@@ -1,7 +1,7 @@
 {
   "name": "cornflower",
-  "mesh": "builtin:cross",
-  "texture": "cornflower",
+  "mesh": "meshes/flor.json",
+  "texture": "foliage/cornflower",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -40,5 +40,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

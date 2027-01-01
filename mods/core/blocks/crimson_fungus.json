@@ -1,8 +1,12 @@
 {
   "name": "crimson_fungus",
-  "mesh": "builtin:cross",
-  "texture": "crimson_fungus",
+  "mesh": "meshes/cogumelo.json",
+  "texture": "foliage/crimson_fungus",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "foliage": {
+    "scatter": true,
+    "soft_light": false
+  }
 }

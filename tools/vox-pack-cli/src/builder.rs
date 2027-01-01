@@ -8,23 +8,24 @@ use vox_vpack::{
     BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME, BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER,
     BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT, BLOCK_DEFINITION_FLAG_CAST_SHADOWS,
     BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK, BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER,
-    BLOCK_DEFINITION_FLAG_NON_SOLID, BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL,
-    BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES, BLOCK_DEFINITION_FLAG_SUBVOXEL,
-    BLOCK_DEFINITION_FLAG_TRANSLUCENT, BLOCK_DEFINITION_FLAG_TRANSPARENT,
-    BLOCK_WIND_STYLE_SHIFT, BlockBehaviorDefinition, BlockDefinition, FLUID_FLAG_DAMAGING,
-    FLUID_FLAG_EXTINGUISH_FIRE, FLUID_FLAG_OCEAN_DEFAULT, FLUID_FLAG_WAVE_ANIMATION,
-    FluidDefinition, LIGHT_FLAG_AURA_BOX, LIGHT_FLAG_CAST_SHADOWS, LIGHT_FLAG_FLICKER,
-    LIGHT_FLAG_LOCAL_ROTATION, LIGHT_TYPE_AURA, LIGHT_TYPE_DIRECTIONAL, LIGHT_TYPE_POINT,
-    LIGHT_TYPE_SPOT, LightEmitterDefinition, NOISE_GRAPH_INVALID_ID, PHYSICS_DEFAULT_FRICTION,
-    PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
-    PHYSICS_FLAG_SUBVOXEL_EXACT, PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB, PhysicsDefinition,
-    StructureDefinition, StructurePaletteEntry, StructureParam, TEMPLATE_FLAG_FULL_CUBE,
-    TEMPLATE_FLAG_VMESH, VpackBiomeProperties, VpackBlockRule, VpackBlockTag, VpackBlockbenchModel,
-    VpackData, VpackEcsWasmModule, VpackMobRig, VpackMobSpecies, VpackMobTag, VpackModInfo,
-    VpackOreRule, VpackParticleEffect, VpackStructureProperties, VpackStructureTag, VpackUiFont,
-    VpackUiPatch, VpackUiScreen, VpackUiStyle, VpackUiTexture, VpackVegetationRule,
-    VpackWasmModule, VpackWfcRules, VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph,
-    VpackWorldgenModule,
+    BLOCK_DEFINITION_FLAG_FOLIAGE_SCATTER, BLOCK_DEFINITION_FLAG_FOLIAGE_SOFT_LIGHT,
+    BLOCK_DEFINITION_FLAG_FOLIAGE_TUFTS, BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL,
+    BLOCK_DEFINITION_FLAG_NON_SOLID, BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES,
+    BLOCK_DEFINITION_FLAG_SUBVOXEL, BLOCK_DEFINITION_FLAG_TRANSLUCENT,
+    BLOCK_DEFINITION_FLAG_TRANSPARENT, BLOCK_WIND_STYLE_SHIFT, BlockBehaviorDefinition,
+    BlockDefinition, FLUID_FLAG_DAMAGING, FLUID_FLAG_EXTINGUISH_FIRE, FLUID_FLAG_OCEAN_DEFAULT,
+    FLUID_FLAG_WAVE_ANIMATION, FluidDefinition, LIGHT_FLAG_AURA_BOX, LIGHT_FLAG_CAST_SHADOWS,
+    LIGHT_FLAG_FLICKER, LIGHT_FLAG_LOCAL_ROTATION, LIGHT_TYPE_AURA, LIGHT_TYPE_DIRECTIONAL,
+    LIGHT_TYPE_POINT, LIGHT_TYPE_SPOT, LightEmitterDefinition, NOISE_GRAPH_INVALID_ID,
+    PHYSICS_DEFAULT_FRICTION, PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING,
+    PHYSICS_FLAG_HITTABLE, PHYSICS_FLAG_SUBVOXEL_EXACT, PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB,
+    PhysicsDefinition, StructureDefinition, StructurePaletteEntry, StructureParam,
+    TEMPLATE_FLAG_FULL_CUBE, TEMPLATE_FLAG_VMESH, VpackBiomeProperties, VpackBlockRule,
+    VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEcsWasmModule, VpackMobRig,
+    VpackMobSpecies, VpackMobTag, VpackModInfo, VpackOreRule, VpackParticleEffect,
+    VpackStructureProperties, VpackStructureTag, VpackUiFont, VpackUiPatch, VpackUiScreen,
+    VpackUiStyle, VpackUiTexture, VpackVegetationRule, VpackWasmModule, VpackWfcRules,
+    VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph, VpackWorldgenModule,
 };
 
 use crate::audio::{AudioResourceNames, build_audio};
@@ -230,6 +231,8 @@ pub(crate) fn build_vpack_data(
 
         let mut emitter_def_index = 0u32;
         let mut dynamic_light_requested = false;
+        flags |= parse_block_foliage(&context_label, fields, is_full_cube)?;
+
         if let Some(dyn_val) = fields.get("dynamic_light").filter(|value| !value.is_null()) {
             dynamic_light_requested = dyn_val
                 .as_bool()
@@ -1178,6 +1181,52 @@ fn inferred_wind_style(fields: &Map<String, Value>) -> u32 {
             }
             _ => {}
         }
+fn parse_block_foliage(
+    context_label: &str,
+    fields: &Map<String, Value>,
+    is_full_cube: bool,
+) -> Result<u32, String> {
+    let Some(value) = fields.get("foliage").filter(|item| !item.is_null()) else {
+        return Ok(0);
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("{context_label}: 'foliage' deve ser objeto"))?;
+    let mut flags = 0;
+    for (key, item) in object {
+        let flag = match key.as_str() {
+            "tufts" => BLOCK_DEFINITION_FLAG_FOLIAGE_TUFTS,
+            "scatter" => BLOCK_DEFINITION_FLAG_FOLIAGE_SCATTER,
+            "soft_light" => BLOCK_DEFINITION_FLAG_FOLIAGE_SOFT_LIGHT,
+            _ => {
+                return Err(format!(
+                    "{context_label}: chave desconhecida 'foliage.{key}' (use 'tufts', 'scatter' ou 'soft_light')"
+                ));
+            }
+        };
+        let enabled = item
+            .as_bool()
+            .ok_or_else(|| format!("{context_label}: 'foliage.{key}' deve ser booleano"))?;
+        if enabled {
+            flags |= flag;
+        }
+    }
+    let has_tufts = flags & BLOCK_DEFINITION_FLAG_FOLIAGE_TUFTS != 0;
+    let renders_inner_faces =
+        fields.get("render_inner_faces").and_then(Value::as_bool) == Some(true);
+    if has_tufts && (!is_full_cube || renders_inner_faces) {
+        return Err(format!(
+            "{context_label}: 'foliage.tufts' exige cubo inteiro sem 'render_inner_faces'"
+        ));
+    }
+    if flags & BLOCK_DEFINITION_FLAG_FOLIAGE_SCATTER != 0 && is_full_cube {
+        return Err(format!(
+            "{context_label}: 'foliage.scatter' não vale para cubo inteiro"
+        ));
+    }
+    Ok(flags)
+}
+
     }
     0
 }

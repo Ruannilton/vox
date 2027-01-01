@@ -1,7 +1,7 @@
 {
   "name": "muda_cogumelo_vermelho",
-  "mesh": "builtin:cross",
-  "texture": "plants/muda_cogumelo_vermelho",
+  "mesh": "meshes/cogumelo.json",
+  "texture": "foliage/muda_cogumelo_vermelho",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -53,5 +53,9 @@
       "tag": "soil"
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": false
   }
 }

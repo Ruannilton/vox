@@ -1,7 +1,7 @@
 {
   "name": "short_grass",
-  "mesh": "builtin:cross",
-  "texture": "short_grass",
+  "mesh": "meshes/touceira_baixa.json",
+  "texture": "foliage/short_grass",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -10,5 +10,9 @@
   },
   "tags": [
     "edible_grass"
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

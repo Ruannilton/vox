@@ -1,11 +1,15 @@
 {
   "name": "bamboo_sapling",
-  "mesh": "builtin:cross",
-  "texture": "bamboo_stage0",
+  "mesh": "meshes/muda.json",
+  "texture": "foliage/bamboo_sapling",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "wind": {
     "style": "blade"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

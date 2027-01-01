@@ -1,7 +1,7 @@
 {
   "name": "rosa_de_inverno",
-  "mesh": "builtin:cross",
-  "texture": "plants/rosa_de_inverno",
+  "mesh": "meshes/arbusto_baixo.json",
+  "texture": "foliage/rosa_de_inverno",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -40,5 +40,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 14400.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

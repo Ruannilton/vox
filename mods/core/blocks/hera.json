@@ -1,6 +1,6 @@
 {
   "name": "hera",
-  "mesh": "meshes/rasteira.json",
+  "mesh": "meshes/tapete_vivo.json",
   "texture": "plants/hera",
   "solid": false,
   "transparent": true,
@@ -39,5 +39,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
+  }
 }

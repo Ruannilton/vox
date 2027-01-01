@@ -1,7 +1,7 @@
 {
   "name": "broto_papoula_do_deserto",
-  "mesh": "builtin:cross",
-  "texture": "plants/broto",
+  "mesh": "meshes/touceira_baixa.json",
+  "texture": "foliage/broto",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -70,5 +70,9 @@
       ]
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

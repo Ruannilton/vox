@@ -296,7 +296,7 @@ struct MeshVertex {
     uint   block_id       : BLENDINDICES;
     float2 uv             : TEXCOORD0;
     uint   color          : COLOR0;
-    uint   transition     : TEXCOORD1; // bits 0..1 = modo (0/1 sai/2 entra) | bits 8..15 = peso 0..255 | bits 16..18 = face + 1 | bit 19 = malha coarse
+    uint   transition     : TEXCOORD1; // bits 0..1 = modo (0/1 sai/2 entra) | bits 8..15 = peso 0..255 | bits 16..18 = face + 1 | bit 19 = malha coarse | bits 20..23 = miolo da folhagem 0..15
 };
 
 struct HeavyTemplate {

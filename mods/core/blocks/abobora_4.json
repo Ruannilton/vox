@@ -1,7 +1,7 @@
 {
   "name": "abobora_4",
-  "mesh": "meshes/cultivo.json",
-  "texture": "plants/abobora_4",
+  "mesh": "meshes/abobora_grande.json",
+  "texture": "foliage/abobora_4",
   "solid": false,
   "transparent": true,
   "cast_shadows": false,
@@ -27,5 +27,9 @@
       "tag": "soil"
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
   }
 }

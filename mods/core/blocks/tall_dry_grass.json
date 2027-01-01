@@ -1,11 +1,15 @@
 {
   "name": "tall_dry_grass",
-  "mesh": "builtin:cross",
-  "texture": "tall_dry_grass",
+  "mesh": "meshes/touceira_alta.json",
+  "texture": "foliage/tall_dry_grass",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "tags": [
     "edible_grass"
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

@@ -1,8 +1,12 @@
 {
   "name": "cactus_flower",
-  "mesh": "builtin:cross",
-  "texture": "cactus_flower",
+  "mesh": "meshes/flor_em_taca.json",
+  "texture": "foliage/cactus_flower",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

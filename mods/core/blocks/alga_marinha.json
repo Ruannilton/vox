@@ -1,7 +1,7 @@
 {
   "name": "alga_marinha",
-  "mesh": "builtin:cross",
-  "texture": "plants/alga_marinha",
+  "mesh": "meshes/touceira.json",
+  "texture": "foliage/alga_marinha",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -25,5 +25,9 @@
       ]
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

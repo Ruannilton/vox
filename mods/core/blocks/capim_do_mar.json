@@ -1,7 +1,7 @@
 {
   "name": "capim_do_mar",
-  "mesh": "builtin:cross",
-  "texture": "plants/capim_do_mar",
+  "mesh": "meshes/touceira.json",
+  "texture": "foliage/capim_do_mar",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -39,5 +39,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

@@ -1,7 +1,7 @@
 {
   "name": "anemona_rosa",
-  "mesh": "builtin:cross",
-  "texture": "plants/anemona_rosa",
+  "mesh": "meshes/arbusto_baixo.json",
+  "texture": "foliage/anemona_rosa",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -24,5 +24,9 @@
       ]
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }
