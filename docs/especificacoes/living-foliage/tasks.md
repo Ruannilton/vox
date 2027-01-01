@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-g13we5`
 - **Atualizado em**: 2027-01-01
-- **Próximo passo**: `FOL-08`, com a vez do PC
-- **Bloqueios e achados**: o Ruan escolheu texturas de 16 pixels (2027-01-01), que podem mudar depois por `TEXTURE_SIZE`. As folhas usam `cull_neighbors: true`. `generate.py` na `main` já reescreve cinco biomas subterrâneos só por formatação; eles ficaram de fora deste PR. Primeira rodada no PC (e4a7190 contra 5662e20, RTX 3050): 0 VUIDs, `untracked_frees` 0, sem buracos nem cortes, mas cores desbotadas e copas em remendos. Causa: a normal quase vertical do `soft_light` trocava a face usada pelo Surface Cache, e as texturas eram mais claras que as antigas. Corrigido em bb21b3a e conferido nas fotos. A segunda rodada achou riscos pretos em plantas rasteiras (normal para baixo), corrigidos com o valor absoluto de y; falta a conferência final.
+- **Próximo passo**: aprovação do Ruan sobre a aparência e o custo, e merge do PR 66
+- **Bloqueios e achados**: o Ruan escolheu texturas de 16 pixels (2027-01-01), que podem mudar depois por `TEXTURE_SIZE`. As folhas usam `cull_neighbors: true`. `generate.py` na `main` já reescreve cinco biomas subterrâneos só por formatação; eles ficaram de fora deste PR. Primeira rodada no PC (e4a7190 contra 5662e20, RTX 3050): 0 VUIDs, `untracked_frees` 0, sem buracos nem cortes, mas cores desbotadas e copas em remendos. Causa: a normal quase vertical do `soft_light` trocava a face usada pelo Surface Cache, e as texturas eram mais claras que as antigas. Corrigido em bb21b3a e conferido nas fotos. A segunda rodada achou riscos pretos em plantas rasteiras (normal para baixo), corrigidos com o valor absoluto de y; conferidos na rodada final (07b8b27). Ficou de fora: margarida e girassol parecem lâminas cruzadas vistos de raspão.
 
 ## Regras de Execução
 
@@ -52,7 +52,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: especificação raiz, arquitetura, manual técnico, `estrutura-mod-vmod.md`, `conteudo-do-core.md`.
   - **Validação**: CI do GitHub Actions.
 
-- [ ] **FOL-08 — Antes, depois e custo no PC**
+- [x] **FOL-08 — Antes, depois e custo no PC**
   - **Escopo**: mesma câmera e mesmo replay na `main` e na branch; GPU, VRAM, carga, VUIDs e `untracked_frees`.
   - **Validação**: imagens e tabela neste arquivo.
 
@@ -74,3 +74,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 | GPU p95 (ms) | 9,19 | 10,18 |
 | `draw_mesh_p1` (ms) | 1,90 | 2,94 |
 | VRAM (MiB) | 946,1 | 946,0 |
+
+### Rodada final, floresta densa (`07b8b27`, base `5662e20`)
+
+| | Base (4 capturas) | Nova (2 capturas) |
+|---|---|---|
+| GPU média (ms) | 9,00 | 9,92 |
+| GPU p95 (ms) | 9,19 | 10,13 |
+| `draw_mesh_p1` (ms) | 1,90 | 2,91 |
+| VRAM (MiB) | 946,1 | 946,0 |
+
+0 VUIDs e `untracked_frees` 0 nos três pools, com `--validation --full-teardown`. Cores médias do carvalho a até 5 níveis por canal da base. Sem tremulação na aproximação de 97 a 43 blocos. Imagens em `C:\vox-agua\bin\debug\vegetacao\fotos`.
