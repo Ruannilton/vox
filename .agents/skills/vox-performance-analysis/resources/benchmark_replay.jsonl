@@ -96,33 +96,33 @@
 {"t": 13.500, "type": "KeyPress", "key": 32, "key_name": "SPACE", "duration": 0.15}
 {"t": 15.800, "type": "Wait", "seconds": 0.7}
 {"t": 16.490, "type": "Marker", "name": "block_edits"}
-{"t": 16.500, "type": "TeleportTo", "position": [32.0, 56.0, 50.0]}
-{"t": 16.550, "type": "LookAt", "target": [32.0, 53.0, 46.0]}
-{"t": 17.000, "type": "AddBlock", "position": [30, 53, 46], "block_id": 1}
-{"t": 17.150, "type": "AddBlock", "position": [31, 53, 46], "block_id": 2}
-{"t": 17.300, "type": "AddBlock", "position": [32, 53, 46], "block_id": 3}
-{"t": 17.450, "type": "AddBlock", "position": [33, 53, 46], "block_id": 1}
-{"t": 17.600, "type": "AddBlock", "position": [34, 53, 46], "block_id": 2}
-{"t": 17.750, "type": "AddBlock", "position": [35, 53, 46], "block_id": 3}
-{"t": 17.900, "type": "AddBlock", "position": [30, 54, 46], "block_id": 1}
-{"t": 18.050, "type": "AddBlock", "position": [31, 54, 46], "block_id": 2}
-{"t": 18.200, "type": "AddBlock", "position": [32, 54, 46], "block_id": 3}
-{"t": 18.350, "type": "AddBlock", "position": [33, 54, 46], "block_id": 1}
-{"t": 18.500, "type": "AddBlock", "position": [34, 54, 46], "block_id": 2}
-{"t": 18.650, "type": "AddBlock", "position": [35, 54, 46], "block_id": 3}
+{"t": 16.500, "type": "TeleportTo", "position": [32.0, 73.0, 50.0]}
+{"t": 16.550, "type": "LookAt", "target": [32.0, 70.0, 46.0]}
+{"t": 17.000, "type": "AddBlock", "position": [30, 70, 46], "block_id": 1}
+{"t": 17.150, "type": "AddBlock", "position": [31, 70, 46], "block_id": 2}
+{"t": 17.300, "type": "AddBlock", "position": [32, 70, 46], "block_id": 3}
+{"t": 17.450, "type": "AddBlock", "position": [33, 70, 46], "block_id": 1}
+{"t": 17.600, "type": "AddBlock", "position": [34, 70, 46], "block_id": 2}
+{"t": 17.750, "type": "AddBlock", "position": [35, 70, 46], "block_id": 3}
+{"t": 17.900, "type": "AddBlock", "position": [30, 71, 46], "block_id": 1}
+{"t": 18.050, "type": "AddBlock", "position": [31, 71, 46], "block_id": 2}
+{"t": 18.200, "type": "AddBlock", "position": [32, 71, 46], "block_id": 3}
+{"t": 18.350, "type": "AddBlock", "position": [33, 71, 46], "block_id": 1}
+{"t": 18.500, "type": "AddBlock", "position": [34, 71, 46], "block_id": 2}
+{"t": 18.650, "type": "AddBlock", "position": [35, 71, 46], "block_id": 3}
 {"t": 19.000, "type": "Wait", "seconds": 0.8}
-{"t": 19.800, "type": "RemoveBlock", "position": [30, 53, 46]}
-{"t": 19.950, "type": "RemoveBlock", "position": [31, 53, 46]}
-{"t": 20.100, "type": "RemoveBlock", "position": [32, 53, 46]}
-{"t": 20.250, "type": "RemoveBlock", "position": [33, 53, 46]}
-{"t": 20.400, "type": "RemoveBlock", "position": [34, 53, 46]}
-{"t": 20.550, "type": "RemoveBlock", "position": [35, 53, 46]}
-{"t": 20.700, "type": "RemoveBlock", "position": [30, 54, 46]}
-{"t": 20.850, "type": "RemoveBlock", "position": [31, 54, 46]}
-{"t": 21.000, "type": "RemoveBlock", "position": [32, 54, 46]}
-{"t": 21.150, "type": "RemoveBlock", "position": [33, 54, 46]}
-{"t": 21.300, "type": "RemoveBlock", "position": [34, 54, 46]}
-{"t": 21.450, "type": "RemoveBlock", "position": [35, 54, 46]}
+{"t": 19.800, "type": "RemoveBlock", "position": [30, 70, 46]}
+{"t": 19.950, "type": "RemoveBlock", "position": [31, 70, 46]}
+{"t": 20.100, "type": "RemoveBlock", "position": [32, 70, 46]}
+{"t": 20.250, "type": "RemoveBlock", "position": [33, 70, 46]}
+{"t": 20.400, "type": "RemoveBlock", "position": [34, 70, 46]}
+{"t": 20.550, "type": "RemoveBlock", "position": [35, 70, 46]}
+{"t": 20.700, "type": "RemoveBlock", "position": [30, 71, 46]}
+{"t": 20.850, "type": "RemoveBlock", "position": [31, 71, 46]}
+{"t": 21.000, "type": "RemoveBlock", "position": [32, 71, 46]}
+{"t": 21.150, "type": "RemoveBlock", "position": [33, 71, 46]}
+{"t": 21.300, "type": "RemoveBlock", "position": [34, 71, 46]}
+{"t": 21.450, "type": "RemoveBlock", "position": [35, 71, 46]}
 {"t": 21.500, "type": "Wait", "seconds": 0.5}
 {"t": 21.990, "type": "Marker", "name": "distant_teleport"}
 {"t": 22.000, "type": "TeleportTo", "position": [2048.0, 170.0, 2048.0]}
