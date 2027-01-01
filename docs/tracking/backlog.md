@@ -73,7 +73,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-93 | **Ajustes finos de luz em ambientes fechados** | `gi_quality = reduced` ainda mostra granulação fina e pontos claros em alguns tijolos; a água em cavernas ainda reflete o céu |
+| BLK-126 | **Clarão de granulação na luz global** | No Ultra, `full` e `reduced`, a imagem inteira fica granulada por um instante, cerca de uma vez a cada 2 s, perto da origem do mundo; a 1000 blocos não ocorre (visto na 0.1.279 e com os shaders da 0.1.278). Causa desconhecida; conferir quem chama `invalidate_history` |
+| BLK-127 | **Travamento ao redimensionar a janela na abertura** | Visto uma vez na 0.1.279, com um roteiro que redimensiona a janela logo ao abrir; não se repetiu redimensionando mais tarde |
 
 ### Feature
 
