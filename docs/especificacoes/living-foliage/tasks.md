@@ -8,7 +8,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Branch**: `claude/project-thread-g13we5`
 - **Atualizado em**: 2027-01-01
 - **Próximo passo**: `FOL-08`, com a vez do PC
-- **Bloqueios e achados**: o Ruan escolheu texturas de 16 pixels (2027-01-01), que podem mudar depois por `TEXTURE_SIZE`. As folhas usam `cull_neighbors: true`. `generate.py` na `main` já reescreve cinco biomas subterrâneos só por formatação; eles ficaram de fora deste PR. Primeira rodada no PC (e4a7190 contra 5662e20, RTX 3050): 0 VUIDs, `untracked_frees` 0, sem buracos nem cortes, mas cores desbotadas e copas em remendos. Causa: a normal quase vertical do `soft_light` trocava a face usada pelo Surface Cache, e as texturas eram mais claras que as antigas. Corrigido no código; falta repetir as fotos.
+- **Bloqueios e achados**: o Ruan escolheu texturas de 16 pixels (2027-01-01), que podem mudar depois por `TEXTURE_SIZE`. As folhas usam `cull_neighbors: true`. `generate.py` na `main` já reescreve cinco biomas subterrâneos só por formatação; eles ficaram de fora deste PR. Primeira rodada no PC (e4a7190 contra 5662e20, RTX 3050): 0 VUIDs, `untracked_frees` 0, sem buracos nem cortes, mas cores desbotadas e copas em remendos. Causa: a normal quase vertical do `soft_light` trocava a face usada pelo Surface Cache, e as texturas eram mais claras que as antigas. Corrigido em bb21b3a e conferido nas fotos. A segunda rodada achou riscos pretos em plantas rasteiras (normal para baixo), corrigidos com o valor absoluto de y; falta a conferência final.
 
 ## Regras de Execução
 
@@ -65,3 +65,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 | `draw_mesh_p1` (ms) | 0,45 | 0,55 | 1,92 | 2,92 |
 | VRAM (MiB) | 946,1 | 946,0 | 946,1 | 946,0 |
 | Carga do terreno (s) | 5,6 | 5,8 | 8,8 | 8,7 |
+
+### Segunda rodada, floresta densa (`bb21b3a`)
+
+| | Base (4 capturas) | Nova (2 capturas) |
+|---|---|---|
+| GPU média (ms) | 9,00 | 9,99 |
+| GPU p95 (ms) | 9,19 | 10,18 |
+| `draw_mesh_p1` (ms) | 1,90 | 2,94 |
+| VRAM (MiB) | 946,1 | 946,0 |

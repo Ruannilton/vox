@@ -9,7 +9,7 @@ from foliage_sprites import (
 )
 from output import CORE_DIRECTORY, merge_into_block
 
-LEAF_GREENS = ["#12330A", "#1D4D0E", "#2C6A15", "#3F8420", "#5DA334"]
+LEAF_GREENS = ["#0F2C06", "#174307", "#235C0B", "#337413", "#4D9226"]
 BRIGHT_GREENS = ["#234712", "#32611A", "#467D26", "#5E9836", "#80B552"]
 DEEP_GREENS = ["#0E2F0A", "#18480E", "#256412", "#357F1C", "#509C30"]
 OLIVE_GREENS = ["#2A3410", "#3D4A16", "#54621D", "#6D7C28", "#8C9A3C"]

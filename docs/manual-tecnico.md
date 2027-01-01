@@ -886,7 +886,7 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Tufos** (`lib/foliage.slang`): no caminho rápido do cubo, cada face visível emite mais um quad, maior que o bloco, com giro, inclinação e distância próprios por posição. A face do cubo usa só o miolo da textura, escurecido.
 - **Orçamento**: uma folha com tufos custa até `24` vértices e `12` triângulos. `block_worst_case_triangles` conta o dobro para ela em `voxel.slang` e `edit.slang`, o que escolhe a subdivisão certa do brick.
 - **Culling**: a caixa de chunks e de bricks com algum bloco não opaco cresce `0,7` bloco (`FOLIAGE_OVERHANG`).
-- **Distância**: o tufo encolhe entre `72` e `96` blocos e depois deixa de ser emitido. O LOD coarse não muda.
+- **Distância**: o tufo encolhe entre `56` e `80` blocos e depois deixa de ser emitido. O LOD coarse não muda.
 - **Simulação**: `python tools/sim/foliage_sim.py` confere orçamento e sobra, lendo as constantes do shader.
 
 ## Conteúdo do mod `core`

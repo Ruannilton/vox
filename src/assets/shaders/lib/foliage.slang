@@ -6,14 +6,14 @@ static const float  FOLIAGE_TUFT_TILT         = 0.24;
 static const float  FOLIAGE_TUFT_TURN         = 0.5;
 static const float  FOLIAGE_TUFT_LIFT_MINIMUM = 0.10;
 static const float  FOLIAGE_TUFT_LIFT_RANGE   = 0.12;
-static const float  FOLIAGE_TUFT_FADE_START   = 72.0;
-static const float  FOLIAGE_TUFT_FADE_END     = 96.0;
+static const float  FOLIAGE_TUFT_FADE_START   = 56.0;
+static const float  FOLIAGE_TUFT_FADE_END     = 80.0;
 static const float  FOLIAGE_INNER_UV_SCALE    = 0.44;
 static const float  FOLIAGE_INNER_DARKENING   = 0.38;
 static const float  FOLIAGE_SCATTER_REACH     = 0.18;
 static const float  FOLIAGE_SCATTER_SCALE     = 0.15;
 static const float  FOLIAGE_HALF_TURN         = 3.14159265;
-static const float  FOLIAGE_CANOPY_LIFT       = 0.3;
+static const float  FOLIAGE_CANOPY_LIFT       = 0.15;
 static const float  FOLIAGE_PLANT_LIFT        = 0.6;
 
 uint foliage_hash(int3 voxel) {
@@ -78,7 +78,7 @@ float3 foliage_scattered_position(float3 local_position, int3 world_voxel) {
 
 float3 foliage_soft_normal(uint encoded_face, float3 surface_normal) {
     if (encoded_face == 0u) {
-        return normalize(float3(0.0, FOLIAGE_PLANT_LIFT, 0.0) + surface_normal);
+        return normalize(float3(surface_normal.x, abs(surface_normal.y) + FOLIAGE_PLANT_LIFT, surface_normal.z));
     }
     float3 outward = float3(FACE_NORMALS[encoded_face - 1u]);
     return normalize(outward + float3(0.0, FOLIAGE_CANOPY_LIFT, 0.0));

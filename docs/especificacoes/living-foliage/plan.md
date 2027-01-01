@@ -28,7 +28,7 @@ Trocar o visual da vegetação, hoje em cubos (copas) e em planos cruzados (plan
 - **Empacotador**: aceita vértices fora de `[0,1]³` até raio horizontal `0,88` do centro do bloco e altura de `-0,25` a `1,4`; amplia texturas menores por repetição de pixel até a maior do pacote (múltiplos inteiros).
 - **Orçamento do mesh shader**: folha com tufos custa até `24` vértices e `12` triângulos (3 faces visíveis), dentro de `256v/192t` por 8 voxels. `voxel.slang` e `edit.slang` contam o dobro de triângulos para `tufts`. Modelos de planta seguem `32v/24t`.
 - **Culling**: a caixa dos bricks com algum bloco não opaco cresce `0,7` bloco (`FOLIAGE_OVERHANG`); bricks só de blocos opacos ficam iguais. Chunks crescem sempre.
-- **Distância**: o tufo encolhe entre `72` e `96` blocos e deixa de ser emitido depois disso.
+- **Distância**: o tufo encolhe entre `56` e `80` blocos e deixa de ser emitido depois disso.
 - `BlockDefinition`, `MeshTemplate` e o formato `.vpack` não mudam de tamanho.
 
 ## 4. Fases

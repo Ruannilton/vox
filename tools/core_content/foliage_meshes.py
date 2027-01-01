@@ -88,6 +88,9 @@ def fronds(reach: float = 0.62, height: float = 0.75) -> FoliageMesh:
 STEM_REGION = (0.0, 0.0, 0.5, 1.0)
 HEAD_REGION = (0.5, 0.0, 1.0, 0.5)
 ROSETTE_REGION = (0.5, 0.5, 1.0, 1.0)
+CAP_SIDE_REGION = (0.0, 0.0, 1.0, 0.5)
+CROWN_REGION = (0.0, 0.5, 0.5, 1.0)
+SQUARE_CORNERS = ((-1, -1), (1, -1), (1, 1), (-1, 1))
 
 
 def flower(head: str) -> FoliageMesh:
@@ -115,20 +118,23 @@ def crossed_heads(mesh: FoliageMesh, center: tuple, yaw: float, size: float, til
 
 
 def mushroom() -> FoliageMesh:
-    low, high, bottom, top, crown_inset = 0.18, 0.82, 0.32, 0.6, 0.13
-    stem, side, crown, gills = (0.5, 0.5, 1.0, 1.0), (0.0, 0.0, 1.0, 0.5), (0.0, 0.5, 0.5, 1.0), (0.5, 0.5, 1.0, 1.0)
     mesh = FoliageMesh()
-    mesh.card(math.pi / 4, 0.34, 0.42, region=stem).card(-math.pi / 4, 0.34, 0.42, region=stem)
-    rim = ((low, low), (high, low), (high, high), (low, high))
-    summit = tuple((x + math.copysign(crown_inset, 0.5 - x), z + math.copysign(crown_inset, 0.5 - z)) for x, z in rim)
+    mesh.card(math.pi / 4, 0.34, 0.42, region=ROSETTE_REGION).card(-math.pi / 4, 0.34, 0.42, region=ROSETTE_REGION)
+    rim = mushroom_cap(mesh, (0.5, 0.5), 0.32, 0.32, 0.28)
+    return mesh.quad([(x, 0.32, z) for x, z in rim], ROSETTE_REGION)
+
+
+def mushroom_cap(mesh: FoliageMesh, center: tuple, reach: float, bottom: float, height: float) -> list[tuple]:
+    rim = [(center[0] + x * reach, center[1] + z * reach) for x, z in SQUARE_CORNERS]
+    summit = [(center[0] + x * reach * 0.6, center[1] + z * reach * 0.6) for x, z in SQUARE_CORNERS]
     for index in range(4):
         following = (index + 1) % 4
         mesh.quad([
             (rim[index][0], bottom, rim[index][1]), (rim[following][0], bottom, rim[following][1]),
-            (summit[following][0], top, summit[following][1]), (summit[index][0], top, summit[index][1]),
-        ], side)
-    mesh.quad([(x, top, z) for x, z in summit], crown)
-    return mesh.quad([(x, bottom, z) for x, z in rim], gills)
+            (summit[following][0], bottom + height, summit[following][1]), (summit[index][0], bottom + height, summit[index][1]),
+        ], CAP_SIDE_REGION)
+    mesh.quad([(x, bottom + height, z) for x, z in summit], CROWN_REGION)
+    return rim
 
 
 def crop_rows() -> FoliageMesh:
