@@ -8,6 +8,9 @@ use crate::voxel_hydrology::{
     HYDRO_REGION_SIZE, HYDRO_WATER_KIND_OCEAN, HydroTile, HydroTileSample, carve_generated_height,
     hydrology_region_coord, sample_generated_water,
 };
+use crate::voxel_river_falls::{
+    FlowField, RIVER_FALL_FILM_LEVELS, RiverFall, Spillway, find_river_falls, has_film_at,
+};
 use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate};
 
 pub(crate) const SETTLED_LEVELS_PER_VOXEL: i32 = 64;
@@ -29,6 +32,7 @@ pub(crate) struct SettledWaterTile {
     pub(crate) terrain_tops: Box<[i16]>,
     // bits 0..14 = nível da superfície em 1/64 de voxel (0 = seco) | bit 15 = oceano
     pub(crate) surfaces: Box<[u16]>,
+    pub(crate) river_falls: Box<[RiverFall]>,
 }
 
 #[derive(Clone, Default)]
@@ -44,6 +48,16 @@ struct SettlementDomain {
     generated_volumes: Vec<i64>,
     surface_levels: Vec<i32>,
     is_ocean: Vec<bool>,
+    is_channel: Vec<bool>,
+    basin_of: Vec<u32>,
+}
+
+struct SettlementBand<'band> {
+    start_row: usize,
+    tops: &'band mut [i32],
+    volumes: &'band mut [i64],
+    oceans: &'band mut [bool],
+    channels: &'band mut [bool],
 }
 
 struct DrainageMap {
@@ -63,6 +77,14 @@ impl SettledWaterTile {
             is_ocean: self.surfaces[index] & 0x8000 != 0,
         }
     }
+
+    pub(crate) fn falling_water_depth(&self, world_x: i32, world_z: i32) -> f32 {
+        if has_film_at(&self.river_falls, world_x, world_z) {
+            RIVER_FALL_FILM_LEVELS as f32 / SETTLED_LEVELS_PER_VOXEL as f32
+        } else {
+            0.0
+        }
+    }
 }
 
 impl GeneratedWater {
@@ -77,6 +99,10 @@ impl GeneratedWater {
                     .collect(),
             ),
         }
+    }
+
+    pub(crate) fn is_same_as(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.tiles, &other.tiles)
     }
 
     pub(crate) fn tiles(&self) -> impl Iterator<Item = &Arc<SettledWaterTile>> {
@@ -94,6 +120,17 @@ impl GeneratedWater {
             region_coord,
             terrain_tops: vec![terrain_top; REGION_COLUMNS].into_boxed_slice(),
             surfaces: vec![surface; REGION_COLUMNS].into_boxed_slice(),
+            river_falls: Box::default(),
+        })])
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_river_falls(region_coord: [i32; 2], river_falls: Vec<RiverFall>) -> Self {
+        Self::from_tiles(&[Arc::new(SettledWaterTile {
+            region_coord,
+            terrain_tops: vec![0; REGION_COLUMNS].into_boxed_slice(),
+            surfaces: vec![0; REGION_COLUMNS].into_boxed_slice(),
+            river_falls: river_falls.into_boxed_slice(),
         })])
     }
 
@@ -173,10 +210,14 @@ pub(crate) fn settle_generated_water_with_jobs(
     };
     domain.flood_ocean(sea_level);
     let drainage = domain.map_drainage();
-    domain.settle_land_water(&drainage);
+    let spillways = domain.settle_land_water(&drainage);
+    let mut river_falls = domain.river_falls_by_region(&spillways);
     tiles
         .iter()
-        .map(|tile| Arc::new(domain.extract_tile(tile.region_coord)))
+        .map(|tile| {
+            let region_falls = river_falls.remove(&tile.region_coord).unwrap_or_default();
+            Arc::new(domain.extract_tile(tile.region_coord, region_falls))
+        })
         .collect()
 }
 
@@ -212,6 +253,7 @@ impl SettlementDomain {
         let mut terrain_tops = vec![0i32; column_count];
         let mut generated_volumes = vec![0i64; column_count];
         let mut is_ocean = vec![false; column_count];
+        let mut is_channel = vec![false; column_count];
         let rows_per_band = if job_system.is_some() {
             let effective_rows = if rows_per_band == 0 {
                 SETTLEMENT_ROWS_PER_BAND
@@ -223,44 +265,47 @@ impl SettlementDomain {
             depth.max(1)
         };
         let columns_per_band = rows_per_band * width;
-        let mut row_bands: Vec<(usize, &mut [i32], &mut [i64], &mut [bool])> = terrain_tops
+        let mut row_bands: Vec<SettlementBand> = terrain_tops
             .chunks_mut(columns_per_band)
             .zip(generated_volumes.chunks_mut(columns_per_band))
             .zip(is_ocean.chunks_mut(columns_per_band))
+            .zip(is_channel.chunks_mut(columns_per_band))
             .enumerate()
-            .map(|(band_index, ((tops, volumes), oceans))| {
-                (band_index * rows_per_band, tops, volumes, oceans)
-            })
+            .map(
+                |(band_index, (((tops, volumes), oceans), channels))| SettlementBand {
+                    start_row: band_index * rows_per_band,
+                    tops,
+                    volumes,
+                    oceans,
+                    channels,
+                },
+            )
             .collect();
-        let fill_band = |(start_row, tops, volumes, oceans): &mut (
-            usize,
-            &mut [i32],
-            &mut [i64],
-            &mut [bool],
-        )| {
-            for offset in 0..tops.len() {
+        let fill_band = |band: &mut SettlementBand| {
+            for offset in 0..band.tops.len() {
                 let column_x = offset % width;
-                let column_z = *start_row + offset / width;
+                let column_z = band.start_row + offset / width;
                 let world_x = origin[0] + column_x as i32;
                 let world_z = origin[1] + column_z as i32;
                 let height = sample_height(world_x, world_z);
                 let top = carve_generated_height(world_x, world_z, height, &sample_tile);
-                tops[offset] = top;
+                band.tops[offset] = top;
                 let is_edge = column_x == 0
                     || column_z == 0
                     || column_x + 1 == width
                     || column_z + 1 == depth;
                 if is_edge {
-                    oceans[offset] = top < sea_level - 1;
+                    band.oceans[offset] = top < sea_level - 1;
                     continue;
                 }
                 if let Some((surface_y, _, kind, _, _)) =
                     sample_generated_water(world_x, world_z, &sample_tile)
                 {
                     if kind == HYDRO_WATER_KIND_OCEAN {
-                        oceans[offset] = top < sea_level - 1;
+                        band.oceans[offset] = top < sea_level - 1;
                     } else {
-                        volumes[offset] =
+                        band.channels[offset] = true;
+                        band.volumes[offset] =
                             (surface_y - 1 - top).max(0) as i64 * SETTLED_LEVELS_PER_VOXEL as i64;
                     }
                 }
@@ -286,6 +331,8 @@ impl SettlementDomain {
             generated_volumes,
             surface_levels: vec![0; column_count],
             is_ocean,
+            is_channel,
+            basin_of: Vec::new(),
         })
     }
 
@@ -366,7 +413,7 @@ impl SettlementDomain {
         }
     }
 
-    fn settle_land_water(&mut self, drainage: &DrainageMap) {
+    fn settle_land_water(&mut self, drainage: &DrainageMap) -> Vec<Spillway> {
         let _zone = vox_tracy::zone_span("water_settlement_land");
         let basins = self.collect_basins(drainage);
         let mut basin_of = vec![NO_COLUMN; self.terrain_tops.len()];
@@ -377,6 +424,7 @@ impl SettlementDomain {
         }
         let mut remaining_columns: Vec<usize> = basins.iter().map(Vec::len).collect();
         let mut basin_volumes = vec![0i64; basins.len()];
+        let mut overflowing_basins = Vec::new();
         let mut volumes = std::mem::take(&mut self.generated_volumes);
         for &column in drainage.visit_order.iter().rev() {
             let index = column as usize;
@@ -394,12 +442,70 @@ impl SettlementDomain {
                     drainage.spill_tops[index],
                     basin_volumes[basin_index],
                 );
+                if outgoing > 0 {
+                    overflowing_basins.push(basin_index as u32);
+                }
             }
             let target = drainage.downstream[index];
             if target != NO_COLUMN && !self.is_ocean[target as usize] {
                 volumes[target as usize] += outgoing;
             }
         }
+        self.basin_of = basin_of;
+        overflowing_basins
+            .into_iter()
+            .flat_map(|basin| {
+                self.basin_spillways(basin, &basins[basin as usize], &drainage.spill_tops)
+            })
+            .collect()
+    }
+
+    fn flow_field(&self) -> FlowField<'_> {
+        FlowField {
+            origin: self.origin,
+            width: self.width,
+            terrain_tops: &self.terrain_tops,
+            surface_levels: &self.surface_levels,
+            is_channel: &self.is_channel,
+            basin_of: &self.basin_of,
+        }
+    }
+
+    fn basin_spillways(
+        &self,
+        basin: u32,
+        columns: &[u32],
+        spill_tops: &[i32],
+    ) -> Vec<Spillway> {
+        columns
+            .iter()
+            .filter(|&&source| self.surface_levels[source as usize] > 0)
+            .flat_map(|&source| {
+                self.neighbors(source as usize)
+                    .filter(move |&column| {
+                        self.terrain_tops[column] == spill_tops[source as usize]
+                    })
+                    .map(move |column| Spillway {
+                        column: column as u32,
+                        source,
+                        basin,
+                    })
+            })
+            .collect()
+    }
+
+    fn river_falls_by_region(&self, spillways: &[Spillway]) -> HashMap<[i32; 2], Vec<RiverFall>> {
+        let mut by_region: HashMap<[i32; 2], Vec<RiverFall>> = HashMap::new();
+        for fall in find_river_falls(&self.flow_field(), spillways) {
+            by_region
+                .entry(hydrology_region_coord(
+                    fall.block.world_x,
+                    fall.block.world_z,
+                ))
+                .or_default()
+                .push(fall);
+        }
+        by_region
     }
 
     fn collect_basins(&self, drainage: &DrainageMap) -> Vec<Vec<u32>> {
@@ -473,7 +579,11 @@ impl SettlementDomain {
         }
     }
 
-    fn extract_tile(&self, region_coord: [i32; 2]) -> SettledWaterTile {
+    fn extract_tile(
+        &self,
+        region_coord: [i32; 2],
+        river_falls: Vec<RiverFall>,
+    ) -> SettledWaterTile {
         let start_x = (region_coord[0] * HYDRO_REGION_SIZE - self.origin[0]) as usize;
         let start_z = (region_coord[1] * HYDRO_REGION_SIZE - self.origin[1]) as usize;
         let mut terrain_tops = Vec::with_capacity(REGION_COLUMNS);
@@ -492,6 +602,7 @@ impl SettlementDomain {
             region_coord,
             terrain_tops: terrain_tops.into_boxed_slice(),
             surfaces: surfaces.into_boxed_slice(),
+            river_falls: river_falls.into_boxed_slice(),
         }
     }
 }
@@ -583,6 +694,41 @@ mod tests {
     }
 
     #[test]
+    fn overflowing_basin_feeds_a_fall_into_the_next_one() {
+        let profile = [30, 15, 15, 18, 12, 9, 9, 14, 30];
+        let width = profile.len();
+        let column_count = width * 3;
+        let mut domain = SettlementDomain {
+            origin: [0, 0],
+            width,
+            depth: 3,
+            terrain_tops: [vec![30; width], profile.to_vec(), vec![30; width]].concat(),
+            generated_volumes: vec![0; column_count],
+            surface_levels: vec![0; column_count],
+            is_ocean: vec![false; column_count],
+            is_channel: (0..column_count).map(|index| index / width == 1).collect(),
+            basin_of: Vec::new(),
+        };
+        domain.terrain_tops[width - 1 + width] = 14;
+        let upper_pool = width + 1;
+        let lower_pool = width + 5;
+        domain.generated_volumes[upper_pool] = 20 * SETTLED_LEVELS_PER_VOXEL as i64;
+        let drainage = domain.map_drainage();
+        let spillways = domain.settle_land_water(&drainage);
+        assert_eq!(
+            domain.surface_levels[upper_pool],
+            19 * SETTLED_LEVELS_PER_VOXEL
+        );
+        assert!(domain.surface_levels[lower_pool] > 10 * SETTLED_LEVELS_PER_VOXEL);
+        let falls = domain.river_falls_by_region(&spillways);
+        let water = GeneratedWater::with_river_falls([0, 0], falls[&[0, 0]].clone());
+        let tile = water.region_tile(0, 0).unwrap();
+        assert!(tile.falling_water_depth(3, 1) > 0.0);
+        assert_eq!(tile.falling_water_depth(1, 1), 0.0);
+        assert_eq!(tile.falling_water_depth(3, 2), 0.0);
+    }
+
+    #[test]
     fn partially_filled_basin_keeps_its_volume() {
         let mut domain = SettlementDomain {
             origin: [0, 0],
@@ -592,6 +738,8 @@ mod tests {
             generated_volumes: vec![0; 21],
             surface_levels: vec![0; 21],
             is_ocean: vec![false; 21],
+            is_channel: vec![false; 21],
+            basin_of: Vec::new(),
         };
         let volume = 10 * SETTLED_LEVELS_PER_VOXEL as i64;
         domain.generated_volumes[8] = volume;

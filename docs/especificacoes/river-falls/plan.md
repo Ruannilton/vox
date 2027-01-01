@@ -26,7 +26,7 @@ A água aparece escorrendo e caindo de um patamar para o outro nos rios em encos
   - `FluidGlobals` passa de 144 para 160 B: endereço e quantidade dos blocos e raio de desenho.
   - Mesh shader `build_river_fall_mesh` (um grupo por bloco) e fragment `shade_river_fall`, no passe `draw_fluid`.
 - **Invariantes e limites**:
-  - A trilha só desce ou segue no mesmo nível, fica dentro do rio ou do lago gerado e sempre chega a uma água mais baixa.
+  - A trilha só desce ou segue no mesmo nível, fica dentro do rio ou do lago gerado e sempre chega a uma água mais baixa ou, entre dois patamares do mesmo nível, ao outro patamar.
   - `settled_surfaces` e `SettledColumn` não mudam: para a simulação, a física e os mobs a trilha continua seca.
   - Máximo por grupo: 16 quads de topo e 40 de queda, `224v/112t`.
   - Até 4096 blocos por quadro, os mais próximos primeiro; o buffer só é reescrito quando a câmera muda de chunk ou a água muda.

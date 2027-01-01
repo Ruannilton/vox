@@ -7,7 +7,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SHADER = ROOT / "src/assets/shaders/fluid_render.slang"
 SETTLEMENT = ROOT / "crates/vox-engine/src/voxel_water_settlement.rs"
-BRIDGE = ROOT / "crates/vox-engine/src/render_graph_bridge.rs"
+BRIDGE = ROOT / "crates/vox-engine/src/render_graph_bridge/mod.rs"
 CHUNK_SIZE = 32
 CELLS_PER_SIDE = 8
 GROUPS_PER_SIDE = 4

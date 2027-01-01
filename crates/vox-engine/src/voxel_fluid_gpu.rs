@@ -5,9 +5,12 @@ use ash::vk;
 use vox_vpack::{FluidDefinition, default_water_fluid_definition};
 
 use crate::config::Config;
-use crate::voxel_fluid::{FluidDensePage, fluid_brick_index, fluid_local_index};
-use crate::voxel_hydrology::{HYDRO_REGION_SIZE, HydrologyTableSlot};
+use crate::voxel_fluid::{
+    FluidDensePage, fluid_brick_index, fluid_chunk_and_local, fluid_local_index,
+};
+use crate::voxel_hydrology::{HYDRO_REGION_SIZE, HydrologyTableSlot, hydrology_region_coord};
 use crate::voxel_hydrology_window::{RegionReleaseTimeline, RegionTileTable};
+use crate::voxel_river_falls::{RIVER_FALL_BLOCK_SIDE, RiverFall, RiverFallBlock};
 use crate::voxel_types::{
     CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate, FLUID_WORK_QUEUE_STATE_WORDS, FluidGlobals,
     FluidMicroParticle, MacroWaterChunkDesc,
@@ -24,11 +27,27 @@ const CHUNK_DESCRIPTORS_PER_SLOT: u32 = 2;
 const SETTLED_TILE_BYTES: usize =
     (HYDRO_REGION_SIZE * HYDRO_REGION_SIZE) as usize * size_of::<u16>();
 const SETTLED_TILE_WRITES_PER_FRAME: usize = 2;
+const RIVER_FALL_BLOCK_CAPACITY: usize = 4096;
 
 #[derive(Clone, Copy, Debug)]
 struct FluidSlotEntry {
     slot_index: u32,
     generation: u32,
+}
+
+#[derive(Default)]
+struct SimulatedWater {
+    occupancy: HashMap<ChunkCoordinate, Box<[u32; FLUID_OCCUPANCY_WORDS_PER_SLOT]>>,
+    drained: HashSet<ChunkCoordinate>,
+}
+
+struct RiverFallStream {
+    buffer: GpuBuffer,
+    water: GeneratedWater,
+    camera_chunk: Option<ChunkCoordinate>,
+    reach: i32,
+    blocks: Vec<RiverFallBlock>,
+    frames_to_write: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +92,8 @@ pub struct VoxelFluidGpu {
     free_slots: Vec<u32>,
     slot_generations: Vec<u32>,
     retiring_slots: Vec<RetiringFluidSlot>,
-    suppressed_coords: HashSet<ChunkCoordinate>,
+    simulated_water: SimulatedWater,
+    river_falls: RiverFallStream,
 }
 
 impl VoxelFluidGpu {
@@ -217,6 +237,19 @@ impl VoxelFluidGpu {
             )
         });
 
+        let river_falls = RiverFallStream {
+            buffer: GpuBuffer::create_host_sequential(
+                gpu,
+                (frames_in_flight as u64) * river_fall_slice_bytes() as u64,
+                vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+            )?,
+            water: GeneratedWater::default(),
+            camera_chunk: None,
+            reach: macro_grid_radius * CHUNK_SIZE,
+            blocks: Vec::new(),
+            frames_to_write: 0,
+        };
+
         let mut free_slots = Vec::with_capacity(max_slots as usize);
         for slot in (0..max_slots).rev() {
             free_slots.push(slot);
@@ -258,7 +291,8 @@ impl VoxelFluidGpu {
             free_slots,
             slot_generations: vec![0; max_slots as usize],
             retiring_slots: Vec::new(),
-            suppressed_coords: HashSet::new(),
+            simulated_water: SimulatedWater::default(),
+            river_falls,
         };
         #[cfg(debug_assertions)]
         crate::debug::journal::vram_capture::name_buffers!(
@@ -342,7 +376,12 @@ impl VoxelFluidGpu {
         base + slot * (size_of::<FluidGlobals>() as u64)
     }
 
+    pub(crate) fn river_fall_block_count(&self) -> u32 {
+        self.river_falls.blocks.len() as u32
+    }
+
     pub fn destroy(&mut self, gpu: &GpuContext) {
+        self.river_falls.buffer.destroy(gpu);
         self.settled_surfaces_staging.destroy(gpu);
         self.settled_surfaces.destroy(gpu);
         self.staging_ring.destroy(gpu);
@@ -360,6 +399,73 @@ impl VoxelFluidGpu {
         self.fluid_cell_pool.destroy(gpu);
         self.fluid_occupancy_pool.destroy(gpu);
         self.fluid_definitions.destroy(gpu);
+    }
+}
+
+impl SimulatedWater {
+    fn has_fluid_at(&self, world_voxel: [i32; 3]) -> Option<bool> {
+        let (coord, local) = fluid_chunk_and_local(world_voxel);
+        if self.drained.contains(&coord) {
+            return Some(false);
+        }
+        let occupancy = self.occupancy.get(&coord)?;
+        let word = occupancy[fluid_brick_index(local[0], local[1], local[2])];
+        Some((word >> brick_bit_index(local[0], local[1], local[2])) & 1 != 0)
+    }
+
+    fn visible_fall(&self, fall: &RiverFall) -> Option<RiverFallBlock> {
+        if self.has_fluid_at(fall.source_voxel) == Some(false) {
+            return None;
+        }
+        let mut block = fall.block;
+        for (cell, film_voxel) in fall.block.film_voxels() {
+            if self.has_fluid_at(film_voxel) == Some(true) {
+                block.film_mask &= !(1 << cell);
+            }
+        }
+        (block.film_mask != 0).then_some(block)
+    }
+}
+
+impl RiverFallStream {
+    #[allow(clippy::too_many_arguments)]
+    fn update(
+        &mut self,
+        gpu: &GpuContext,
+        frame_slot: usize,
+        frames_in_flight: u32,
+        camera_chunk: ChunkCoordinate,
+        water: GeneratedWater,
+        simulated_water: &SimulatedWater,
+        has_water_change: bool,
+    ) {
+        let _zone = vox_tracy::zone_span("river_falls_upload");
+        if has_water_change
+            || self.camera_chunk != Some(camera_chunk)
+            || !self.water.is_same_as(&water)
+        {
+            self.blocks = nearby_river_falls(&water, simulated_water, camera_chunk, self.reach);
+            self.camera_chunk = Some(camera_chunk);
+            self.water = water;
+            self.frames_to_write = frames_in_flight;
+            vox_tracy::plot_f64("river_fall_blocks", self.blocks.len() as f64);
+        }
+        if self.frames_to_write == 0 {
+            return;
+        }
+        self.frames_to_write -= 1;
+        let bytes: &[u8] = bytemuck::cast_slice(&self.blocks);
+        // SAFETY: cada quadro em voo tem uma fatia própria e nearby_river_falls limita a quantidade à capacidade da fatia.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                self.buffer
+                    .mapped_ptr
+                    .add(frame_slot * river_fall_slice_bytes()),
+                bytes.len(),
+            );
+        }
+        let _ = self.buffer.flush_allocation(gpu);
     }
 }
 
@@ -390,17 +496,118 @@ pub fn pack_fluid_page_y_to_x(
                     (fluid_id as u32) | (visual_level << 8) | (flow_x << 16) | (flow_z << 24);
 
                 let brick = fluid_brick_index(x, y, z);
-                let bit = (x & 3) | ((z & 3) << 2) | ((y & 1) << 4);
-                out_occupancy[brick] |= 1u32 << bit;
+                out_occupancy[brick] |= 1u32 << brick_bit_index(x, y, z);
             }
         }
     }
+}
+
+fn brick_bit_index(local_x: usize, local_y: usize, local_z: usize) -> usize {
+    (local_x & 3) | ((local_z & 3) << 2) | ((local_y & 1) << 4)
+}
+
+const fn river_fall_slice_bytes() -> usize {
+    RIVER_FALL_BLOCK_CAPACITY * size_of::<RiverFallBlock>()
+}
+
+fn nearby_river_falls(
+    water: &GeneratedWater,
+    simulated_water: &SimulatedWater,
+    camera_chunk: ChunkCoordinate,
+    reach: i32,
+) -> Vec<RiverFallBlock> {
+    let camera_x = camera_chunk[0] * CHUNK_SIZE + CHUNK_SIZE / 2;
+    let camera_z = camera_chunk[2] * CHUNK_SIZE + CHUNK_SIZE / 2;
+    let first_region = hydrology_region_coord(camera_x - reach, camera_z - reach);
+    let last_region = hydrology_region_coord(camera_x + reach, camera_z + reach);
+    let squared_distance = |block: &RiverFallBlock| {
+        let offset_x = i64::from(block.world_x + RIVER_FALL_BLOCK_SIDE / 2 - camera_x);
+        let offset_z = i64::from(block.world_z + RIVER_FALL_BLOCK_SIDE / 2 - camera_z);
+        offset_x * offset_x + offset_z * offset_z
+    };
+    let squared_reach = i64::from(reach) * i64::from(reach);
+    let mut blocks: Vec<RiverFallBlock> = (first_region[1]..=last_region[1])
+        .flat_map(|region_z| {
+            (first_region[0]..=last_region[0]).map(move |region_x| [region_x, region_z])
+        })
+        .filter_map(|region| water.tile(region))
+        .flat_map(|tile| tile.river_falls.iter())
+        .filter(|fall| squared_distance(&fall.block) <= squared_reach)
+        .filter_map(|fall| simulated_water.visible_fall(fall))
+        .collect();
+    if blocks.len() > RIVER_FALL_BLOCK_CAPACITY {
+        blocks.sort_by_key(squared_distance);
+        blocks.truncate(RIVER_FALL_BLOCK_CAPACITY);
+    }
+    blocks
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::voxel_fluid::{FLUID_MASS_UNIT, FluidManager};
+    use crate::voxel_river_falls::{FlowField, Spillway, find_river_falls};
+
+    const POOL_TOP: i32 = 17;
+    const SILL_TOP: i32 = 20;
+
+    fn water_with_one_fall() -> GeneratedWater {
+        let mut terrain_tops = vec![40; 64];
+        let mut surface_levels = vec![0; 64];
+        for (column, top, level) in [(25, POOL_TOP, 21 * 64), (26, SILL_TOP, 0), (27, 5, 8 * 64)] {
+            terrain_tops[column] = top;
+            surface_levels[column] = level;
+        }
+        let field = FlowField {
+            origin: [0, 0],
+            width: 8,
+            terrain_tops: &terrain_tops,
+            surface_levels: &surface_levels,
+            is_channel: &[true; 64],
+            basin_of: &[0; 64],
+        };
+        let falls = find_river_falls(
+            &field,
+            &[Spillway {
+                column: 26,
+                source: 25,
+                basin: 0,
+            }],
+        );
+        GeneratedWater::with_river_falls([0, 0], falls)
+    }
+
+    fn occupancy_with(
+        world_voxel: [usize; 3],
+    ) -> HashMap<ChunkCoordinate, Box<[u32; FLUID_OCCUPANCY_WORDS_PER_SLOT]>> {
+        let [x, y, z] = world_voxel;
+        let mut occupancy = Box::new([0u32; FLUID_OCCUPANCY_WORDS_PER_SLOT]);
+        occupancy[fluid_brick_index(x, y, z)] |= 1 << brick_bit_index(x, y, z);
+        HashMap::from([([0, 0, 0], occupancy)])
+    }
+
+    #[test]
+    fn river_falls_follow_the_simulated_water() {
+        let water = water_with_one_fall();
+        let visible = |occupancy, drained: &[ChunkCoordinate], camera_chunk| {
+            let simulated_water = SimulatedWater {
+                occupancy,
+                drained: drained.iter().copied().collect(),
+            };
+            nearby_river_falls(&water, &simulated_water, camera_chunk, 256).len()
+        };
+        let source = [1, SILL_TOP as usize, 3];
+        let film = [2, SILL_TOP as usize + 1, 3];
+        assert_eq!(visible(HashMap::new(), &[], [0, 0, 0]), 1);
+        assert_eq!(visible(HashMap::new(), &[], [20, 0, 0]), 0);
+        assert_eq!(visible(HashMap::new(), &[[0, 0, 0]], [0, 0, 0]), 0);
+        assert_eq!(visible(occupancy_with(source), &[], [0, 0, 0]), 1);
+        assert_eq!(visible(occupancy_with([9, 9, 9]), &[], [0, 0, 0]), 0);
+        let mut flooded = occupancy_with(source);
+        flooded.get_mut(&[0, 0, 0]).unwrap()[fluid_brick_index(film[0], film[1], film[2])] |=
+            1 << brick_bit_index(film[0], film[1], film[2]);
+        assert_eq!(visible(flooded, &[], [0, 0, 0]), 0);
+    }
 
     #[test]
     fn pack_fluid_page_y_to_x_matches_layout_and_bits() {
@@ -517,6 +724,10 @@ impl VoxelFluidGpu {
                 self.macro_grid_side,
                 self.described_chunk_count(),
             ],
+            river_falls_address: addr(&self.river_falls.buffer)
+                + slot * river_fall_slice_bytes() as u64,
+            river_fall_block_count: self.river_fall_block_count(),
+            river_fall_reach: self.river_falls.reach as f32,
         };
         let byte_offset = (slot * (size_of::<FluidGlobals>() as u64)) as usize;
         unsafe {
@@ -538,6 +749,7 @@ impl VoxelFluidGpu {
     ) -> u32 {
         let _zone = vox_tracy::zone_span("fluid_gpu_sync");
         self.collect_retired_slots(completed_graphics_timeline);
+        let generated_water = fluid_bridge.generated_water();
         let _ = self.store_settled_surfaces(
             gpu,
             command_buffer,
@@ -546,13 +758,14 @@ impl VoxelFluidGpu {
                 completed_value: completed_graphics_timeline,
                 next_release_value: next_release_timeline,
             },
-            &fluid_bridge.generated_water(),
+            &generated_water,
         );
         let deltas = fluid_bridge.try_take_gpu_deltas(self.upload_chunks_per_frame as usize);
         let slot_in_ring = (frame_slot % self.frames_in_flight) as usize;
         let staging_chunk_bytes =
             (FLUID_OCCUPANCY_WORDS_PER_SLOT + CHUNK_VOXEL_COUNT) * size_of::<u32>();
         let mut upload_count = 0usize;
+        let mut has_water_change = false;
 
         for delta in deltas {
             match delta {
@@ -561,7 +774,7 @@ impl VoxelFluidGpu {
                     occupancy,
                     cells,
                 } => {
-                    self.suppressed_coords.remove(&coord);
+                    self.simulated_water.drained.remove(&coord);
                     if upload_count >= self.upload_chunks_per_frame as usize {
                         break;
                     }
@@ -616,22 +829,38 @@ impl VoxelFluidGpu {
                             &cells_region,
                         );
                     }
+                    self.simulated_water.occupancy.insert(coord, occupancy);
+                    has_water_change = true;
                     upload_count += 1;
                 }
                 crate::voxel_fluid_worker::FluidGpuDelta::Drained { coord } => {
-                    self.suppressed_coords.insert(coord);
+                    self.simulated_water.occupancy.remove(&coord);
+                    self.simulated_water.drained.insert(coord);
+                    has_water_change = true;
                     if let Some(&entry) = self.active_slots.get(&coord) {
                         self.retire_slot(coord, entry.generation, next_release_timeline);
                     }
                 }
                 crate::voxel_fluid_worker::FluidGpuDelta::Remove { coord } => {
-                    self.suppressed_coords.remove(&coord);
+                    self.simulated_water.occupancy.remove(&coord);
+                    self.simulated_water.drained.remove(&coord);
+                    has_water_change = true;
                     if let Some(&entry) = self.active_slots.get(&coord) {
                         self.retire_slot(coord, entry.generation, next_release_timeline);
                     }
                 }
             }
         }
+
+        self.river_falls.update(
+            gpu,
+            slot_in_ring,
+            self.frames_in_flight,
+            camera_chunk,
+            generated_water,
+            &self.simulated_water,
+            has_water_change,
+        );
 
         let desc_base_index = slot_in_ring * self.chunk_descriptor_capacity() as usize;
         let desc_byte_offset = desc_base_index * size_of::<MacroWaterChunkDesc>();
@@ -668,7 +897,7 @@ impl VoxelFluidGpu {
                 idx += 1;
             }
             let drained_count = described_count.saturating_sub(idx);
-            for (offset, &coord) in self.suppressed_coords.iter().take(drained_count).enumerate() {
+            for (offset, &coord) in self.simulated_water.drained.iter().take(drained_count).enumerate() {
                 *dst.add(idx + offset) = MacroWaterChunkDesc {
                     chunk_world_origin: coord.map(|axis| axis * CHUNK_SIZE),
                     fluid_id: FLUID_SLOT_INVALID,
@@ -709,7 +938,7 @@ impl VoxelFluidGpu {
             );
             layer_masks.fill(0);
             let grid_side = self.macro_grid_side as i32;
-            for coord in self.active_slots.keys().chain(self.suppressed_coords.iter()) {
+            for coord in self.active_slots.keys().chain(self.simulated_water.drained.iter()) {
                 let offset_x = coord[0] - macro_origin[0];
                 let offset_z = coord[2] - macro_origin[1];
                 if offset_x >= 0
@@ -751,13 +980,13 @@ impl VoxelFluidGpu {
         }
 
         vox_tracy::plot_f64("fluid_active_gpu_slots", self.active_slots.len() as f64);
-        vox_tracy::plot_f64("fluid_suppressed_coords", self.suppressed_coords.len() as f64);
+        vox_tracy::plot_f64("fluid_suppressed_coords", self.simulated_water.drained.len() as f64);
 
         self.active_slots.len() as u32
     }
 
     fn described_chunk_count(&self) -> u32 {
-        ((self.active_slots.len() + self.suppressed_coords.len()) as u32)
+        ((self.active_slots.len() + self.simulated_water.drained.len()) as u32)
             .min(self.chunk_descriptor_capacity())
     }
 

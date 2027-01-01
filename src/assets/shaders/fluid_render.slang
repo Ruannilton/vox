@@ -17,6 +17,14 @@ struct FluidVertex {
     nointerpolation float transition_param : TEXCOORD2;
 };
 
+struct RiverFallVertex {
+    float4 clip_position  : SV_Position;
+    float3 world_position : WORLD_POSITION;
+    nointerpolation float3 normal      : NORMAL0;
+    nointerpolation float2 flow_xz     : TEXCOORD0;
+    nointerpolation float2 fall_span_y : TEXCOORD1;
+};
+
 struct WboitOutput {
     float4 accum  : SV_Target0;
     float  reveal : SV_Target1;
@@ -48,6 +56,17 @@ static const uint  FLUID_BRICK_MASK_Z0 = 0x000F000Fu; // bits de face local z = 
 static const uint  FLUID_BRICK_MASK_Z3 = 0xF000F000u; // bits de face local z = 3 em brick 4x2x4
 static const uint  FLUID_BRICK_MASK_Y0 = 0x0000FFFFu; // bits de face local y = 0 em brick 4x2x4
 static const uint  FLUID_BRICK_MASK_Y1 = 0xFFFF0000u; // bits de face local y = 1 em brick 4x2x4
+
+static const uint  RIVER_FALL_BLOCK_SIDE = 4u;
+static const uint  RIVER_FALL_COLUMN_COUNT = 16u;
+static const int2  RIVER_FALL_DIRECTIONS[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
+static const float RIVER_FALL_LIP = 0.06;
+static const float RIVER_FALL_MINIMUM_DROP = 0.02;
+static const float RIVER_FALL_FADE_START = 0.85;
+static const float RIVER_FALL_FALLING_SPEED = 5.0;
+static const float RIVER_FALL_RUNNING_SPEED = 1.6;
+static const float RIVER_FALL_SPLASH_HEIGHT = 1.5;
+static const float3 RIVER_FALL_FOAM_COLOR = float3(0.86, 0.95, 1.0);
 
 groupshared uint shared_wq_terrain_slots[7];
 groupshared uint shared_mesh_terrain_slots[7];
@@ -866,6 +885,147 @@ void build_macro_fluid_mesh(
     }
 }
 
+int river_fall_level(RiverFallBlock* block, int2 local) {
+    uint index = uint(local.x + 1 + (local.y + 1) * 6);
+    return int((block.packed_levels[index >> 1u] >> ((index & 1u) * 16u)) & 0xFFFFu); // dois niveis de 16 bits por palavra
+}
+
+bool river_fall_column_is_open(int3 film_voxel) {
+    uint film_slot = chunk_slot_at(film_voxel >> 5);
+    if (film_slot != NEIGHBOR_SLOT_INVALID
+        && (chunk_headers[film_slot].flags & CHUNK_FLAG_EMPTY) == 0u
+        && is_voxel_solid_local(film_slot, film_voxel & 31)) {
+        return false;
+    }
+    int3 ground_voxel = film_voxel - int3(0, 1, 0);
+    uint ground_slot = chunk_slot_at(ground_voxel >> 5);
+    if (ground_slot == NEIGHBOR_SLOT_INVALID) return true;
+    return (chunk_headers[ground_slot].flags & CHUNK_FLAG_EMPTY) == 0u
+        && is_voxel_solid_local(ground_slot, ground_voxel & 31);
+}
+
+RiverFallVertex river_fall_vertex(float3 world_position, float3 normal, float2 flow_xz, float2 fall_span_y) {
+    RiverFallVertex v;
+    v.world_position = world_position;
+    v.clip_position = fluid_clip_position(world_position);
+    v.normal = normal;
+    v.flow_xz = flow_xz;
+    v.fall_span_y = fall_span_y;
+    return v;
+}
+
+[shader("mesh")]
+[numthreads(16, 1, 1)]
+[outputtopology("triangle")]
+void build_river_fall_mesh(
+    uint3 group_id : SV_GroupID,
+    uint3 local_id : SV_GroupThreadID,
+    OutputVertices<RiverFallVertex, 256> verts,
+    OutputIndices<uint3, 128> tris
+) {
+    if (rt_globals.fluid_globals_address == 0ull) {
+        SetMeshOutputCounts(0u, 0u);
+        return;
+    }
+    FluidGlobals* fg = fluid_globals_ptr();
+    if (group_id.x >= fg.river_fall_block_count) {
+        SetMeshOutputCounts(0u, 0u);
+        return;
+    }
+    RiverFallBlock* block = (RiverFallBlock*)fg.river_falls_address + group_id.x;
+    int2 block_origin = int2(block.world_x, block.world_z);
+    int2 local = int2(int(local_id.x % RIVER_FALL_BLOCK_SIDE), int(local_id.x / RIVER_FALL_BLOCK_SIDE));
+    int level = river_fall_level(block, local);
+    uint highest = WaveActiveMax(uint(level));
+    float3 block_min = float3(float(block_origin.x), 0.0, float(block_origin.y)) - 1.0;
+    float3 block_max = float3(
+        float(block_origin.x),
+        float(highest) / float(SETTLED_LEVELS_PER_VOXEL),
+        float(block_origin.y)) + float(RIVER_FALL_BLOCK_SIDE) + 1.0;
+    float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
+    if (aabb_outside_frustum(block_min, block_max, frustum_planes)) {
+        SetMeshOutputCounts(0u, 0u);
+        return;
+    }
+
+    int2 column = block_origin + local;
+    bool is_visible = ((block.film_mask >> local_id.x) & 1u) != 0u
+        && river_fall_column_is_open(int3(column.x, (level - 1) / int(SETTLED_LEVELS_PER_VOXEL), column.y));
+    float surface_y = is_visible ? settled_surface_height(uint(level)) : 0.0;
+    float4 neighbor_heights = float4(0.0);
+    bool4 has_drop = bool4(false);
+    if (is_visible) {
+        [unroll]
+        for (uint side = 0u; side < 4u; side++) {
+            int neighbor_level = river_fall_level(block, local + RIVER_FALL_DIRECTIONS[side]);
+            neighbor_heights[side] = neighbor_level > 0 ? settled_surface_height(uint(neighbor_level)) : 0.0;
+            has_drop[side] = neighbor_level > 0 && surface_y - neighbor_heights[side] > RIVER_FALL_MINIMUM_DROP;
+        }
+    }
+    uint quad_count = is_visible
+        ? 1u + uint(has_drop.x) + uint(has_drop.y) + uint(has_drop.z) + uint(has_drop.w)
+        : 0u;
+    uint quad_base = WavePrefixSum(quad_count);
+    uint quad_total = WaveActiveSum(quad_count);
+    SetMeshOutputCounts(quad_total * 4u, quad_total * 2u);
+    if (quad_count == 0u) return;
+
+    float2 lip_min = float2(column) - float2(has_drop.y ? RIVER_FALL_LIP : 0.0, has_drop.w ? RIVER_FALL_LIP : 0.0);
+    float2 lip_max = float2(column + 1) + float2(has_drop.x ? RIVER_FALL_LIP : 0.0, has_drop.z ? RIVER_FALL_LIP : 0.0);
+    uint flow_side = (block.flow_directions >> (local_id.x * 2u)) & 3u; // bits 2n..2n+2 = direcao da coluna n
+    float2 flow_xz = float2(RIVER_FALL_DIRECTIONS[flow_side]);
+    float2 top_corners[4] = {
+        float2(lip_min.x, lip_min.y),
+        float2(lip_max.x, lip_min.y),
+        float2(lip_min.x, lip_max.y),
+        float2(lip_max.x, lip_max.y)
+    };
+    uint quad = quad_base;
+    [unroll]
+    for (uint corner = 0u; corner < 4u; corner++) {
+        verts[quad * 4u + corner] = river_fall_vertex(
+            float3(top_corners[corner].x, surface_y, top_corners[corner].y),
+            float3(0.0, 1.0, 0.0),
+            flow_xz,
+            float2(surface_y, surface_y)
+        );
+    }
+    tris[quad * 2u] = uint3(quad * 4u, quad * 4u + 3u, quad * 4u + 1u);
+    tris[quad * 2u + 1u] = uint3(quad * 4u, quad * 4u + 2u, quad * 4u + 3u);
+
+    static const uint2 SIDE_CORNERS[4] = { uint2(1u, 3u), uint2(0u, 2u), uint2(2u, 3u), uint2(0u, 1u) };
+    [unroll]
+    for (uint side = 0u; side < 4u; side++) {
+        if (!has_drop[side]) continue;
+        quad++;
+        float2 direction = float2(RIVER_FALL_DIRECTIONS[side]);
+        float2 first = top_corners[SIDE_CORNERS[side].x];
+        float2 second = top_corners[SIDE_CORNERS[side].y];
+        float2 span = float2(neighbor_heights[side], surface_y);
+        float3 normal = float3(direction.x, 0.0, direction.y);
+        verts[quad * 4u + 0u] = river_fall_vertex(float3(first.x, span.x, first.y), normal, direction, span);
+        verts[quad * 4u + 1u] = river_fall_vertex(float3(second.x, span.x, second.y), normal, direction, span);
+        verts[quad * 4u + 2u] = river_fall_vertex(float3(first.x, span.y, first.y), normal, direction, span);
+        verts[quad * 4u + 3u] = river_fall_vertex(float3(second.x, span.y, second.y), normal, direction, span);
+        tris[quad * 2u] = uint3(quad * 4u, quad * 4u + 3u, quad * 4u + 1u);
+        tris[quad * 2u + 1u] = uint3(quad * 4u, quad * 4u + 2u, quad * 4u + 3u);
+    }
+}
+
+float river_fall_hash(int2 cell) {
+    uint hash = uint(cell.x) * 0x9E3779B9u ^ uint(cell.y) * 0x85EBCA6Bu;
+    hash = (hash ^ (hash >> 15u)) * 0x2C1B3C6Du;
+    return float((hash ^ (hash >> 12u)) & 0xFFFFu) / 65535.0;
+}
+
+float river_fall_noise(float2 position) {
+    int2 cell = int2(floor(position));
+    float2 blend = smoothstep(0.0, 1.0, position - float2(cell));
+    float near_row = lerp(river_fall_hash(cell), river_fall_hash(cell + int2(1, 0)), blend.x);
+    float far_row = lerp(river_fall_hash(cell + int2(0, 1)), river_fall_hash(cell + int2(1, 1)), blend.x);
+    return lerp(near_row, far_row, blend.y);
+}
+
 float3 fluid_enclosed_light(float3 world_position, float3 normal, float enclosure) {
     if (enclosure <= FLUID_MINIMUM_ENCLOSURE) return float3(0.0);
     bool entity_shadows = (light_globals.counts.z & RENDER_FLAG_ENTITY_SHADOWS) != 0u;
@@ -875,6 +1035,91 @@ float3 fluid_enclosed_light(float3 world_position, float3 normal, float enclosur
         world_position + normal * FLUID_LIGHT_RAY_BIAS,
         int3(2147483647, 2147483647, 2147483647),
         entity_shadows);
+}
+
+WboitOutput shade_fluid_surface(
+    float3 world_position,
+    float3 surface_normal,
+    float2 flow_xz,
+    uint fluid_id,
+    float foam,
+    float coverage
+) {
+    FluidGlobals* fg = fluid_globals_ptr();
+    float time_s = fg.camera_fluid_state.z;
+    float3 view_vec = push_constants.camera_position - world_position;
+    float view_dist = length(view_vec);
+    float3 view_dir = view_dist > 1e-4 ? (view_vec / view_dist) : float3(0.0, 1.0, 0.0);
+    float3 normal = normalize(surface_normal);
+    if (normal.y > 0.5) {
+        float2 slope = wind_wave_slope(world_position, time_s);
+        normal = normalize(normal + float3(-slope.x, 0.0, -slope.y));
+    }
+
+    float flow_mag = saturate(length(flow_xz) * 1.2);
+    FluidDefinition* definitions = (FluidDefinition*)fg.fluid_definitions_address;
+    FluidDefinition definition = definitions[min(fluid_id, max(fg.counts.w, 1u) - 1u)];
+    float3 body_tint = definition.scattering_tint_and_alpha.rgb * light_globals.water_tint.rgb;
+    float3 shallow_tint = lerp(body_tint * FLUID_SHALLOW_TINT_SCALE, FLUID_FOAM_COLOR, flow_mag * 0.35);
+    float optical_depth = clamp(view_dist * 0.08 + 0.6, 0.4, 8.0);
+    float3 transmittance = exp(-definition.absorption_rgb * optical_depth);
+    float3 base_color = lerp(body_tint * FLUID_DEEP_TINT_SCALE, shallow_tint, transmittance);
+
+    float ndotv = saturate(dot(normal, view_dir));
+    float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
+    float3 sun_dir = normalize(light_globals.sun_direction.xyz);
+    float ndotl = saturate(dot(normal, sun_dir));
+    float3 half_vec = normalize(view_dir + sun_dir);
+    float ndoth = saturate(dot(normal, half_vec));
+    float roughness = 0.12;
+    float a2 = roughness * roughness * roughness * roughness;
+    float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    float ggx = a2 / max(3.14159265 * denom * denom, 1e-5);
+    bool is_lit = (light_globals.counts.z & RENDER_FLAG_LIT) != 0u;
+    float sky_exposure = sky_exposure_at_surface(world_position, normal);
+    float sky_factor = sky_exposure_ambient_factor(sky_exposure);
+    float3 sun_light = light_globals.sun_color.rgb
+        * (cloud_shadow(world_position) * sky_exposure_untraced_sun(sky_exposure));
+    float3 sky_reflect = (light_globals.sky_tint.rgb * sky_factor) * pbr_sky_environment_reflection(
+        reflect(-view_dir, normal),
+        sun_dir,
+        light_globals.sun_color.rgb,
+        light_globals.sky_horizon.rgb,
+        light_globals.sky_zenith.rgb,
+        roughness);
+    float3 sky_ambient = lerp(
+        light_globals.sky_horizon.rgb,
+        light_globals.sky_zenith.rgb,
+        normal.y * 0.5 + 0.5);
+    float3 water_lit = is_lit
+        ? base_color * (sky_ambient * (0.85 * sky_factor)
+            + sun_light * (0.60 * ndotl)
+            + fluid_enclosed_light(world_position, normal, 1.0 - sky_factor))
+        : base_color;
+    if (foam > 0.0) {
+        float3 foam_lit = is_lit
+            ? RIVER_FALL_FOAM_COLOR * (sky_ambient * (0.85 * sky_factor)
+                + sun_light * (0.35 + 0.35 * ndotl)
+                + fluid_enclosed_light(world_position, normal, 1.0 - sky_factor))
+            : RIVER_FALL_FOAM_COLOR;
+        water_lit = lerp(water_lit, foam_lit, foam);
+    }
+    float3 color = lerp(water_lit, sky_reflect, fresnel * FLUID_SKY_REFLECTION_SCALE)
+        + sun_light * (ggx * fresnel * ndotl * 0.25)
+        + definition.emission_rgb;
+
+    float base_alpha = saturate(definition.scattering_tint_and_alpha.a);
+    float alpha = lerp(base_alpha, max(base_alpha, FLUID_MAX_SURFACE_ALPHA), saturate(fresnel + (1.0 - transmittance.b) * 0.35));
+    alpha = lerp(alpha, FLUID_MAX_SURFACE_ALPHA, foam);
+    alpha *= coverage * (1.0 - distance_fog_amount(view_dist));
+    if (light_globals.counts.y == 0u) {
+        color = apply_atmospheric_fog(color, atmospheric_fog(world_position, sky_exposure));
+    }
+    WboitOutput output;
+    float weight = fluid_wboit_weight(view_dist, alpha);
+    output.accum = float4(color * alpha * weight, alpha * weight);
+    output.reveal = alpha;
+    return output;
 }
 
 [shader("fragment")]
@@ -893,71 +1138,46 @@ WboitOutput shade_fluid(FluidVertex input) {
         }
     }
 
+    return shade_fluid_surface(input.world_position, input.normal, input.flow_xz, input.fluid_id, 0.0, 1.0);
+}
+
+float river_fall_curtain_foam(float3 world_position, float3 normal, float2 fall_span_y, float time_s) {
+    float drop = fall_span_y.y - fall_span_y.x;
+    float across = dot(world_position.xz, abs(normal.zx));
+    float fallen = world_position.y + time_s * RIVER_FALL_FALLING_SPEED;
+    float streaks = river_fall_noise(float2(across * 5.0, fallen * 0.7)) * 0.6
+        + river_fall_noise(float2(across * 11.0 + 37.0, fallen * 1.6)) * 0.4;
+    float splash = saturate(1.0 - (world_position.y - fall_span_y.x) / RIVER_FALL_SPLASH_HEIGHT);
+    float strength = saturate(drop * 0.6);
+    return strength * saturate(0.15 + smoothstep(0.42, 0.75, streaks) * 0.7 + splash * splash * 0.35);
+}
+
+float river_fall_stream_foam(float3 world_position, float2 flow_xz, float time_s) {
+    float along = dot(world_position.xz, flow_xz) - time_s * RIVER_FALL_RUNNING_SPEED;
+    float across = dot(world_position.xz, abs(flow_xz.yx));
+    float ripples = river_fall_noise(float2(along * 1.3, across * 3.5)) * 0.6
+        + river_fall_noise(float2(along * 2.9 + 19.0, across * 6.0)) * 0.4;
+    return 0.05 + smoothstep(0.5, 0.8, ripples) * 0.45;
+}
+
+[shader("fragment")]
+WboitOutput shade_river_fall(RiverFallVertex input) {
     FluidGlobals* fg = fluid_globals_ptr();
     float time_s = fg.camera_fluid_state.z;
-    float3 view_vec = push_constants.camera_position - input.world_position;
-    float view_dist = length(view_vec);
-    float3 view_dir = view_dist > 1e-4 ? (view_vec / view_dist) : float3(0.0, 1.0, 0.0);
-    float3 normal = normalize(input.normal);
-    if (normal.y > 0.5) {
-        float2 slope = wind_wave_slope(input.world_position, time_s);
-        normal = normalize(normal + float3(-slope.x, 0.0, -slope.y));
-    }
-
-    float flow_mag = saturate(length(input.flow_xz) * 1.2);
-    FluidDefinition* definitions = (FluidDefinition*)fg.fluid_definitions_address;
-    FluidDefinition definition = definitions[min(input.fluid_id, max(fg.counts.w, 1u) - 1u)];
-    float3 body_tint = definition.scattering_tint_and_alpha.rgb * light_globals.water_tint.rgb;
-    float3 shallow_tint = lerp(body_tint * FLUID_SHALLOW_TINT_SCALE, FLUID_FOAM_COLOR, flow_mag * 0.35);
-    float optical_depth = clamp(view_dist * 0.08 + 0.6, 0.4, 8.0);
-    float3 transmittance = exp(-definition.absorption_rgb * optical_depth);
-    float3 base_color = lerp(body_tint * FLUID_DEEP_TINT_SCALE, shallow_tint, transmittance);
-
-    float ndotv = saturate(dot(normal, view_dir));
-    float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
-    float3 sun_dir = normalize(light_globals.sun_direction.xyz);
-    float ndotl = saturate(dot(normal, sun_dir));
-    float3 half_vec = normalize(view_dir + sun_dir);
-    float ndoth = saturate(dot(normal, half_vec));
-    float roughness = 0.12;
-    float a2 = roughness * roughness * roughness * roughness;
-    float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
-    float ggx = a2 / max(3.14159265 * denom * denom, 1e-5);
-    bool is_lit = (light_globals.counts.z & RENDER_FLAG_LIT) != 0u;
-    float sky_exposure = sky_exposure_at_surface(input.world_position, normal);
-    float sky_factor = sky_exposure_ambient_factor(sky_exposure);
-    float3 sun_light = light_globals.sun_color.rgb
-        * (cloud_shadow(input.world_position) * sky_exposure_untraced_sun(sky_exposure));
-    float3 sky_reflect = (light_globals.sky_tint.rgb * sky_factor) * pbr_sky_environment_reflection(
-        reflect(-view_dir, normal),
-        sun_dir,
-        light_globals.sun_color.rgb,
-        light_globals.sky_horizon.rgb,
-        light_globals.sky_zenith.rgb,
-        roughness);
-    float3 sky_ambient = lerp(
-        light_globals.sky_horizon.rgb,
-        light_globals.sky_zenith.rgb,
-        normal.y * 0.5 + 0.5);
-    float3 water_lit = is_lit
-        ? base_color * (sky_ambient * (0.85 * sky_factor)
-            + sun_light * (0.60 * ndotl)
-            + fluid_enclosed_light(input.world_position, normal, 1.0 - sky_factor))
-        : base_color;
-    float3 color = lerp(water_lit, sky_reflect, fresnel * FLUID_SKY_REFLECTION_SCALE)
-        + sun_light * (ggx * fresnel * ndotl * 0.25)
-        + definition.emission_rgb;
-
-    float base_alpha = saturate(definition.scattering_tint_and_alpha.a);
-    float alpha = lerp(base_alpha, max(base_alpha, FLUID_MAX_SURFACE_ALPHA), saturate(fresnel + (1.0 - transmittance.b) * 0.35));
-    alpha *= 1.0 - distance_fog_amount(view_dist);
-    if (light_globals.counts.y == 0u) {
-        color = apply_atmospheric_fog(color, atmospheric_fog(input.world_position, sky_exposure));
-    }
-    float weight = fluid_wboit_weight(view_dist, alpha);
-    output.accum = float4(color * alpha * weight, alpha * weight);
-    output.reveal = alpha;
-    return output;
+    float foam = input.normal.y > 0.5
+        ? river_fall_stream_foam(input.world_position, input.flow_xz, time_s)
+        : river_fall_curtain_foam(input.world_position, input.normal, input.fall_span_y, time_s);
+    float distance_share = length(input.world_position.xz - push_constants.camera_position.xz)
+        / max(fg.river_fall_reach, 1.0);
+    float coverage = 1.0 - smoothstep(RIVER_FALL_FADE_START, 1.0, distance_share);
+    return shade_fluid_surface(
+        input.world_position,
+        input.normal,
+        float2(0.0),
+        GENERATED_WATER_FLUID_ID,
+        foam,
+        coverage
+    );
 }
 
 [shader("compute")]
