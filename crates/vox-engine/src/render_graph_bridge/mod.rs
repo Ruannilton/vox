@@ -4882,6 +4882,28 @@ where
             let _ = graph.read(draw_fluid, micro_state, ResourceUsage::IndirectRead);
             let _ = graph.read(draw_fluid, occupancy_pool, ResourceUsage::MeshShaderRead);
             let _ = graph.read(draw_fluid, chunk_headers, ResourceUsage::MeshShaderRead);
+            if needs_light_grid
+                && let (
+                    Some(instances_handle),
+                    Some(grid_headers_handle),
+                    Some(grid_indices_handle),
+                ) = (
+                    entity_light_instances,
+                    entity_light_grid_headers,
+                    entity_light_grid_indices,
+                )
+            {
+                for handle in [
+                    occupancy_pool,
+                    material_plane_pool,
+                    chunk_headers,
+                    instances_handle,
+                    grid_headers_handle,
+                    grid_indices_handle,
+                ] {
+                    let _ = graph.read(draw_fluid, handle, ResourceUsage::FragmentRead);
+                }
+            }
         }
 
         if let Some(particles) = input.atmosphere.particles {
