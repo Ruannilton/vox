@@ -33,6 +33,9 @@ static const uint  MACRO_CELLS_PER_SIDE = 8u;
 static const uint  MACRO_CELL_COUNT = 64u;
 static const uint  MACRO_GROUPS_PER_SIDE = 4u;
 static const int   MACRO_FINE_CHUNK_RADIUS = 6;
+static const uint  MACRO_FINE_EDGE_SPACING = 1u;
+static const uint  MACRO_COARSE_EDGE_SPACING = 4u;
+static const int2  MACRO_SIDE_DIRECTIONS[4] = { int2(0, -1), int2(1, 0), int2(0, 1), int2(-1, 0) };
 static const uint  GENERATED_WATER_FLUID_ID = 1u;
 static const uint  SETTLED_LEVELS_PER_VOXEL = 64u;
 static const uint  SETTLED_LEVEL_MASK = 0x7FFFu; // bits 0..14 = nivel em 1/64 de voxel | bit 15 = oceano
@@ -97,6 +100,10 @@ bool eval_macro_water_column(int world_x, int world_z, out float surface_y, out 
     flow_xz = float2(0.0);
     fluid_id = has_water ? GENERATED_WATER_FLUID_ID : 0u;
     return has_water;
+}
+
+float4 fluid_clip_position(float3 world_position) {
+    return mul(push_constants.view_projection_matrix, float4(world_position, 1.0));
 }
 
 float fluid_wboit_weight(float view_distance, float alpha) {
@@ -406,7 +413,7 @@ void emit_meso_face(
     for (uint c = 0u; c < 4u; c++) {
         FluidVertex v;
         v.world_position = corners[c];
-        v.clip_position = mul(push_constants.view_projection_matrix, float4(v.world_position, 1.0));
+        v.clip_position = fluid_clip_position(v.world_position);
         v.normal = n;
         v.flow_xz = flow_xz;
         v.fluid_id = fluid_id;
@@ -558,16 +565,77 @@ groupshared uint shared_ocean_cells;
 groupshared uint shared_cell_levels[MACRO_CELL_COUNT];
 groupshared uint shared_quad_cells[MACRO_CELL_COUNT];
 groupshared uint shared_quad_count;
-groupshared uint shared_cells_per_quad;
+groupshared bool shared_is_uniform;
 
 uint chunk_layer_bit(int chunk_y) {
     return 1u << uint(clamp(chunk_y, 0, 31)); // bit n = camada vertical de chunk n
 }
 
-void emit_macro_quad(
+bool macro_chunk_is_fine(int2 chunk_xz, int2 grid_min, int grid_side) {
+    float2 chunk_center = float2(chunk_xz * CHUNK_SIZE) + float(CHUNK_SIZE) * 0.5;
+    return all(chunk_xz >= grid_min)
+        && all(chunk_xz < grid_min + grid_side)
+        && length(chunk_center - push_constants.camera_position.xz) < MACRO_FINE_DISTANCE;
+}
+
+uint4 macro_chunk_edge_spacing(int2 chunk_xz, int2 grid_min, int grid_side) {
+    bool is_fine = macro_chunk_is_fine(chunk_xz, grid_min, grid_side);
+    uint4 spacing;
+    [unroll]
+    for (uint side = 0u; side < 4u; side++) {
+        bool shares_fine_edge = is_fine
+            && macro_chunk_is_fine(chunk_xz + MACRO_SIDE_DIRECTIONS[side], grid_min, grid_side);
+        spacing[side] = shares_fine_edge ? MACRO_FINE_EDGE_SPACING : MACRO_COARSE_EDGE_SPACING;
+    }
+    return spacing;
+}
+
+uint4 macro_block_edge_spacing(int2 block_min, int block_size, int2 chunk_origin, uint4 chunk_spacing) {
+    bool4 is_inside_chunk = bool4(
+        block_min.y != chunk_origin.y,
+        block_min.x + block_size != chunk_origin.x + CHUNK_SIZE,
+        block_min.y + block_size != chunk_origin.y + CHUNK_SIZE,
+        block_min.x != chunk_origin.x
+    );
+    return select(is_inside_chunk, uint4(MACRO_FINE_EDGE_SPACING), chunk_spacing);
+}
+
+int macro_coarse_edge_coordinate(int coordinate) {
+    int spacing = int(MACRO_COARSE_EDGE_SPACING);
+    return ((coordinate + spacing / 2) >> 2) << 2;
+}
+
+int2 macro_stitched_corner(int2 corner, int2 chunk_origin, uint4 chunk_spacing) {
+    bool4 is_on_coarse_side = bool4(
+        corner.y == chunk_origin.y,
+        corner.x == chunk_origin.x + CHUNK_SIZE,
+        corner.y == chunk_origin.y + CHUNK_SIZE,
+        corner.x == chunk_origin.x
+    ) && (chunk_spacing == uint4(MACRO_COARSE_EDGE_SPACING));
+    return int2(
+        is_on_coarse_side.x || is_on_coarse_side.z ? macro_coarse_edge_coordinate(corner.x) : corner.x,
+        is_on_coarse_side.y || is_on_coarse_side.w ? macro_coarse_edge_coordinate(corner.y) : corner.y
+    );
+}
+
+FluidVertex macro_fluid_vertex(int2 column, float surface_y) {
+    FluidVertex v;
+    v.world_position = float3(float(column.x), surface_y, float(column.y));
+    v.clip_position = fluid_clip_position(v.world_position);
+    v.normal = float3(0.0, 1.0, 0.0);
+    v.flow_xz = float2(0.0);
+    v.fluid_id = GENERATED_WATER_FLUID_ID;
+    v.transition_flags = 0u;
+    v.transition_param = 1.0;
+    return v;
+}
+
+void emit_macro_cell(
     uint quad_index,
-    float2 quad_min,
-    float quad_size,
+    int2 cell_min,
+    int cell_size,
+    int2 chunk_origin,
+    uint4 chunk_spacing,
     float surface_y,
     OutputVertices<FluidVertex, 256> verts,
     OutputIndices<uint3, 128> tris
@@ -575,19 +643,52 @@ void emit_macro_quad(
     uint v_base = quad_index * 4u;
     [unroll]
     for (uint corner = 0u; corner < 4u; corner++) {
-        float2 offset = float2(float(corner & 1u), float(corner >> 1u)) * quad_size;
-        FluidVertex v;
-        v.world_position = float3(quad_min.x + offset.x, surface_y, quad_min.y + offset.y);
-        v.clip_position = mul(push_constants.view_projection_matrix, float4(v.world_position, 1.0));
-        v.normal = float3(0.0, 1.0, 0.0);
-        v.flow_xz = float2(0.0);
-        v.fluid_id = GENERATED_WATER_FLUID_ID;
-        v.transition_flags = 0u;
-        v.transition_param = 1.0;
-        verts[v_base + corner] = v;
+        int2 column = cell_min + int2(int(corner & 1u), int(corner >> 1u)) * cell_size;
+        verts[v_base + corner] = macro_fluid_vertex(
+            macro_stitched_corner(column, chunk_origin, chunk_spacing),
+            surface_y
+        );
     }
     tris[quad_index * 2u + 0u] = uint3(v_base, v_base + 3u, v_base + 1u);
     tris[quad_index * 2u + 1u] = uint3(v_base, v_base + 2u, v_base + 3u);
+}
+
+uint macro_fan_rim_count(int block_size, uint4 edge_spacing) {
+    uint4 steps = uint4(uint(block_size)) / edge_spacing;
+    return steps.x + steps.y + steps.z + steps.w;
+}
+
+int2 macro_fan_rim_offset(uint rim_index, int block_size, uint4 edge_spacing) {
+    uint side = 0u;
+    while (side < 3u && rim_index >= uint(block_size) / edge_spacing[side]) {
+        rim_index -= uint(block_size) / edge_spacing[side];
+        side++;
+    }
+    int distance = int(rim_index * edge_spacing[side]);
+    if (side == 0u) return int2(distance, 0);
+    if (side == 1u) return int2(block_size, distance);
+    if (side == 2u) return int2(block_size - distance, block_size);
+    return int2(0, block_size - distance);
+}
+
+void emit_macro_fan(
+    uint thread_index,
+    int2 block_min,
+    int block_size,
+    uint4 edge_spacing,
+    float surface_y,
+    OutputVertices<FluidVertex, 256> verts,
+    OutputIndices<uint3, 128> tris
+) {
+    uint rim_count = macro_fan_rim_count(block_size, edge_spacing);
+    for (uint rim = thread_index; rim < rim_count; rim += 32u) {
+        int2 column = block_min + macro_fan_rim_offset(rim, block_size, edge_spacing);
+        verts[rim] = macro_fluid_vertex(column, surface_y);
+        tris[rim] = uint3(rim_count, rim, rim + 1u == rim_count ? 0u : rim + 1u);
+    }
+    if (thread_index == 0u) {
+        verts[rim_count] = macro_fluid_vertex(block_min + block_size / 2, surface_y);
+    }
 }
 
 [shader("mesh")]
@@ -624,10 +725,7 @@ void build_macro_fluid_mesh(
         ? camera_chunk - MACRO_FINE_CHUNK_RADIUS + int2(fine_chunk % fine_grid_side, fine_chunk / fine_grid_side)
         : grid_min + int2(int(group_id.x % grid_side), int(group_id.x / grid_side));
     int2 chunk_origin = chunk_xz * CHUNK_SIZE;
-    float2 chunk_center = float2(chunk_origin) + float(CHUNK_SIZE) * 0.5;
-    bool is_fine_chunk = all(chunk_xz >= grid_min)
-        && all(chunk_xz < grid_min + int(grid_side))
-        && length(chunk_center - push_constants.camera_position.xz) < MACRO_FINE_DISTANCE;
+    bool is_fine_chunk = macro_chunk_is_fine(chunk_xz, grid_min, int(grid_side));
     float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
     float3 column_min = float3(float(chunk_origin.x), 0.0, float(chunk_origin.y));
     float3 column_max = column_min + float3(float(CHUNK_SIZE), 512.0, float(CHUNK_SIZE));
@@ -684,13 +782,16 @@ void build_macro_fluid_mesh(
     int sea_level = int(round(biome_globals[0].sea_level));
     bool is_open_ocean = shared_ocean_cells == MACRO_CELL_COUNT
         && (shared_simulated_layers & chunk_layer_bit((sea_level - 1) / CHUNK_SIZE)) == 0u;
+    uint4 chunk_spacing = macro_chunk_edge_spacing(chunk_xz, grid_min, int(grid_side));
     if (is_open_ocean) {
-        uint quad_count = is_fine_group ? 0u : 1u;
-        SetMeshOutputCounts(quad_count * 4u, quad_count * 2u);
-        if (quad_count != 0u && local_id.x == 0u) {
-            float sea_y = settled_surface_height(uint(sea_level) * SETTLED_LEVELS_PER_VOXEL);
-            emit_macro_quad(0u, float2(chunk_origin), float(CHUNK_SIZE), sea_y, verts, tris);
+        if (is_fine_group) {
+            SetMeshOutputCounts(0u, 0u);
+            return;
         }
+        uint rim_count = macro_fan_rim_count(CHUNK_SIZE, chunk_spacing);
+        SetMeshOutputCounts(rim_count + 1u, rim_count);
+        float sea_y = settled_surface_height(uint(sea_level) * SETTLED_LEVELS_PER_VOXEL);
+        emit_macro_fan(local_id.x, chunk_origin, CHUNK_SIZE, chunk_spacing, sea_y, verts, tris);
         return;
     }
 
@@ -728,20 +829,33 @@ void build_macro_fluid_mesh(
             is_uniform = is_uniform && shared_cell_levels[cell] == shared_cell_levels[0];
             if (shared_cell_levels[cell] != 0u) shared_quad_cells[quad_count++] = cell;
         }
-        shared_quad_count = is_uniform ? 1u : quad_count;
-        shared_cells_per_quad = is_uniform ? MACRO_CELLS_PER_SIDE : 1u;
+        shared_quad_count = quad_count;
+        shared_is_uniform = is_uniform;
     }
     GroupMemoryBarrierWithGroupSync();
 
+    if (shared_is_uniform) {
+        int block_size = cell_size * int(MACRO_CELLS_PER_SIDE);
+        uint4 block_spacing = is_fine_group
+            ? macro_block_edge_spacing(group_origin, block_size, chunk_origin, chunk_spacing)
+            : chunk_spacing;
+        uint rim_count = macro_fan_rim_count(block_size, block_spacing);
+        SetMeshOutputCounts(rim_count + 1u, rim_count);
+        float surface_y = settled_surface_height(shared_cell_levels[0]);
+        emit_macro_fan(local_id.x, group_origin, block_size, block_spacing, surface_y, verts, tris);
+        return;
+    }
+
     SetMeshOutputCounts(shared_quad_count * 4u, shared_quad_count * 2u);
-    float quad_size = float(cell_size * int(shared_cells_per_quad));
     for (uint quad = local_id.x; quad < shared_quad_count; quad += 32u) {
         uint cell = shared_quad_cells[quad];
-        float2 cell_offset = float2(float(cell % MACRO_CELLS_PER_SIDE), float(cell / MACRO_CELLS_PER_SIDE));
-        emit_macro_quad(
+        int2 cell_offset = int2(int(cell % MACRO_CELLS_PER_SIDE), int(cell / MACRO_CELLS_PER_SIDE));
+        emit_macro_cell(
             quad,
-            float2(group_origin) + cell_offset * float(cell_size),
-            quad_size,
+            group_origin + cell_offset * cell_size,
+            cell_size,
+            chunk_origin,
+            chunk_spacing,
             settled_surface_height(shared_cell_levels[cell]),
             verts,
             tris
