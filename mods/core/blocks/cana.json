@@ -49,7 +49,6 @@
       "mean_interval_seconds": 120.0
     }
   ],
-  "solid": false,
   "cast_shadows": false,
   "foliage": {
     "scatter": false,

@@ -247,7 +247,7 @@ def write_plant_looks() -> None:
         texture = foliage_path(look.sprite.name)
         look.sprite.save(texture)
         merge_into_block(name, {
-            "mesh": f"meshes/{look.mesh}.json", "texture": texture, "solid": False, "transparent": True, "cast_shadows": False,
+            "mesh": f"meshes/{look.mesh}.json", "texture": texture, "transparent": True, "cast_shadows": False,
             "foliage": {"scatter": look.scattered, "soft_light": look.soft},
         })
 
