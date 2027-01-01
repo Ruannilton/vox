@@ -240,14 +240,14 @@ float3 sc_fetch_coplanar_luxel(
     return unpack_rgb9e5(packed_center);
 }
 
-float4 sc_sample_face(
+float4 sc_sample_tile(
     SurfaceCacheGlobals* sc,
+    uint slot,
     int3 voxel,
     uint face_id,
     float2 uv,
     bool use_nearest
 ) {
-    uint slot = sc_find_tile(sc, voxel, face_id);
     if (slot == SURFACE_CACHE_TILE_INVALID) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
@@ -298,6 +298,16 @@ float4 sc_sample_face(
     float3 c11 = sc_fetch_coplanar_luxel(sc, voxel, face_id, pool_slot, x0 + 1, y0 + 1);
     float3 color = lerp(lerp(c00, c10, tx), lerp(c01, c11, tx), ty);
     return float4(color, 1.0);
+}
+
+float4 sc_sample_face(
+    SurfaceCacheGlobals* sc,
+    int3 voxel,
+    uint face_id,
+    float2 uv,
+    bool use_nearest
+) {
+    return sc_sample_tile(sc, sc_find_tile(sc, voxel, face_id), voxel, face_id, uv, use_nearest);
 }
 
 float4 sc_sample_world_surface(

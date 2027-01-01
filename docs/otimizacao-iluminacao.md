@@ -52,7 +52,7 @@ Reduzir o tempo de GPU da iluminação no perfil **Ultra** (sem rebaixar fidelid
 - **Fase 5 — Validação Integrada, Benchmark Comparativo Tracy e Documentação**.
 
 ### Não escopo (fica para uma 2ª onda, se necessário)
-- Híbrido `Wavefront PT + SurfaceCache` para 2º bounce no Ultra (depende de encerrar `BLK-92` e `SCGI-14`).
+- Híbrido `Wavefront PT + SurfaceCache` para 2º bounce no Ultra (depende de encerrar `SCGI-14`).
 - `AsyncCompute` entre `light_grid_*` e `draw_mesh_p1/p2` (exige habilitar `FrameGraph::begin_frame(true)` e auditar sincronização cross-queue com `SYNCHRONIZATION_VALIDATION`).
 - Reestruturação de `ChunkHeader` ou `edit.slang` (não é necessária neste plano).
 
