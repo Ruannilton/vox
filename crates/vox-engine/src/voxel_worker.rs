@@ -8,12 +8,13 @@ use tracing::{info, warn};
 use vox_save::region_of_chunk;
 
 use crate::voxel_engine::{
-    ChunkRecord, ChunkState, GenerationTask, PUBLISH_SNAPSHOT_SLOT_COUNT, RetiringComputeSlot,
-    RetiringSlot, STREAMING_SLICE_BUDGET_MS, STREAMING_TICK_INTERVAL, SubmittedBatch,
-    TASK_DISTANCE_BUCKET_COUNT, VisibleSetEntry, VoxelEngineShared, WorkerGpuHandles, WorkerState,
-    WorldLifecycleEvent, WorldSnapshotMeta, calculate_squared_distance, full_link_slot_neighbors,
-    full_unlink_slot_neighbors, light_grid_publish, light_grid_recenter, task_bucket_index,
-    task_matches, unpack_chunk_coordinate,
+    BatchKind, ChunkRecord, ChunkState, GenerationTask, PUBLISH_SNAPSHOT_SLOT_COUNT,
+    RetiringComputeSlot, RetiringSlot, STREAMING_SLICE_BUDGET_MS, STREAMING_TICK_INTERVAL,
+    SubmittedBatch, TASK_DISTANCE_BUCKET_COUNT, VisibleSetEntry, VoxelEngineShared,
+    WorkerGpuHandles, WorkerState, WorldLifecycleEvent, WorldSnapshotMeta,
+    calculate_squared_distance, full_link_slot_neighbors, full_unlink_slot_neighbors,
+    light_grid_publish, light_grid_recenter, task_bucket_index, task_matches,
+    unpack_chunk_coordinate,
 };
 use crate::voxel_edit::{EditChunkTarget, SubmittedEditJobMeta};
 use crate::voxel_hydrology_window::{
@@ -46,6 +47,7 @@ const COMPUTE_QUERY_ORES_END: u32 = 11;
 const COMPUTE_QUERY_EXPORT_START: u32 = 12;
 const COMPUTE_QUERY_EXPORT_END: u32 = 13;
 const MIRROR_EXPORT_VOXELS_PER_GROUP: usize = 1024;
+const MIRROR_RETAINED_MIN_SQUARED_DISTANCE: i64 = 3;
 
 struct ComputeGpuTelemetry {
     tracy_gpu: Option<vox_tracy::TracyGpuContext>,
@@ -1063,6 +1065,38 @@ fn take_queued_task(
     })
 }
 
+fn next_batch_kind(
+    last_kind: Option<BatchKind>,
+    pending_exports: usize,
+    pending_generation: usize,
+) -> Option<BatchKind> {
+    match (pending_exports > 0, pending_generation > 0) {
+        (false, false) => None,
+        (true, false) => Some(BatchKind::MirrorExport),
+        (false, true) => Some(BatchKind::Generation),
+        (true, true) if last_kind == Some(BatchKind::MirrorExport) => Some(BatchKind::Generation),
+        (true, true) => Some(BatchKind::MirrorExport),
+    }
+}
+
+fn mirror_retained_squared_distance(radius_simulation: u32) -> i64 {
+    let radius = i64::from(radius_simulation);
+    (radius * radius).max(MIRROR_RETAINED_MIN_SQUARED_DISTANCE)
+}
+
+fn discard_unwanted_exports(pending_exports: &mut Vec<GenerationTask>, mirror: &mut MirrorManager) {
+    pending_exports.retain(|task| {
+        let is_wanted = mirror
+            .pages
+            .get(&task.coordinate)
+            .is_some_and(|&page_index| mirror.pool[page_index].ring_slot == task.mirror_ring_slot);
+        if !is_wanted {
+            mirror.release_ring(task.mirror_ring_slot, task.coordinate, task.generation);
+        }
+        is_wanted
+    });
+}
+
 fn release_discarded_ring(mirror: &mut MirrorManager, discarded: &GenerationTask) {
     let ring_slot = discarded.mirror_ring_slot;
     mirror.release_ring(ring_slot, discarded.coordinate, discarded.generation);
@@ -1095,20 +1129,24 @@ fn worker_try_submit_full_batch(
         }
     }
 
-    if state.pending_task_count == 0 && state.pending_export_tasks.is_empty() {
+    let Some(batch_kind) = next_batch_kind(
+        state.last_batch_kind,
+        state.pending_export_tasks.len(),
+        state.pending_task_count,
+    ) else {
         return false;
-    }
+    };
 
     let _iteration_zone = vox_tracy::zone_span("worker_iteration");
-    let mut export_only = false;
-    let mut claimed_tasks = Vec::new();
-    if let Some(export_task) = state.pending_export_tasks.pop() {
-        claimed_tasks.push(export_task);
-        export_only = true;
+    let export_only = batch_kind == BatchKind::MirrorExport;
+    let target_batch_size = state.config.chunks_per_batch as usize;
+    let mut claimed_tasks = Vec::with_capacity(target_batch_size);
+    if export_only {
+        claimed_tasks.extend(
+            std::iter::from_fn(|| state.pending_export_tasks.pop()).take(target_batch_size),
+        );
     } else {
         pending_tasks_rebucket(state, state.last_camera_chunk);
-        let target_batch_size = state.config.chunks_per_batch as usize;
-        claimed_tasks.reserve(target_batch_size);
         for bucket_index in 0..TASK_DISTANCE_BUCKET_COUNT {
             let bucket = &mut state.task_buckets[bucket_index];
             while let Some(task) = bucket.pop() {
@@ -1126,6 +1164,7 @@ fn worker_try_submit_full_batch(
     if claimed_tasks.is_empty() {
         return false;
     }
+    state.last_batch_kind = Some(batch_kind);
 
     let assigned_timeline = *submitted_batch_count + 1;
     let ring_index = (*submitted_batch_count % state.config.batches_in_flight as u64) as usize;
@@ -1703,12 +1742,16 @@ fn mirror_update_bubble(
 ) {
     let sim_radius = state.config.radius_simulation as i32;
     let sim_radius_squared = (sim_radius as i64) * (sim_radius as i64);
+    let retained_squared_distance =
+        mirror_retained_squared_distance(state.config.radius_simulation);
     let mut mirror = shared.mirror.write();
     let to_forget: Vec<ChunkCoordinate> = mirror
         .pages
         .keys()
         .copied()
-        .filter(|&coord| calculate_squared_distance(camera_chunk, coord) > sim_radius_squared)
+        .filter(|&coord| {
+            calculate_squared_distance(camera_chunk, coord) > retained_squared_distance
+        })
         .collect();
     #[cfg(debug_assertions)]
     let to_forget = to_forget
@@ -1718,6 +1761,7 @@ fn mirror_update_bubble(
         mirror.release_page(coord);
         shared.fluid_bridge.enqueue_dehydrate(coord);
     }
+    discard_unwanted_exports(&mut state.pending_export_tasks, &mut mirror);
 
     for dx in -sim_radius..=sim_radius {
         for dy in -sim_radius..=sim_radius {
@@ -2449,5 +2493,67 @@ mod tests {
             assert!(mirror.ring.iter().all(|entry| !entry.used));
             mirror.release_page(coordinate);
         }
+    }
+
+    #[test]
+    fn endless_exports_do_not_starve_generation() {
+        let mut pending_generation = 9;
+        let mut last_kind = None;
+        let mut claimed_exports = 0;
+        for _ in 0..18 {
+            let kind = next_batch_kind(last_kind, 1, pending_generation);
+            match kind {
+                Some(BatchKind::Generation) => pending_generation -= 1,
+                Some(BatchKind::MirrorExport) => claimed_exports += 1,
+                None => unreachable!(),
+            }
+            last_kind = kind;
+        }
+        assert_eq!(pending_generation, 0);
+        assert_eq!(claimed_exports, 9);
+        assert_eq!(
+            next_batch_kind(last_kind, 1, 0),
+            Some(BatchKind::MirrorExport)
+        );
+        assert_eq!(next_batch_kind(last_kind, 0, 0), None);
+    }
+
+    #[test]
+    fn exports_of_forgotten_pages_leave_the_queue_and_free_their_ring() {
+        let mut mirror = MirrorManager::new(2, 2);
+        let mut pending_exports = Vec::new();
+        for coordinate in [[0, 0, 0], [5, 0, 0]] {
+            let page_index = mirror.acquire_page(coordinate).unwrap();
+            let ring_slot = mirror.try_reserve_ring(coordinate, 1);
+            mirror.pool[page_index].ring_slot = ring_slot;
+            pending_exports.push(GenerationTask {
+                coordinate,
+                storage_slot_index: 0,
+                generation: 1,
+                mirror_ring_slot: ring_slot,
+                export_only: true,
+                clear_empty: false,
+                keep_slot_if_empty: false,
+                enqueued_instant: Instant::now(),
+            });
+        }
+        mirror.release_page([5, 0, 0]);
+
+        discard_unwanted_exports(&mut pending_exports, &mut mirror);
+
+        assert_eq!(pending_exports.len(), 1);
+        assert_eq!(pending_exports[0].coordinate, [0, 0, 0]);
+        assert_eq!(mirror.ring.iter().filter(|entry| entry.used).count(), 1);
+        assert!(mirror.try_reserve_ring([6, 0, 0], 1) >= 0);
+    }
+
+    #[test]
+    fn mirror_keeps_every_chunk_touching_the_camera_chunk() {
+        for radius_simulation in 1..=3 {
+            let retained = mirror_retained_squared_distance(radius_simulation);
+            assert!(calculate_squared_distance([0, 0, 0], [1, -1, 1]) <= retained);
+        }
+        assert_eq!(mirror_retained_squared_distance(1), 3);
+        assert_eq!(mirror_retained_squared_distance(5), 25);
     }
 }

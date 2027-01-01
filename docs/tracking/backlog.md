@@ -36,7 +36,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-95 | **Chunks sem gerar por causa das exportações do mirror** | Em `voxel_worker.rs`, as exportações passam na frente da geração; a 51 mil blocos da origem, 9 chunks ficaram em `generating`, com e sem mundo salvo. Só visto na nuvem, com placa simulada; conferir no PC |
 
 ### Otimização
 

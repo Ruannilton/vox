@@ -111,7 +111,7 @@ Ninguém além da worker lê ou escreve estes campos, então nenhum lock é nece
 
 - `queue_mutex` / `queue_condition` — guarda as filas de tarefas e `submitted_batches`; também usado por `retire_generating_slot` (chamado sob `mirror.mutex` no unload — lock aninhado: `mirror.mutex` → `queue_mutex`).
 - `pending_tasks` — fila priorizada (ordenação por distância acontece no claim).
-- `pending_export_tasks` — fila prioritária de export do mirror; esvazia um lote de tarefa única por vez.
+- `pending_export_tasks` — fila de export do mirror; sai em lotes de até `chunks_per_batch` tarefas, alternados com os de geração (`next_batch_kind`).
 - `submitted_batches` — lotes em voo, em ordem crescente de timeline; `voxel_engine_service_completions` drena o prefixo completado.
 - `priority_camera_chunk` — escrito pela worker a cada update; usado no claim do lote.
 - `worker_stop_requested: u32` — flag atômica de shutdown.
@@ -257,7 +257,7 @@ Laço por iteração — e note como cada passo se encaixa no que vimos acima:
 4. **Claim do lote** (zone `claim_batch`, `:40-85`), tudo numa única seção sob `queue_mutex` (REQ-SYNC-01 — a espera no `cond_wait_with_timeout(250 ms)` aparece como lock detido no Tracy, por construção VS-16):
    - Espera tarefa em `pending_tasks`/`pending_export_tasks` ou stop.
    - Valor do lote = `submitted_batch_count + 1` (1 claim = 1 lote = 1 valor de timeline).
-   - Export tem prioridade: um lote de tarefa única `export_only`.
+   - Com export e geração pendentes, os lotes se alternam (`next_batch_kind`); o de export leva até `chunks_per_batch` tarefas `export_only`.
    - Caso normal: puxa até `chunks_per_batch` tarefas **mais próximas de `priority_camera_chunk`** por varredura linear (a "prioridade de graça" da VS-17 — não existe cota especial para a vizinhança).
    - Publica o `SubmittedBatch` em `submitted_batches` **antes** de soltar o lock — invariante: toda tarefa está em exatamente um dos conjuntos {pendente, submetida}.
 5. **Backpressure** (zone `wait_batch_slot`, `:89-93`): com `batches_in_flight` lotes submetidos, espera a timeline de compute do lote de `batches_in_flight` atrás (`submitted_batch_count − batches_in_flight + 1`) antes de regravar a posição do ring — nunca se regrava um slot de ring em voo (regra 4 no domínio GPU); coleta telemetria GPU.

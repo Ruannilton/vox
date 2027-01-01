@@ -236,7 +236,7 @@ A varredura de retry, todo update: páginas `PENDING_READBACK` sem `ring_slot` c
 
 #### `mirror_schedule_export` (`voxel_mirror.odin:469`, privada) — worker
 
-Agenda um re-export de chunk já gerado: reserva slot de ring (`mirror_ring_try_reserve`), marca `page.ring_slot`, enfileira `GenerationTask{export_only = true}` em `pending_export_tasks` sob `queue_mutex` + `cond_signal`. A worker drena essa fila como lote de tarefa única — com prioridade no claim, detalhe em [[ref-voxel-engine-worker]]. O task é `export_only` de propósito: **nunca roda pack**, porque repackar a partir do scratch apagaria edições já aplicadas no packed.
+Agenda um re-export de chunk já gerado: reserva slot de ring (`mirror_ring_try_reserve`), marca `page.ring_slot`, enfileira `GenerationTask{export_only = true}` em `pending_export_tasks` sob `queue_mutex` + `cond_signal`. A worker drena essa fila em lotes de até `chunks_per_batch` tarefas, alternando com a geração quando as duas filas têm trabalho, detalhe em [[ref-voxel-engine-worker]]. O task é `export_only` de propósito: **nunca roda pack**, porque repackar a partir do scratch apagaria edições já aplicadas no packed.
 
 #### `mirror_try_attach_to_generation` (`voxel_mirror.odin:453`, privada) — worker
 

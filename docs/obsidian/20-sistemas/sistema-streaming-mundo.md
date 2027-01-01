@@ -112,7 +112,7 @@ Por fim, a pergunta "quantos slots cabem?" não tem resposta fixa no código: **
 | `visible_capacity` | \|esfera(vision)\| | o publish publica até esse teto; excedente nunca ocorre por construção |
 | `resident_slots` | ⌈\|esfera(unload)\| × 1,05⌉ | o conjunto vivo é a esfera de **unload** (CACHED incluído, histerese até lá) + o transitório de aposentadoria B1; a emenda da VS-08 absorve o backlog B5 |
 | `scratch_chunks` | `batches_in_flight × chunks_per_batch` (≤ 256) | ring de jobs/scratch dos lotes |
-| `mirror_pages` | ⌈\|esfera(simulation)\| × 1,5⌉ | folga de 50% no pool de páginas do mirror |
+| `mirror_pages` | ⌈max(\|esfera(simulation)\|, 27) × 1,5⌉ | folga de 50% no pool de páginas do mirror |
 | `mirror_ring_slots` | `max(64, 2^⌈log2(scratch)⌉)` | ring de export do mirror |
 | `work_item_capacity` | `min(visible_capacity × BRICKS_PER_CHUNK, 2²⁰)` | fila de trabalho do builder |
 
