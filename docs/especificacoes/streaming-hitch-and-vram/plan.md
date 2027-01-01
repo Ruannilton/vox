@@ -54,6 +54,12 @@ Base de comparação: `main` 0.1.265 (e0f0a5f), medida no PC do Ruan (RTX 3050 L
 - O teto só fica se o pico medido nas configurações usadas for no máximo metade dele.
 - `provisioned_device_bytes` passa a somar os rejeitados do Hi-Z.
 
+### Água parada
+
+- A auditoria e a simulação leem a massa de um chunk de água não carregado em `dormant_store` ou, sem registro lá, na água gerada. Um vizinho lateral com diferença de até `FLUID_LATERAL_EQUILIBRIUM_THRESHOLD` não é carregado nem acorda a borda.
+- Página descartada parada volta parada; só a que tinha blocos ativos, ou veio de um mundo salvo, acorda inteira.
+- Edição que não muda a solidez conhecida do voxel não avisa a água.
+
 ### Invariantes
 
 - Mundo gerado idêntico bit a bit (dense e mirror).
@@ -64,7 +70,7 @@ Base de comparação: `main` 0.1.265 (e0f0a5f), medida no PC do Ruan (RTX 3050 L
 - **Fase 1 — Terreno antes da água (`SHV-01`..`SHV-02`)**: gate nos testes de `voxel_hydrology_stream`.
 - **Fase 2 — Geração sem cópia espalhada (`SHV-03`..`SHV-05`)**: gate no simulador e na compilação dos shaders.
 - **Fase 3 — VRAM (`SHV-06`..`SHV-08`)**: gate nos testes de configuração e no pico medido.
-- **Fase 4 — Fechamento (`SHV-09`..`SHV-10`)**: documentação e comparação no PC.
+- **Fase 4 — Fechamento (`SHV-09`..`SHV-11`)**: documentação, comparação no PC e correção da água parada.
 
 ## 5. Critérios de Aceite
 

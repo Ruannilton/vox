@@ -16,6 +16,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-89 | **Linha fina na água vista do alto** | No lago `(1728, 576)` aparece uma linha branca de 1 pixel e pontos alinhados; conferir se é a emenda entre a malha distante e a dos chunks simulados |
+| BLK-124 | **`--validation` não liga a validação de sincronização** | `crates/vox-engine/src/vulkan/context.rs` procura `VK_EXT_validation_features` só nas extensões do loader, mas quem a oferece é a camada de validação; o pedido é descartado sem aviso. Contorno: `VK_LAYER_VALIDATE_SYNC=1` |
 
 ### Otimização
 

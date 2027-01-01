@@ -2060,9 +2060,9 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
         let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());
         let mut provenance_changed = false;
         for (chunk, world_voxel, block_id, cause) in staged_mirror_updates {
-            let old_block_id = mirror
-                .voxel_get(world_voxel)
-                .map_or(0, |sample| sample.block_id as u32);
+            let previous_sample = mirror.voxel_get(world_voxel);
+            let old_block_id = previous_sample.map_or(0, |sample| sample.block_id as u32);
+            let was_solid = previous_sample.map(|sample| sample.solid);
             mirror.journal_apply_with_cause(
                 chunk,
                 world_voxel,
@@ -2086,9 +2086,11 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                 .get(block_id as usize)
                 .copied()
                 .unwrap_or(false);
-            shared
-                .fluid_bridge
-                .enqueue_voxel_edit(chunk, world_voxel, new_is_solid);
+            if was_solid != Some(new_is_solid) {
+                shared
+                    .fluid_bridge
+                    .enqueue_voxel_edit(chunk, world_voxel, new_is_solid);
+            }
             edited_events.push(WorldLifecycleEvent::VoxelEdited {
                 world_voxel,
                 old_block_id,
