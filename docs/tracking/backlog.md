@@ -11,11 +11,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 ## Render e Shading
 
-### Correção
-
-| ID | Item | Notas |
-| --- | --- | --- |
-
 ### Otimização
 
 | ID | Item | Notas |
