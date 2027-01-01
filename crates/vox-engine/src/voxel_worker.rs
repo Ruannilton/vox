@@ -30,7 +30,7 @@ use crate::world_regions::{RegionCommand, STRUCTURE_REACH_CHUNKS, squared_distan
 use crate::world_save::{VoxelCapture, collect_voxel_capture};
 
 const VEGETATION_APPLY_BUDGET_MS: f64 = 1.5;
-const COMPUTE_GPU_QUERY_COUNT: u32 = 12;
+const COMPUTE_GPU_QUERY_COUNT: u32 = 14;
 const COMPUTE_QUERY_COLUMNS_START: u32 = 0;
 const COMPUTE_QUERY_COLUMNS_END: u32 = 1;
 const COMPUTE_QUERY_GENERATE_START: u32 = 2;
@@ -43,6 +43,9 @@ const COMPUTE_QUERY_DECORATE_START: u32 = 8;
 const COMPUTE_QUERY_DECORATE_END: u32 = 9;
 const COMPUTE_QUERY_ORES_START: u32 = 10;
 const COMPUTE_QUERY_ORES_END: u32 = 11;
+const COMPUTE_QUERY_EXPORT_START: u32 = 12;
+const COMPUTE_QUERY_EXPORT_END: u32 = 13;
+const MIRROR_EXPORT_VOXELS_PER_GROUP: usize = 1024;
 
 struct ComputeGpuTelemetry {
     tracy_gpu: Option<vox_tracy::TracyGpuContext>,
@@ -1464,7 +1467,8 @@ fn worker_try_submit_full_batch(
             }
         }
 
-        if !export_only {
+        let has_mirror_export = claimed_tasks.iter().any(|task| task.mirror_ring_slot >= 0);
+        if !export_only || has_mirror_export {
             let memory_barrier = [vk::MemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
                 .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
@@ -1475,7 +1479,9 @@ fn worker_try_submit_full_batch(
                 .gpu
                 .device
                 .cmd_pipeline_barrier2(command_buffer, &dependency_info);
+        }
 
+        if !export_only {
             let mut pack_span = None;
             if let Some(pool) = query_pool {
                 pack_span = compute_telemetry.begin_span("PackChunk");
@@ -1508,6 +1514,53 @@ fn worker_try_submit_full_batch(
                 }
             }
         }
+
+        if has_mirror_export {
+            let mut export_span = None;
+            if let Some(pool) = query_pool {
+                export_span = compute_telemetry.begin_span("ExportMirror");
+                handles.gpu.device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    pool,
+                    COMPUTE_QUERY_EXPORT_START,
+                );
+            }
+            handles.gpu.device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                handles.export_mirror_pipeline,
+            );
+            handles.gpu.device.cmd_dispatch(
+                command_buffer,
+                (CHUNK_VOXEL_COUNT / MIRROR_EXPORT_VOXELS_PER_GROUP) as u32,
+                task_count,
+                1,
+            );
+            if let Some(pool) = query_pool {
+                handles.gpu.device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    pool,
+                    COMPUTE_QUERY_EXPORT_END,
+                );
+                if let Some(mut span) = export_span {
+                    span.end_zone();
+                    gpu_spans.push((COMPUTE_QUERY_EXPORT_START, COMPUTE_QUERY_EXPORT_END, span));
+                }
+            }
+        }
+
+        let host_barrier = [vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+            .dst_access_mask(vk::AccessFlags2::HOST_READ)];
+        let host_dependency = vk::DependencyInfo::default().memory_barriers(&host_barrier);
+        handles
+            .gpu
+            .device
+            .cmd_pipeline_barrier2(command_buffer, &host_dependency);
 
         handles
             .gpu
@@ -2007,9 +2060,9 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
         let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());
         let mut provenance_changed = false;
         for (chunk, world_voxel, block_id, cause) in staged_mirror_updates {
-            let old_block_id = mirror
-                .voxel_get(world_voxel)
-                .map_or(0, |sample| sample.block_id as u32);
+            let previous_sample = mirror.voxel_get(world_voxel);
+            let old_block_id = previous_sample.map_or(0, |sample| sample.block_id as u32);
+            let was_solid = previous_sample.map(|sample| sample.solid);
             mirror.journal_apply_with_cause(
                 chunk,
                 world_voxel,
@@ -2033,9 +2086,11 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                 .get(block_id as usize)
                 .copied()
                 .unwrap_or(false);
-            shared
-                .fluid_bridge
-                .enqueue_voxel_edit(chunk, world_voxel, new_is_solid);
+            if was_solid != Some(new_is_solid) {
+                shared
+                    .fluid_bridge
+                    .enqueue_voxel_edit(chunk, world_voxel, new_is_solid);
+            }
             edited_events.push(WorldLifecycleEvent::VoxelEdited {
                 world_voxel,
                 old_block_id,

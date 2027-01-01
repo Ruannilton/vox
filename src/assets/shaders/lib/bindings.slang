@@ -8,7 +8,6 @@ import lib.gpu_types;
 [[vk::binding(2, 0)]]  RWStructuredBuffer<uint>                     occupancy_pool;
 [[vk::binding(3, 0)]]  RWStructuredBuffer<uint>                     material_plane_pool;
 [[vk::binding(4, 0)]]  RWStructuredBuffer<ChunkHeader>              chunk_headers;
-[[vk::binding(5, 0)]]  RWStructuredBuffer<SpecialVoxelRecord>       special_voxel_records;
 [[vk::binding(6, 0)]]  StructuredBuffer<VisibleChunk>               visible_chunks;
 [[vk::binding(7, 0)]]  StructuredBuffer<BlockDefinition>            global_block_registry;
 [[vk::binding(8, 0)]]  Sampler2DArray                               block_albedo_textures;

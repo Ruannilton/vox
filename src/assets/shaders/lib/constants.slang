@@ -33,7 +33,7 @@ static const uint PALETTE_SIZE_MAXIMUM         = 256;
 static const uint BLOCK_PRESENCE_WORDS         = 2048;
 static const uint PACK_THREADS                 = 128;
 static const uint PRESENCE_WORDS_PER_THREAD    = BLOCK_PRESENCE_WORDS / PACK_THREADS;
-static const uint SPECIAL_RECORDS_PER_CHUNK    = 256;
+static const uint MIRROR_EXPORT_VOXELS_PER_GROUP = 1024;
 
 static const uint CHUNK_FLAG_EMPTY            = 1;
 static const uint CHUNK_FLAG_PALETTE_OVERFLOW = 2;
@@ -46,6 +46,7 @@ static const uint COARSE_VOXEL_SCALE              = 4;
 static const uint COARSE_CUTOUT_MIN_VOXELS        = 6;
 static const int  COARSE_REGION_SIZE              = 2;
 static const uint COARSE_REGIONS_PER_CHUNK        = 64;
+static const uint COARSE_WORK_ITEM_CAPACITY_LIMIT = 524288;
 static const uint COARSE_WORK_QUEUE_STATE_WORDS   = 8;
 // Item coarse (u32): bits 0..15 = visible_index | bits 16..21 = região 2³ (0..63)
 //                    | bits 22..23 = flags de transição | bits 24..31 = 0
@@ -176,6 +177,7 @@ static const float SUBMERGED_RAY_DEPTH = 0.01;
 static const uint NEIGHBOR_SLOT_INVALID = 0xFFFFFFFFu;
 static const uint GRID_SLOT_INVALID     = 0xFFFFu;
 
+static const uint WORK_ITEM_CAPACITY_LIMIT     = 1048576;
 static const uint WORK_QUEUE_STATE_WORDS       = 8;
 static const uint WORK_QUEUE_APPEND_COUNT_WORD = 0;
 static const uint WORK_QUEUE_OVERFLOW_WORD     = 1;

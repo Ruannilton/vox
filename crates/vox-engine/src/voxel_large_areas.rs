@@ -128,11 +128,11 @@ impl LargeAreaStream {
             let submitted = if delay_ms > 0 {
                 self.job_system.submit_after(
                     Duration::from_millis(delay_ms),
-                    JobPriority::Background,
+                    JobPriority::Simulation,
                     work,
                 )
             } else {
-                self.job_system.submit(JobPriority::Background, work)
+                self.job_system.submit(JobPriority::Simulation, work)
             };
             if !submitted {
                 self.requested.remove(&cell);

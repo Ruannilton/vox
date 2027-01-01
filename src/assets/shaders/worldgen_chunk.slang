@@ -121,9 +121,6 @@ void generate_voxels(
     if ((job.generation_flags & CHUNK_GEN_FLAG_CLEAR_EMPTY) != 0u) {
         if (local_x < uint(CHUNK_SIZE) && local_y < uint(CHUNK_SIZE)) {
             temporary_dense_chunks[dense_base + dense_index_from_coordinate(coord)] = 0u;
-            if (job.mirror_ring_slot >= 0) {
-                mirror_export_ring[uint(job.mirror_ring_slot) * CHUNK_VOXEL_COUNT + mirror_index_from_coordinate(coord)] = uint16_t(0);
-            }
         }
         return;
     }
@@ -213,8 +210,4 @@ void generate_voxels(
     uint block_id = worldgen_block_at(biome_definitions[column.biome_index], column, voxel_world_position);
 
     temporary_dense_chunks[dense_base + dense_index_from_coordinate(coord)] = block_id;
-
-    if (job.mirror_ring_slot >= 0) {
-        mirror_export_ring[uint(job.mirror_ring_slot) * CHUNK_VOXEL_COUNT + mirror_index_from_coordinate(coord)] = uint16_t(block_id);
-    }
 }

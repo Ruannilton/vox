@@ -30,7 +30,6 @@ pub const OCCUPANCY_WORDS_PER_CHUNK: usize = 3 * BRICKS_PER_CHUNK
 pub const MATERIAL_PLANE_COUNT_MAXIMUM: usize = 8;
 pub const MATERIAL_WORDS_PER_CHUNK: usize = MATERIAL_PLANE_COUNT_MAXIMUM * BRICKS_PER_CHUNK;
 pub const PALETTE_SIZE_MAXIMUM: usize = 256;
-pub const SPECIAL_RECORDS_PER_CHUNK: usize = 256;
 
 pub const CHUNK_FLAG_EMPTY: u32 = 1;
 pub const CHUNK_FLAG_PALETTE_OVERFLOW: u32 = 2;
@@ -238,14 +237,6 @@ impl Default for ChunkHeader {
     fn default() -> Self {
         Self::zeroed()
     }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-pub struct SpecialVoxelRecord {
-    pub voxel_index: u32,
-    pub shape_and_orientation: u32,
-    pub block_identifier: u32,
 }
 
 #[repr(C)]
@@ -886,7 +877,6 @@ mod tests {
         assert_eq!(OCCUPANCY_WORDS_PER_CHUNK, 3170);
         assert_eq!(size_of::<ChunkGenerationJob>(), 32);
         assert_eq!(size_of::<ChunkHeader>(), 2064);
-        assert_eq!(size_of::<SpecialVoxelRecord>(), 12);
         assert_eq!(size_of::<BlockDefinition>(), 80);
         assert_eq!(offset_of!(BlockDefinition, albedo_faces), 12);
         assert_eq!(offset_of!(BlockDefinition, emitter_def_index), 40);
