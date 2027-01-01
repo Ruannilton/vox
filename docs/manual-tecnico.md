@@ -430,7 +430,7 @@ Página ausente/em readback **nunca é interpretada como ar**: o passo inteiro �
 
 `ChunkPage.heights` (1.024 colunas, índice `x|z<<5`, 0xFFFF = vazia) é **derivado do bitmask `solid` na materialização** (topo sólido real — arcos/flutuantes corretos); o journal E1 mantém as colunas incrementalmente. O ring `mirror_heightmap_ring` (binding 20) continua escrito pelo generate como **reserva futura**, mas o materialize o ignora (emenda do mantenedor, 2026-11-08).
 
-O jogador é um corpo AABB (0,6 × 1,8 × 0,6) criado na main; `update_camera_movement` impõe a velocidade horizontal a partir do input (WASD relativo ao yaw) e `physics_tick` avança os passos na main — a câmera segue o corpo (olhos a 1,62). `TeleportTo` move o corpo junto; clique esquerdo dispara o raycast de seleção. Hooks públicos: `physics_body_create/remove/get`, `physics_tick`, `physics_raycast`.
+O jogador é um corpo AABB (0,6 × 1,8 × 0,6) criado na main; `update_camera_movement` impõe a velocidade horizontal a partir do input (WASD relativo ao yaw) e `physics_tick` avança os passos na main — a câmera segue o corpo (olhos a 1,62). `TeleportTo` move o corpo junto; se o destino fica dentro da rocha, o corpo sobe até o primeiro vão em que cabe; clique esquerdo dispara o raycast de seleção. Hooks públicos: `physics_body_create/remove/get`, `physics_tick`, `physics_raycast`.
 
 ### 13.7 Instrumentação Tracy
 

@@ -641,12 +641,17 @@ mod tests {
         let release_water = Arc::new(AtomicBool::new(false));
         let terrain_stream = Arc::clone(&stream);
         let terrain_release = Arc::clone(&release_water);
+        let old_water_started = Arc::new(AtomicBool::new(false));
+        let terrain_old_water_started = Arc::clone(&old_water_started);
         let terrain = GeneratedTerrain {
             sea_level: SEA_LEVEL,
             sample_height: Box::new(move |world_x, _| {
                 let start = Instant::now();
-                while world_x < 4 * BLOCK_COLUMNS
-                    && terrain_stream.revision() > 0
+                let is_old_water = world_x < 4 * BLOCK_COLUMNS && terrain_stream.revision() > 0;
+                if is_old_water {
+                    terrain_old_water_started.store(true, Ordering::Release);
+                }
+                while is_old_water
                     && !terrain_release.load(Ordering::Acquire)
                     && start.elapsed() < Duration::from_secs(60)
                 {
@@ -660,6 +665,11 @@ mod tests {
             start_hydrology_stream(Arc::clone(&stream), terrain, 0, Arc::clone(&job_system));
         stream.follow_camera([0, 0, 0]);
         wait_for_revision(&stream, 1);
+        let start = Instant::now();
+        while !old_water_started.load(Ordering::Acquire) {
+            assert!(start.elapsed() < Duration::from_secs(60));
+            thread::sleep(Duration::from_millis(1));
+        }
         stream.follow_camera([4096, 0, -4096]);
         let carved = wait_for_revision(&stream, 2);
         assert!(carved.hydro_tiles.contains_key(&[256, -256]));
