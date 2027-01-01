@@ -1,6 +1,6 @@
 {
   "name": "golden_dandelion",
-  "mesh": "meshes/flor.json",
+  "mesh": "meshes/flor_em_bola.json",
   "texture": "foliage/golden_dandelion",
   "transparent": true,
   "solid": false,

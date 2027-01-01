@@ -1,6 +1,6 @@
 {
   "name": "allium",
-  "mesh": "meshes/flor.json",
+  "mesh": "meshes/flor_em_bola.json",
   "texture": "foliage/allium",
   "transparent": true,
   "solid": false,

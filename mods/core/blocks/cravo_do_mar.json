@@ -1,6 +1,6 @@
 {
   "name": "cravo_do_mar",
-  "mesh": "meshes/flor.json",
+  "mesh": "meshes/flor_em_bola.json",
   "texture": "foliage/cravo_do_mar",
   "transparent": true,
   "solid": false,

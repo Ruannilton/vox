@@ -558,6 +558,7 @@ meshes/escada_oeste.json
 meshes/escada_sul.json
 meshes/flor.json
 meshes/flor_alta.json
+meshes/flor_em_bola.json
 meshes/flor_em_taca.json
 meshes/floreira_x.json
 meshes/floreira_z.json

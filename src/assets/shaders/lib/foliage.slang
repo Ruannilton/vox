@@ -13,7 +13,8 @@ static const float  FOLIAGE_INNER_DARKENING   = 0.38;
 static const float  FOLIAGE_SCATTER_REACH     = 0.18;
 static const float  FOLIAGE_SCATTER_SCALE     = 0.15;
 static const float  FOLIAGE_HALF_TURN         = 3.14159265;
-static const float3 FOLIAGE_LIGHT_LEAN        = float3(0.2, 0.0, 0.12);
+static const float  FOLIAGE_CANOPY_LIFT       = 0.3;
+static const float  FOLIAGE_PLANT_LIFT        = 0.6;
 
 uint foliage_hash(int3 voxel) {
     uint value = (uint(voxel.x) * 0x8DA6B343u) ^ (uint(voxel.y) * 0xCB1AB31Fu) ^ (uint(voxel.z) * 0xD8163841u);
@@ -75,11 +76,12 @@ float3 foliage_scattered_position(float3 local_position, int3 world_voxel) {
     return float3(turned.x + 0.5 + reach.x, local_position.y * scale, turned.y + 0.5 + reach.y);
 }
 
-float3 foliage_soft_normal(uint encoded_face) {
-    if (encoded_face == 0u) return normalize(float3(0.0, 1.0, 0.0) + FOLIAGE_LIGHT_LEAN);
+float3 foliage_soft_normal(uint encoded_face, float3 surface_normal) {
+    if (encoded_face == 0u) {
+        return normalize(float3(0.0, FOLIAGE_PLANT_LIFT, 0.0) + surface_normal);
+    }
     float3 outward = float3(FACE_NORMALS[encoded_face - 1u]);
-    float lift = outward.y < 0.0 ? 0.2 : 0.6;
-    return normalize(outward * 0.55 + float3(0.0, lift, 0.0) + FOLIAGE_LIGHT_LEAN);
+    return normalize(outward + float3(0.0, FOLIAGE_CANOPY_LIFT, 0.0));
 }
 
 uint pack_foliage_shade(float tuft_scale) {

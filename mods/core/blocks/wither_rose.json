@@ -1,6 +1,6 @@
 {
   "name": "wither_rose",
-  "mesh": "meshes/flor.json",
+  "mesh": "meshes/flor_em_bola.json",
   "texture": "foliage/wither_rose",
   "transparent": true,
   "solid": false,

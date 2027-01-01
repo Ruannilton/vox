@@ -90,36 +90,45 @@ HEAD_REGION = (0.5, 0.0, 1.0, 0.5)
 ROSETTE_REGION = (0.5, 0.5, 1.0, 1.0)
 
 
-def flower(upright: bool) -> FoliageMesh:
+def flower(head: str) -> FoliageMesh:
     mesh = FoliageMesh()
     for stem, (offset_x, offset_z, tall, yaw) in enumerate(((-0.17, -0.08, 0.72, 0.5), (0.2, 0.14, 0.5, 3.4))):
         start = len(mesh.vertices)
-        mesh.card(yaw, 0.42, tall, 0.0, 0.0, 0.0, STEM_REGION)
-        if upright:
-            mesh.card(yaw, 0.4, 0.4, 0.0, 0.0, tall - 0.08, HEAD_REGION)
-            mesh.card(yaw + math.pi / 2, 0.4, 0.4, 0.0, 0.0, tall - 0.08, HEAD_REGION)
+        mesh.card(yaw, 0.42, tall, region=STEM_REGION)
+        if head == "open":
+            crossed_heads(mesh, (0.5, tall + 0.05, 0.5), yaw, 0.48, 0.5)
         else:
-            mesh.card(yaw + math.pi / 2, 0.42, tall, 0.0, 0.0, 0.0, STEM_REGION)
-            mesh.dish((0.5, tall + 0.04, 0.5), yaw, 0.48, 0.35, HEAD_REGION)
+            for turn in (0.0, math.pi / 2):
+                mesh.card(yaw + turn, 0.4, 0.4, base=tall - 0.08, region=HEAD_REGION)
+        if head == "ball" and stem == 0:
+            mesh.dish((0.5, tall + 0.12, 0.5), yaw + math.pi / 4, 0.4, 0.0, HEAD_REGION)
         for vertex in mesh.vertices[start:]:
             vertex[0] = round(vertex[0] + offset_x, 5)
             vertex[2] = round(vertex[2] + offset_z, 5)
-    mesh.dish((0.4, 0.08, 0.42), 0.4, 0.62, 0.14, ROSETTE_REGION)
-    return mesh.dish((0.66, 0.06, 0.62), 2.4, 0.5, 0.16, ROSETTE_REGION)
+    mesh.dish((0.45, 0.08, 0.45), 0.4, 0.66, 0.14, ROSETTE_REGION)
+    return mesh if head == "ball" else mesh.dish((0.66, 0.06, 0.62), 2.4, 0.5, 0.16, ROSETTE_REGION)
+
+
+def crossed_heads(mesh: FoliageMesh, center: tuple, yaw: float, size: float, tilt: float) -> None:
+    mesh.dish(center, yaw, size, tilt, HEAD_REGION)
+    mesh.dish(center, yaw + math.pi, size, tilt, HEAD_REGION)
 
 
 def mushroom() -> FoliageMesh:
-    low, high, bottom, top = 0.2, 0.8, 0.34, 0.6
+    low, high, bottom, top, crown_inset = 0.18, 0.82, 0.32, 0.6, 0.13
     stem, side, crown, gills = (0.5, 0.5, 1.0, 1.0), (0.0, 0.0, 1.0, 0.5), (0.0, 0.5, 0.5, 1.0), (0.5, 0.5, 1.0, 1.0)
     mesh = FoliageMesh()
     mesh.card(math.pi / 4, 0.34, 0.42, region=stem).card(-math.pi / 4, 0.34, 0.42, region=stem)
-    corners = ((low, low), (high, low), (high, high), (low, high))
+    rim = ((low, low), (high, low), (high, high), (low, high))
+    summit = tuple((x + math.copysign(crown_inset, 0.5 - x), z + math.copysign(crown_inset, 0.5 - z)) for x, z in rim)
     for index in range(4):
-        start, end = corners[index], corners[(index + 1) % 4]
-        mesh.quad([(start[0], bottom, start[1]), (end[0], bottom, end[1]), (end[0], top, end[1]), (start[0], top, start[1])], side)
-    for height, region in ((top, crown), (bottom, gills)):
-        mesh.quad([(x, height, z) for x, z in corners], region)
-    return mesh
+        following = (index + 1) % 4
+        mesh.quad([
+            (rim[index][0], bottom, rim[index][1]), (rim[following][0], bottom, rim[following][1]),
+            (summit[following][0], top, summit[following][1]), (summit[index][0], top, summit[index][1]),
+        ], side)
+    mesh.quad([(x, top, z) for x, z in summit], crown)
+    return mesh.quad([(x, bottom, z) for x, z in rim], gills)
 
 
 def crop_rows() -> FoliageMesh:
@@ -148,7 +157,7 @@ def young_tree() -> FoliageMesh:
 def tall_flower() -> FoliageMesh:
     mesh = FoliageMesh()
     mesh.card(0.5, 0.6, 1.1, region=STEM_REGION).card(0.5 + math.pi / 2, 0.6, 1.1, region=STEM_REGION)
-    mesh.dish((0.5, 1.02, 0.44), 0.5, 0.72, 0.7, HEAD_REGION)
+    crossed_heads(mesh, (0.5, 1.04, 0.5), 0.5, 0.72, 0.6)
     mesh.dish((0.45, 0.1, 0.5), 0.4, 0.8, 0.2, ROSETTE_REGION)
     return mesh.dish((0.55, 0.3, 0.5), 2.0, 0.6, 0.3, ROSETTE_REGION)
 
@@ -177,7 +186,7 @@ def ground_patch() -> FoliageMesh:
 def write_foliage_meshes() -> None:
     meshes = {
         "touceira_baixa": tuft(0.62, 1.1), "touceira": tuft(0.9), "touceira_alta": tuft(1.3), "arbusto": bush(1.05), "arbusto_baixo": bush(0.7),
-        "samambaia": fronds(), "samambaia_alta": fronds(0.6, 1.1), "flor": flower(False), "flor_em_taca": flower(True), "flor_alta": tall_flower(),
+        "samambaia": fronds(), "samambaia_alta": fronds(0.6, 1.1), "flor": flower("open"), "flor_em_taca": flower("cup"), "flor_em_bola": flower("ball"), "flor_alta": tall_flower(),
         "cogumelo": mushroom(), "lavoura": crop_rows(), "coluna": column(), "muda": young_tree(), "abobora_pequena": gourd(0.4), "abobora_grande": gourd(0.72),
         "tapete_vivo": ground_patch(),
     }

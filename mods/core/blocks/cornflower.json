@@ -1,6 +1,6 @@
 {
   "name": "cornflower",
-  "mesh": "meshes/flor.json",
+  "mesh": "meshes/flor_em_bola.json",
   "texture": "foliage/cornflower",
   "transparent": true,
   "solid": false,

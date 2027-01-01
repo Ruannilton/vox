@@ -9,17 +9,17 @@ from foliage_sprites import (
 )
 from output import CORE_DIRECTORY, merge_into_block
 
-LEAF_GREENS = ["#21401B", "#2F5B23", "#42782D", "#5C963A", "#82B551"]
-BRIGHT_GREENS = ["#2C5A1C", "#3E7A26", "#559934", "#74B548", "#9CCF69"]
-DEEP_GREENS = ["#16351A", "#1F4A22", "#2C642C", "#417F3A", "#62A054"]
-OLIVE_GREENS = ["#3A4019", "#525A22", "#6E7830", "#8C9744", "#AFB964"]
-BIRCH_GREENS = ["#3A4F22", "#516C2D", "#6C8B3C", "#8BA953", "#B0C877"]
-SPRUCE_GREENS = ["#1B3227", "#274637", "#365E49", "#4C7A5E", "#6F9A7C"]
-MEADOW_GREENS = ["#33541F", "#446C25", "#57852E", "#6C9D3A", "#8BB54F"]
+LEAF_GREENS = ["#12330A", "#1D4D0E", "#2C6A15", "#3F8420", "#5DA334"]
+BRIGHT_GREENS = ["#234712", "#32611A", "#467D26", "#5E9836", "#80B552"]
+DEEP_GREENS = ["#0E2F0A", "#18480E", "#256412", "#357F1C", "#509C30"]
+OLIVE_GREENS = ["#2A3410", "#3D4A16", "#54621D", "#6D7C28", "#8C9A3C"]
+BIRCH_GREENS = ["#26331A", "#344523", "#46592F", "#5A713B", "#779050"]
+SPRUCE_GREENS = ["#16281A", "#213A25", "#2E4E31", "#3F6541", "#5A825A"]
+MEADOW_GREENS = ["#27420F", "#365716", "#47701F", "#5B882C", "#78A444"]
 WATER_GREENS = ["#1F4A3D", "#2D6650", "#458768", "#6BA783", "#9CC9A5"]
 WHITES = ["#A9AEA6", "#CBCFC6", "#E1E4DC", "#F1F3ED", "#FFFFFF"]
 TULIP_REDS = ["#8E1F1B", "#B92D25", "#DB463A", "#EF735C", "#F9A890"]
-ORANGES = ["#8F3F10", "#BD5A18", "#E27B28", "#F4A24B", "#FBCB85"]
+ORANGES = ["#7A330B", "#A34A11", "#C9661C", "#E08935", "#EFAE62"]
 SKY_BLUES = ["#1C5B93", "#2A7FC0", "#3F9FE0", "#73C0F2", "#B4E0FB"]
 CORAL_PINKS = ["#8C2F63", "#B44482", "#D864A3", "#EB90C1", "#F8C2DE"]
 CORAL_PURPLES = ["#5B1670", "#7E2298", "#A235BE", "#C25FD9", "#E09CEE"]
@@ -61,14 +61,14 @@ def canopy_sprites() -> dict[str, Sprite]:
         "jungle_leaves": cluster("jungle_leaves", DEEP_GREENS[1:] + BRIGHT_GREENS[4:], **long),
         "mangrove_leaves": cluster("mangrove_leaves", OLIVE_GREENS, **long),
         "orange_poplar_leaves": cluster("orange_poplar_leaves", ORANGES, **small),
-        "pale_oak_leaves": cluster("pale_oak_leaves", ["#5C6259", "#777E73", "#949B8F", "#B1B7AB", "#CFD3C9"]),
+        "pale_oak_leaves": cluster("pale_oak_leaves", ["#484E46", "#5F655B", "#777D73", "#8F9589", "#ACB1A5"]),
         "red_poplar_leaves": cluster("red_poplar_leaves", palette.AUTUMN_REDS, **small),
         "yellow_poplar_leaves": cluster("yellow_poplar_leaves", palette.AUTUMN_GOLDS, **small),
         "spruce_leaves": needle_cluster("spruce_leaves", SPRUCE_GREENS),
         "folhas_cerejeira": cluster("folhas_cerejeira", palette.BLOSSOMS, **small),
         "folhas_macieira": cluster("folhas_macieira", palette.FRESH_GREENS),
-        "folhas_mae": cluster("folhas_mae", LEAF_GREENS[1:] + ["#A6CF74"]),
-        "folhas_mae_luminosas": cluster("folhas_mae_luminosas", LEAF_GREENS[1:] + ["#A6CF74"], palette.GOLDS, 7),
+        "folhas_mae": cluster("folhas_mae", LEAF_GREENS[1:] + ["#8DBB55"]),
+        "folhas_mae_luminosas": cluster("folhas_mae_luminosas", LEAF_GREENS[1:] + ["#8DBB55"], palette.GOLDS, 7),
         "folhas_baoba": cluster("folhas_baoba", OLIVE_GREENS[1:] + palette.STRAWS[4:], **long),
         "folhas_abeto_nevado": needle_cluster("folhas_abeto_nevado", ["#3E5F57", "#6F8C86", "#BBCDCA", "#DCE8E8", "#F6FAFB"]),
         "galho_macieira": cluster("galho_macieira", palette.FRESH_GREENS),
@@ -93,7 +93,7 @@ def flower_looks() -> dict[str, Look]:
         "campanula": ("bell", palette.TWILIGHT_BLUES, gold, fresh), "lily_of_the_valley": ("bell", WHITES, gold, BRIGHT_GREENS), "floco_da_neve": ("bell", WHITES, gold, fresh),
     }
     looks = {
-        name: Look("flor" if head in ("daisy", "ball") else "flor_em_taca", flower_atlas(name, head, petals, heart, greens))
+        name: Look({"daisy": "flor", "ball": "flor_em_bola"}.get(head, "flor_em_taca"), flower_atlas(name, head, petals, heart, greens))
         for name, (head, petals, heart, greens) in blooms.items()
     }
     looks["sunflower"] = Look("flor_alta", flower_atlas("sunflower", "ball", palette.GOLDS, palette.WALNUTS[2], fresh))

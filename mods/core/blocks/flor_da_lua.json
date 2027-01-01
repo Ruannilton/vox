@@ -1,6 +1,6 @@
 {
   "name": "flor_da_lua",
-  "mesh": "meshes/flor.json",
+  "mesh": "meshes/flor_em_bola.json",
   "texture": "foliage/flor_da_lua",
   "transparent": true,
   "solid": false,

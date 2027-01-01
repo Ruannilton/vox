@@ -739,7 +739,7 @@ GBufferOutput shade_voxel(MeshVertex input) {
     GBufferOutput output;
     bool has_soft_light = !is_coarse_mesh && (block_definition.flags & BLOCK_DEFINITION_FLAG_FOLIAGE_SOFT_LIGHT) != 0u;
     float3 shading_normal = has_soft_light
-        ? foliage_soft_normal((input.transition >> TRANSITION_FACE_SHIFT) & 7u)
+        ? foliage_soft_normal((input.transition >> TRANSITION_FACE_SHIFT) & 7u, normal)
         : normal;
     output.guide_normal_block = pack_guide_normal_block(shading_normal, input.block_id);
     output.albedo_roughness = float4(albedo.rgb * foliage_shade(input.transition), resolve_roughness(input, block_definition, normal, gradients));
