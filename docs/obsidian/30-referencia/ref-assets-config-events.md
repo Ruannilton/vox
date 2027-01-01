@@ -95,7 +95,7 @@ Cada campo diz de onde vem: parâmetros do INI e o resto **derivado** deles (a c
 | `scratch_chunks` | derivado | `batches_in_flight × chunks_per_batch`. |
 | `mirror_pages` | derivado | `⌈\|esfera(simulation)\| × 1,5⌉`. |
 | `mirror_ring_slots` | derivado | `max(64, próxima potência de 2 ≥ scratch_chunks)`. |
-| `work_item_capacity` | derivado | `visible_capacity × BRICKS_PER_CHUNK`. |
+| `work_item_capacity` | derivado | `min(visible_capacity × BRICKS_PER_CHUNK, WORK_ITEM_CAPACITY_LIMIT)`; o coarse usa `coarse_work_item_capacity` e `COARSE_WORK_ITEM_CAPACITY_LIMIT`. |
 | `work_queue_slot_words` | derivado | `WORK_QUEUE_STATE_WORDS + work_item_capacity`. |
 | `provisioned_device_bytes` | validação de máquina | Bytes device somados em `config_validate_machine` (inclui cadeia de mipmaps do albedo e recursos Hi-Z `hiz_bytes`). |
 

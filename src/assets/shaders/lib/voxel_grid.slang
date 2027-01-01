@@ -48,6 +48,10 @@ uint mirror_index_from_coordinate(int3 coordinate) {
     return uint(coordinate.y) | (uint(coordinate.z) << 5u) | (uint(coordinate.x) << 10u);
 }
 
+int3 coordinate_from_mirror_index(uint mirror_index) {
+    return int3(int(mirror_index >> 10u), int(mirror_index & 31u), int((mirror_index >> 5u) & 31u));
+}
+
 uint coarse_cell_index_from_brick_coordinate(int3 coordinate) {
     int3 cell = coordinate / BRICKS_PER_COARSE_CELL;
     return uint(cell.x) + 4u * (uint(cell.z) + 4u * uint(cell.y));

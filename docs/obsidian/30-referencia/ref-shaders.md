@@ -64,7 +64,6 @@ Tudo o que Odin e Slang precisam concordar numericamente nasce aqui. A tabela ab
 | `MATERIAL_WORDS_PER_CHUNK` | 8192 | 8 × 1024. |
 | `PALETTE_SIZE_MAXIMUM` | 256 | Slot 0 é sempre AR (regra 2 / invariante B3). |
 | `BLOCK_PRESENCE_WORDS` / `PACK_THREADS` / `PRESENCE_WORDS_PER_THREAD` | 2048 / 128 / 16 | Cobertura de presença de blocos no pack. |
-| `SPECIAL_RECORDS_PER_CHUNK` | 256 | Escape para paleta cheia. |
 | `CHUNK_FLAG_EMPTY` / `CHUNK_FLAG_PALETTE_OVERFLOW` | 1 / 2 | Flags do header; chunk com overflow é somente-leitura (regra 6). |
 | `MESH_VERTEX_MAXIMUM` / `MESH_TRIANGLE_MAXIMUM` | 256 / 192 | Orçamento mesh shader por subdivisão (regra 5). |
 | `MAX_TEMPLATE_VERTICES` / `MAX_TEMPLATE_TRIANGLES` | 32 / 24 | Pior caso por voxel; ×4 (subdivisão máx) = 256/192. |
@@ -94,7 +93,6 @@ Cada struct abaixo existe duas vezes — em Slang e em Odin — e os `#assert`s 
 | --- | --- | --- |
 | `ChunkGenerationJob` | 32 B (`#assert` 32) | `chunk_world_origin` int3 @0, `storage_slot_index` u32 @12, `mirror_ring_slot` i32 @16, padding[3] @20. |
 | `ChunkHeader` | 2064 B | `palette_size`, `plane_count`, `special_voxel_count`, `flags` + `palette[256]` + `refcount[256]`. |
-| `SpecialVoxelRecord` | 12 B | `voxel_index`, `shape_and_orientation`, `block_identifier`. |
 | `BlockDefinition` | 80 B | `mesh_template_index` @0, `pbr_texture_index` @4, `flags` @8, `albedo_faces[6]` @12 (ordem `FACE_NORMALS`, camada por face VS-21), `rotation` @36, padding @40–44, `emission_color` float3 @48 (alinhado a 16), `base_roughness` @60, `base_metallic` @64, padding @68–76. |
 | `MeshTemplate` | 32 B | `vertex_offset`, `vertex_count` (≤32), `triangle_offset`, `triangle_count`, `worst_case_tris`, `flags` (bit 0 = flush faces), `uv_offset` (VS-11; `NO_TEMPLATE_UV_OFFSET` = sem pool), padding. |
 | `PushConstants` | 92 B (ver abaixo) | |
@@ -131,7 +129,7 @@ Os bindings são as "tomadas" do descriptor set: cada número liga um buffer da 
 | 2 | `occupancy_pool` | RW u32 | `pack_chunk`/`edit` → `build_work_queue`, `build_brick_mesh` (ocupação/coarse/subdivisão/solidez). |
 | 3 | `material_plane_pool` | RW u32 | `pack_chunk`/`edit` → `build_brick_mesh` (decode de paleta). |
 | 4 | `chunk_headers` | RW `ChunkHeader` | `pack_chunk`/`edit` → mesh, edits, debug readback. |
-| 5 | `special_voxel_records` | RW `SpecialVoxelRecord` | `pack_chunk` (paleta cheia) → consumidores de especiais. |
+| 5 | livre (`dummy_buffer`) | — | Sem uso. |
 | 6 | `visible_chunks` (host-mapped) | RO `VisibleChunk` | CPU (frame) → `build_work_queue`, `build_brick_mesh`. |
 | 7 | `block_registry` | RO `BlockDefinition` | CPU (init, assets/fallback) → `pack_chunk`, `edit`, mesh, fragment. |
 | 8 | `albedo_palette_image` + sampler | `Sampler2DArray` | CPU (upload) → `shade_voxel` (UV/triplanar). |
@@ -142,7 +140,7 @@ Os bindings são as "tomadas" do descriptor set: cada número liga um buffer da 
 | 13 | `edit_jobs` (host-mapped) | RO `EditChunkJob` | CPU → `apply_voxel_edits`. |
 | 14 | `voxel_edits` (host-mapped) | RO u32 packed | CPU → `apply_voxel_edits`. |
 | 15 | `edit_results` (host-mapped) | RW u32 | `apply_voxel_edits` → CPU (ring, lida 2 frames depois). |
-| 16 | `mirror_export_ring` (host-mapped) | RW u16 | `generate_voxels` → CPU/mirror. 1 claim = 1 slot; só o handler de conclusão libera (regra 4). |
+| 16 | `mirror_export_ring` (host-mapped) | RW u16 | `export_mirror` → CPU/mirror. 1 claim = 1 slot; só o handler de conclusão libera (regra 4). |
 | 17 | `work_queue` | RW u32 | `build`/`finalize_work_queue` → `build_brick_mesh` (dispatch indireto). |
 | 18 | `chunk_result_flags` (host-mapped) | RW u32 | `pack_chunk` → CPU (pós-timeline do lote, VS-10). |
 | 19 | `template_uvs` | RO float2 | CPU → mesh (UVs, stride 8 B; VS-11). |
@@ -262,7 +260,7 @@ O trabalho se divide em nove fases, todas com `GroupMemoryBarrierWithGroupSync` 
 5. **Header** — thread 0: `palette_count = min(distintos, 255) + 1` (o +1 é o slot 0 = AR, regra 2), `plane_count = ceil(log2)`, flags `EMPTY`/`PALETTE_OVERFLOW`; escreve header e `chunk_result_flags[slot]` (VS-10).
 6. **Paleta** — espalha blocos presentes por rank em `shared_palette_blocks` e copia para o header.
 7. **Planos** — zera `plane_count × 1024` words do pool de material.
-8. **Codificação voxel a voxel (256 steps)** — rank+1 = índice de paleta; se exceder a paleta, grava `SpecialVoxelRecord` (escape); senão `InterlockedOr` do bit nos planos correspondentes ao índice e refcount++.
+8. **Codificação voxel a voxel (256 steps)** — rank+1 = índice de paleta; se exceder a paleta, só incrementa `special_voxel_count`; senão `InterlockedOr` do bit nos planos correspondentes ao índice e refcount++.
 9. **Refcount do AR** — `refcount[0] = CHUNK_VOXEL_COUNT − sólidos` e cópia final dos refcounts para o header.
 
 ---

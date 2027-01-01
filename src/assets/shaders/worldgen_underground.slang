@@ -21,11 +21,13 @@ static const uint ORE_FLAG_CLIMATE = 2u;
 // bit 0 = matches hydrological water
 static const uint ORE_PROXIMITY_FLAG_HYDROLOGY_WATER = 1u;
 static const uint ORE_MAX_VEIN_OFFSETS = 64u;
+static const int ORE_MAX_VEIN_REACH = 7;
 static const uint ORE_MAX_VEINS_PER_CELL = 16u;
 
 groupshared uint shared_solid[512];
 groupshared float3 shared_ug_climate[27];
 groupshared uint shared_max_veins;
+groupshared uint shared_has_decoratable_voxel;
 
 uint ore_hash_combine_2(uint a, uint b) {
     uint state = 0x9E3779B9u;
@@ -148,6 +150,22 @@ void decorate_underground(
 
     ColumnTileSample* column_tiles = (ColumnTileSample*)biome_globals[0].column_tiles_address;
     uint tile_base = job_index * COLUMN_TILE_SIZE;
+
+    if (flat_local == 0u) {
+        shared_has_decoratable_voxel = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (block_id != 0u) {
+        uint own_column_height = column_tiles[tile_base + thread_id.x + 1u + (local_z + 1u) * COLUMN_TILE_SIDE].packed_height_biome & 0xFFFFu;
+        if (job.chunk_world_origin.y + coord.y <= int(own_column_height)) {
+            InterlockedOr(shared_has_decoratable_voxel, 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (shared_has_decoratable_voxel == 0u) {
+        return;
+    }
+
     if (flat_local < 27u) {
         uint cx = flat_local % 3u;
         uint cy = (flat_local / 3u) % 3u;
@@ -239,9 +257,6 @@ void decorate_underground(
 
     if (replacement != 0u && replacement != block_id) {
         temporary_dense_chunks[dense_base + dense_idx] = replacement;
-        if (job.mirror_ring_slot >= 0) {
-            mirror_export_ring[uint(job.mirror_ring_slot) * CHUNK_VOXEL_COUNT + mirror_index_from_coordinate(coord)] = uint16_t(replacement);
-        }
     }
 }
 
@@ -376,7 +391,7 @@ uint generate_ore_vein_offsets(uint anchor_hash, uint size, uint shape, out int3
         return count;
     }
     if (shape == ORE_SHAPE_SHEET) {
-        int radius = clamp(int(sqrt(float(target))), 1, 7);
+        int radius = clamp(int(sqrt(float(target))), 1, ORE_MAX_VEIN_REACH);
         for (int dz = -radius; dz <= radius && count < target; dz++) {
             for (int dx = -radius; dx <= radius && count < target; dx++) {
                 int dy = int(round((ore_hash_unit(ore_hash_combine_3(anchor_hash, uint(dx), uint(dz))) - 0.5) * 1.2));
@@ -418,7 +433,7 @@ uint generate_ore_vein_offsets(uint anchor_hash, uint size, uint shape, out int3
     for (uint step = 0u; step < target * 8u && count < target; step++) {
         uint dir_idx = ore_hash_combine_3(anchor_hash, step, 0xC105u) % 6u;
         int3 next = cursor + dirs[dir_idx];
-        if (abs(next.x) <= 7 && abs(next.y) <= 7 && abs(next.z) <= 7) {
+        if (all(abs(next) <= ORE_MAX_VEIN_REACH)) {
             cursor = next;
             bool dup = false;
             for (uint k = 0u; k < count; k++) {
@@ -450,6 +465,15 @@ uint ore_column_height_at(uint job_index, ChunkGenerationJob job, ColumnTileSamp
     return h;
 }
 
+bool ore_rule_reaches_chunk(OreRuleGpu rule, int3 origin) {
+    return rule.altitude_max >= origin.y && rule.altitude_min < origin.y + CHUNK_SIZE;
+}
+
+bool ore_anchor_reaches_chunk(int3 anchor, int3 origin) {
+    int3 local = anchor - origin;
+    return all(local >= -ORE_MAX_VEIN_REACH) && all(local < CHUNK_SIZE + ORE_MAX_VEIN_REACH);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void generate_ores(
@@ -468,6 +492,15 @@ void generate_ores(
 
     uint dense_base = job_index * CHUNK_VOXEL_COUNT;
     int3 origin = job.chunk_world_origin;
+    OreRuleGpu* rules = (OreRuleGpu*)ug.ore_rules_address;
+    bool any_rule_reaches_chunk = false;
+    for (uint rule_index = 0u; rule_index < ug.ore_rule_count && !any_rule_reaches_chunk; rule_index++) {
+        any_rule_reaches_chunk = ore_rule_reaches_chunk(rules[rule_index], origin);
+    }
+    if (!any_rule_reaches_chunk) {
+        return;
+    }
+
     int3 chunk_coord = origin / CHUNK_SIZE;
     int3 base_cell = chunk_coord * ORE_CELLS_PER_CHUNK_AXIS;
     int cell_dx = int(local_id.x & 3u) - 1;
@@ -500,14 +533,16 @@ void generate_ores(
         }
     }
 
-    OreRuleGpu* rules = (OreRuleGpu*)ug.ore_rules_address;
     for (uint rule_index = 0u; rule_index < ug.ore_rule_count; rule_index++) {
+        OreRuleGpu rule = rules[rule_index];
+        if (!ore_rule_reaches_chunk(rule, origin)) {
+            continue;
+        }
         if (local_id.x == 0u) {
             shared_max_veins = 0u;
         }
         GroupMemoryBarrierWithGroupSync();
 
-        OreRuleGpu rule = rules[rule_index];
         uint cell_seed = ore_hash_combine_5(seed, rule.identity_hash, uint(cell.x), uint(cell.y), uint(cell.z));
         float biome_mult = ore_biome_multiplier(ug, rule, cell_biome);
         uint vein_count = 0u;
@@ -536,7 +571,7 @@ void generate_ores(
                     int(ore_hash_combine_2(vein_seed, 3u) % uint(ORE_CELL_SIZE)),
                     int(ore_hash_combine_2(vein_seed, 4u) % uint(ORE_CELL_SIZE))
                 );
-                if (accepted && anchor.y >= rule.altitude_min && anchor.y <= rule.altitude_max) {
+                if (accepted && ore_anchor_reaches_chunk(anchor, origin) && anchor.y >= rule.altitude_min && anchor.y <= rule.altitude_max) {
                     int anchor_depth = int(ore_column_height_at(job_index, job, column_tiles, anchor.x, anchor.z)) - anchor.y;
                     if (anchor_depth >= rule.depth_min && anchor_depth <= rule.depth_max) {
                         if ((rule.flags & ORE_FLAG_TRIANGULAR) != 0u) {
@@ -609,16 +644,6 @@ void generate_ores(
                 InterlockedExchange(temporary_dense_chunks[dense_base + pending_idx[k]], pending_blk[k], ignored_old);
             }
             GroupMemoryBarrierWithGroupSync();
-        }
-    }
-
-    if (job.mirror_ring_slot >= 0) {
-        uint mirror_base = uint(job.mirror_ring_slot) * CHUNK_VOXEL_COUNT;
-        for (uint step = 0u; step < 512u; step++) {
-            uint linear = local_id.x + step * 64u;
-            int3 lp = int3(int(linear & 31u), int(linear >> 10u), int((linear >> 5u) & 31u));
-            uint value = temporary_dense_chunks[dense_base + dense_index_from_coordinate(lp)];
-            mirror_export_ring[mirror_base + mirror_index_from_coordinate(lp)] = uint16_t(value);
         }
     }
 }

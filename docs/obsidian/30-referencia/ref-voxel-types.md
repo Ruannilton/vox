@@ -59,7 +59,6 @@ Layout absoluto dentro da word-region de um chunk (binding 2): `[0..1024)` ocupa
 | `MATERIAL_PLANE_COUNT_MAXIMUM` | 8 | Máximo de planos de material (8 bits de índice de paleta por voxel). |
 | `MATERIAL_WORDS_PER_CHUNK` | 8192 | `8 * 1024` words no material plane pool (binding 3). |
 | `PALETTE_SIZE_MAXIMUM` | 256 | Entradas máximas da paleta do chunk. Slot 0 é **sempre ar** — nunca reciclado (regra 2). |
-| `SPECIAL_RECORDS_PER_CHUNK` | 256 | Máximo de `SpecialVoxelRecord` por chunk. |
 
 ### 1.4 Flags de chunk
 
@@ -191,18 +190,6 @@ Espelha o Slang. Um header por slot de chunk (binding 4, RW).
 | `refcount` | `[256]u32` | 1040 | Contagem de uso por entrada (regra 3: alocação por claim). 1 KiB. |
 
 Total: 16 B escalares + 1 KiB paleta + 1 KiB refcounts. Introduzida em VS-01.
-
-### 2.4 `SpecialVoxelRecord` — 12 B
-
-*Quem usa:* voxels cujo formato não cabe na paleta (ex.: orientação) ganham um registro próprio neste array (binding 5), indexado a partir do header. Lido por quem precisa do dado além do id.
-
-Voxel que exige dado além da paleta (formato/orientação). Array em binding 5.
-
-| Campo | Tipo | Semântica |
-| --- | --- | --- |
-| `voxel_index` | `u32` | Índice denso do voxel (layout x-contíguo, §4). |
-| `shape_and_orientation` | `u32` | Forma + orientação packed. |
-| `block_identifier` | `u32` | Block id. |
 
 ### 2.5 `BlockDefinition` — 80 B (asserts de size e offsets)
 

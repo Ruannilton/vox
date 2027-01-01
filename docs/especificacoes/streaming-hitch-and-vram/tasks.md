@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: claude/project-thread-1jn1al
 - **Atualizado em**: 2026-12-31 21:38
-- **Próximo passo**: SHV-01
-- **Bloqueios e achados**: —
+- **Próximo passo**: CI do PR e depois SHV-10 (comparação no PC do Ruan)
+- **Bloqueios e achados**: o teto das filas (SHV-08) depende do pico medido na SHV-10
 
 ## Regras de Execução
 
@@ -31,7 +31,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Geração sem cópia espalhada
 
-- [ ] **SHV-03 — Simular a cópia e os atalhos**
+- [x] **SHV-03 — Simular a cópia e os atalhos**
   - **Depende de**: —
   - **Escopo**: `tools/sim/mirror_export_sim.py`.
   - **Validação**: `python tools/sim/mirror_export_sim.py`.

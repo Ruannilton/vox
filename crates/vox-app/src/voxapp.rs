@@ -530,6 +530,7 @@ impl VoxApp {
         }
         let mut waiting = fence_wait_start.elapsed();
         telemetry.collect_graphics(gpu, self.frame_index);
+        voxel_gpu.queue_usage.collect(gpu, self.frame_index as u32);
         #[cfg(debug_assertions)]
         if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
             vram_capture.collect(gpu, self.frame_index);

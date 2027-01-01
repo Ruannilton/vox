@@ -11,14 +11,25 @@ void stamp_chunk_voxels(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupTh
     for (uint i = local_id.x; i < job.edit_count; i += 64u) {
         uint packed_edit = stamp_edits[job.first_edit + i];
         uint dense_index = packed_edit & STAMP_VOXEL_INDEX_MASK;
-        uint block_id    = packed_edit >> 16u;
+        temporary_dense_chunks[dense_base + dense_index] = packed_edit >> 16u;
+    }
+}
 
-        temporary_dense_chunks[dense_base + dense_index] = block_id;
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void export_mirror(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint job_index = push_constants.batch_job_offset + group_id.y;
+    int mirror_ring_slot = generation_jobs[job_index].mirror_ring_slot;
+    if (mirror_ring_slot < 0) return;
 
-        if (job.mirror_ring_slot >= 0) {
-            int3 coord = coordinate_from_dense_index(dense_index);
-            mirror_export_ring[uint(job.mirror_ring_slot) * CHUNK_VOXEL_COUNT + mirror_index_from_coordinate(coord)] = uint16_t(block_id);
-        }
+    uint dense_base = job_index * CHUNK_VOXEL_COUNT;
+    uint mirror_base = uint(mirror_ring_slot) * CHUNK_VOXEL_COUNT;
+    uint first_voxel = group_id.x * MIRROR_EXPORT_VOXELS_PER_GROUP + local_id.x;
+
+    for (uint offset = 0u; offset < MIRROR_EXPORT_VOXELS_PER_GROUP; offset += 64u) {
+        uint mirror_index = first_voxel + offset;
+        uint dense_index = dense_index_from_coordinate(coordinate_from_mirror_index(mirror_index));
+        mirror_export_ring[mirror_base + mirror_index] = uint16_t(temporary_dense_chunks[dense_base + dense_index]);
     }
 }
 
@@ -246,15 +257,7 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
         uint palette_index = rank + 1u;
 
         if (palette_index >= palette_count) {
-            uint write_idx;
-            InterlockedAdd(chunk_headers[slot].special_voxel_count, 1u, write_idx);
-            if (write_idx < SPECIAL_RECORDS_PER_CHUNK) {
-                SpecialVoxelRecord record;
-                record.voxel_index = dense_idx;
-                record.shape_and_orientation = 0u;
-                record.block_identifier = block_id;
-                special_voxel_records[slot * SPECIAL_RECORDS_PER_CHUNK + write_idx] = record;
-            }
+            InterlockedAdd(chunk_headers[slot].special_voxel_count, 1u);
             continue;
         }
 

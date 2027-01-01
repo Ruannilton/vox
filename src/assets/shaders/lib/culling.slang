@@ -2,9 +2,17 @@ import lib.constants;
 import lib.gpu_types;
 import lib.bindings;
 
+uint work_item_capacity() {
+    return min(push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK, WORK_ITEM_CAPACITY_LIMIT);
+}
+
+uint coarse_work_item_capacity() {
+    return min(push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK, COARSE_WORK_ITEM_CAPACITY_LIMIT);
+}
+
 uint work_queue_base_words() {
     return (push_constants.visible_chunk_offset / push_constants.visible_chunk_capacity) *
-           (WORK_QUEUE_STATE_WORDS + push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK);
+           (WORK_QUEUE_STATE_WORDS + work_item_capacity());
 }
 
 uint pack_work_item(uint visible_index, uint brick_index, uint part, uint subdivision) {

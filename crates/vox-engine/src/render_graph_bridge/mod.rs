@@ -30,6 +30,7 @@ use crate::voxel_sky_exposure::{
     SKY_EXPOSURE_GROUPS_X, SKY_EXPOSURE_GROUPS_Z, VoxelSkyExposure,
 };
 use crate::voxel_surface_cache::VoxelSurfaceCache;
+use crate::voxel_queue_usage::DrawQueue;
 use crate::voxel_types::{
     COARSE_WORK_QUEUE_STATE_WORDS, DIRECT_TILE_SIZE, ENTITY_LIGHT_GRID_CELL_COUNT,
     FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS, FRAME_PUSH_BINDING_CLOUD_IMAGE,
@@ -558,12 +559,6 @@ where
         input.voxel_gpu.chunk_headers.size,
         vk::PipelineStageFlags2::COMPUTE_SHADER,
     );
-    let special_voxel_records = graph.import_buffer(
-        "special_voxel_records",
-        input.voxel_gpu.special_voxel_records.handle,
-        input.voxel_gpu.special_voxel_records.size,
-        vk::PipelineStageFlags2::COMPUTE_SHADER,
-    );
     let mut chunk_emitter_masks = graph.import_buffer(
         "chunk_emitter_masks",
         input.voxel_gpu.chunk_emitter_masks.handle,
@@ -600,10 +595,10 @@ where
         input.voxel_gpu.heavy_queue_items.size,
         vk::PipelineStageFlags2::TOP_OF_PIPE,
     );
-    let heavy_queue_readback = graph.import_buffer(
-        "heavy_queue_readback",
-        input.voxel_gpu.heavy_queue_readback.handle,
-        input.voxel_gpu.heavy_queue_readback.size,
+    let queue_usage_readback = graph.import_buffer(
+        "queue_usage_readback",
+        input.voxel_gpu.queue_usage.buffer.handle,
+        input.voxel_gpu.queue_usage.buffer.size,
         vk::PipelineStageFlags2::TOP_OF_PIPE,
     );
 
@@ -1125,11 +1120,6 @@ where
         );
         chunk_headers =
             graph.read_write(apply_edits, chunk_headers, ResourceUsage::ComputeReadWrite);
-        let _ = graph.read_write(
-            apply_edits,
-            special_voxel_records,
-            ResourceUsage::ComputeReadWrite,
-        );
         chunk_emitter_masks = graph.read_write(
             apply_edits,
             chunk_emitter_masks,
@@ -2129,39 +2119,65 @@ where
             hiz_pyramid = graph.write(hiz_build_p2, hiz_pyramid, ResourceUsage::ComputeWrite);
         }
 
+        let usage_readback = graph.add_pass(
+            "queue_usage_readback",
+            QueueType::Graphics,
+            Some(Box::new(move |device, cmd, _fg| {
+                let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                let sources = [
+                    (
+                        visible_count > 0,
+                        DrawQueue::Full,
+                        voxel_gpu.work_queue.handle,
+                        state_offset,
+                    ),
+                    (
+                        coarse_visible_count > 0,
+                        DrawQueue::Coarse,
+                        voxel_gpu.coarse_work_queue.handle,
+                        coarse_state_offset,
+                    ),
+                    (
+                        visible_count > 0,
+                        DrawQueue::Heavy,
+                        voxel_gpu.heavy_queue_state.handle,
+                        heavy_state_offset,
+                    ),
+                ];
+                for (_, queue, source, source_offset) in
+                    sources.into_iter().filter(|(is_recorded, ..)| *is_recorded)
+                {
+                    voxel_gpu.queue_usage.record_copy(
+                        device,
+                        cmd,
+                        frame_slot,
+                        queue,
+                        source,
+                        source_offset,
+                    );
+                }
+                voxel_gpu.queue_usage.record_host_barrier(device, cmd);
+            })),
+            true,
+            TELEMETRY_TAG_NONE,
+        );
         if visible_count > 0 {
-            let heavy_readback = graph.add_pass(
-                "heavy_queue_readback",
-                QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
-                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                    let region = [vk::BufferCopy::default()
-                        .src_offset(heavy_state_offset)
-                        .dst_offset(heavy_state_offset)
-                        .size((WORK_QUEUE_STATE_WORDS * 4) as vk::DeviceSize)];
-                    unsafe {
-                        device.cmd_copy_buffer(
-                            cmd,
-                            voxel_gpu.heavy_queue_state.handle,
-                            voxel_gpu.heavy_queue_readback.handle,
-                            &region,
-                        );
-                    }
-                })),
-                true,
-                TELEMETRY_TAG_NONE,
-            );
+            for state in [work_queue, heavy_queue_state] {
+                let _ = graph.read(usage_readback, state, ResourceUsage::TransferSrc);
+            }
+        }
+        if coarse_visible_count > 0 {
             let _ = graph.read(
-                heavy_readback,
-                heavy_queue_state,
+                usage_readback,
+                coarse_work_queue,
                 ResourceUsage::TransferSrc,
             );
-            let _ = graph.write(
-                heavy_readback,
-                heavy_queue_readback,
-                ResourceUsage::TransferDst,
-            );
         }
+        let _ = graph.write(
+            usage_readback,
+            queue_usage_readback,
+            ResourceUsage::TransferDst,
+        );
 
         if !input.mob_render_instances.is_empty() {
             let gpu_ref = unsafe { &*(gpu_ptr as *const GpuContext) };
