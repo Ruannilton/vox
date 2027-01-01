@@ -365,9 +365,9 @@ float3 rt_resolve_gi_reservoir(
     return unpack_rgb9e5(res.radiance_rgb9e5) * (weight_y * cos_theta);
 }
 
-bool rt_gi_reservoir_has_samples(GiReservoir* reservoirs, int2 pixel, uint half_width) {
+float rt_gi_reservoir_confidence(GiReservoir* reservoirs, int2 pixel, uint half_width) {
     uint half_index = uint(pixel.x >> 1) + uint(pixel.y) * half_width;
-    return ((reservoirs[half_index].weight_and_meta >> 16u) & 0xFFu) != 0u;
+    return float((reservoirs[half_index].weight_and_meta >> 16u) & 0xFFu);
 }
 
 bool rt_pixel_traced(int2 pixel) {
@@ -584,12 +584,13 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     bool center_dynamic = is_dynamic_entity_guide(center_block_id);
     bool traced_this_frame = (((uint(pixel.x) ^ uint(pixel.y) ^ frame_index) & 1u) == 0u);
     bool reduced = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u;
-    bool center_contributes = traced_this_frame
-        && (!reduced || rt_gi_reservoir_has_samples(curr_reservoirs, pixel, half_width));
-    float3 weighted_sum = center_contributes
-        ? rt_resolve_gi_reservoir(curr_reservoirs, pixel, half_width, center_world_pos, center_normal)
+    float center_weight = !traced_this_frame
+        ? 0.0
+        : (reduced ? rt_gi_reservoir_confidence(curr_reservoirs, pixel, half_width) : 1.0);
+    float3 weighted_sum = center_weight > 0.0
+        ? rt_resolve_gi_reservoir(curr_reservoirs, pixel, half_width, center_world_pos, center_normal) * center_weight
         : float3(0.0);
-    float weight_sum = center_contributes ? 1.0 : 0.0;
+    float weight_sum = center_weight;
 
     [unroll]
     for (int tap_index = 0; tap_index < 8; tap_index++) {
@@ -600,7 +601,8 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         float3 tap_normal;
         unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
         if (tap_block_id == 0u || is_dynamic_entity_guide(tap_block_id) != center_dynamic) continue;
-        if (reduced && !rt_gi_reservoir_has_samples(curr_reservoirs, tap, half_width)) continue;
+        float tap_confidence = reduced ? rt_gi_reservoir_confidence(curr_reservoirs, tap, half_width) : 1.0;
+        if (tap_confidence <= 0.0) continue;
         float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
         if (normal_weight <= 1e-4) continue;
         float tap_depth = depth_image.Load(int3(tap, 0));
@@ -610,7 +612,7 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
         float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
         if (position_weight <= 1e-4) continue;
-        float weight = RT_CHECKER_PASS0_WEIGHTS[tap_index] * position_weight * normal_weight;
+        float weight = RT_CHECKER_PASS0_WEIGHTS[tap_index] * tap_confidence * position_weight * normal_weight;
         weighted_sum += rt_resolve_gi_reservoir(curr_reservoirs, tap, half_width, tap_world_pos, tap_normal) * weight;
         weight_sum += weight;
     }

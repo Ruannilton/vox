@@ -28,6 +28,7 @@ static const int   GI_SPATIAL_RADIUS         = 6;
 static const int   GI_SPATIAL_RADIUS_X       = 3;
 static const float GI_PLANE_DISTANCE_LIMIT   = 0.35;
 static const float GI_TEMPORAL_PLANE_LIMIT   = 0.25;
+static const float GI_STILL_PIXEL_TOLERANCE  = 0.25;
 
 GiReservoir* curr_gi_reservoirs_ptr() {
     bool use_a = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_HISTORY_INDEX) != 0u;
@@ -718,7 +719,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                         && dot(prev_normal, normal) > GI_NORMAL_MIN_DOT);
                 } else {
                     float subpixel_x = uv.x * viewport_size.x - float(base_prev_pixel.x) - 0.5;
-                    int preferred = (abs(subpixel_x) > 1e-3)
+                    int preferred = (abs(subpixel_x) > GI_STILL_PIXEL_TOLERANCE)
                         ? (subpixel_x > 0.0 ? 1 : -1)
                         : (((frame_index & 1u) != 0u) ? 1 : -1);
                     int2 cand_a = int2(clamp(base_prev_pixel.x + preferred, 0, int(viewport_width) - 1), base_prev_pixel.y);
