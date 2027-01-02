@@ -123,9 +123,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 ## Fase 5 — Mais placas
 
 - [ ] **GEO-17 — Rever a exigência mínima**
-  - **Depende de**: `GEO-14`, decisão do Ruan
-  - **Escopo**: provar se Vulkan 1.3 com extensões basta; ajustar instância, alocador, SPIR-V e seleção.
-  - **Validação**: criação do dispositivo em 1.3 com 0 VUIDs.
+  - **Depende de**: `GEO-14`
+  - **Escopo**: placa mínima definida pelo Ruan em 2027-01-02: Vulkan 1.3 e 4 GB de VRAM. Trocar os recursos do 1.4 por extensões; ajustar instância, alocador, SPIR-V, validação de capacidades e seleção.
+  - **Validação**: criação do dispositivo em 1.3 com 0 VUIDs; replay padrão dentro de 4 GB de VRAM.
 
 - [ ] **GEO-18 — Explicar quando a placa não atende**
   - **Depende de**: `GEO-17`
