@@ -821,6 +821,7 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Lagos grandes**: o nivelamento trabalha por colunas e aceita corpos de até 1.048.576 células, desde que ocupem no máximo metade das páginas de fluido.
 - **IDs de fluidos**: `core:water` é sempre o ID 1. Os demais ficam no `game.idmap.json` com o prefixo `fluid/`, e IDs de fluidos ausentes ficam reservados.
 - **Medição (Tracy)**: `hydrology_carve_block`, `water_settlement`, `hydrology_window_update`, `fluid_follow_hydrology` e `settled_water_upload`.
+- **Queda d'água entre patamares (`river-falls`)**: `find_river_falls` percorre só colunas do canal, a partir da soleira de cada patamar cheio, descendo ou seguindo no nível. Colunas da trilha contam como água rasa para as plantas (`falling_water_depth`), e a vegetação de caverna também as evita (`falling_water_cells`). Acima de 4096 blocos no raio de desenho, os mais distantes não aparecem; o maior uso visto foi 2894. Medido na RTX 3050 a 1600×900: cerca de 0,4 ms de GPU perto de uma queda de 20 blocos, sem diferença clara na vista ampla, e 0,19 s por região no cálculo, fora da thread principal. Zonas: `river_falls` e `river_falls_upload`; gráfico `river_fall_blocks`.
 
 ---
 

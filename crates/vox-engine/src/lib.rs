@@ -93,6 +93,7 @@ pub mod voxel_mirror;
 pub mod voxel_multiblock;
 pub(crate) mod voxel_particles;
 pub mod voxel_queue_usage;
+pub(crate) mod voxel_river_falls;
 pub(crate) mod voxel_river_terraces;
 pub mod voxel_rt;
 pub mod voxel_sky_exposure;

@@ -1036,6 +1036,16 @@ pub(super) fn record_fluid_pass(
                 1,
             );
         }
+        let river_fall_blocks = fluid_gpu.river_fall_block_count();
+        if river_fall_blocks > 0 && voxel_gpu.fluid_river_fall_pipeline != vk::Pipeline::null() {
+            device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                voxel_gpu.fluid_river_fall_pipeline,
+            );
+            gpu.mesh_shader_loader
+                .cmd_draw_mesh_tasks(command_buffer, river_fall_blocks, 1, 1);
+        }
         if active_meso_slots > 0 && voxel_gpu.fluid_meso_mesh_pipeline != vk::Pipeline::null() {
             device.cmd_bind_pipeline(
                 command_buffer,

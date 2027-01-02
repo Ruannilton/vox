@@ -323,6 +323,13 @@ pub(crate) fn init_pipelines_and_descriptors(
                 voxel_gpu.fluid_render_shader_module,
                 c"shade_fluid",
             )?;
+            voxel_gpu.fluid_river_fall_pipeline = create_wboit_mesh_pipeline(
+                gpu,
+                voxel_gpu.fluid_render_shader_module,
+                c"build_river_fall_mesh",
+                voxel_gpu.fluid_render_shader_module,
+                c"shade_river_fall",
+            )?;
             voxel_gpu.fluid_coarse_mesh_pipeline = create_wboit_mesh_pipeline(
                 gpu,
                 voxel_gpu.fluid_render_shader_module,

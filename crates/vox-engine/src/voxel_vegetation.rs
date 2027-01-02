@@ -488,6 +488,7 @@ fn restrict_to_water(
             water_tile
                 .column_at(world_x, world_z)
                 .water_depth(i32::from(column.height))
+                .max(water_tile.falling_water_depth(world_x, world_z))
         });
         column.restrict_to_water_depth(rules, water_depth);
     }

@@ -767,11 +767,14 @@ pub struct FluidGlobals {
     pub camera_fluid_state: [f32; 4],
     pub counts: [u32; 4],
     pub reserved: [u32; 4],
+    pub river_falls_address: u64,
+    pub river_fall_block_count: u32,
+    pub river_fall_reach: f32,
 }
 
 const _: () = assert!(std::mem::size_of::<MacroWaterChunkDesc>() == 64);
 const _: () = assert!(std::mem::size_of::<FluidMicroParticle>() == 32);
-const _: () = assert!(std::mem::size_of::<FluidGlobals>() == 144);
+const _: () = assert!(std::mem::size_of::<FluidGlobals>() == 160);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]

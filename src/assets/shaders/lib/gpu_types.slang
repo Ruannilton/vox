@@ -481,6 +481,17 @@ struct FluidGlobals {
     float4   camera_fluid_state;
     uint4    counts;
     uint4    reserved;
+    uint64_t river_falls_address;
+    uint     river_fall_block_count;
+    float    river_fall_reach;
+};
+
+struct RiverFallBlock {
+    int  world_x;
+    int  world_z;
+    uint film_mask;
+    uint flow_directions;
+    uint packed_levels[18];
 };
 
 struct MobShadowDisc {

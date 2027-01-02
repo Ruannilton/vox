@@ -2291,11 +2291,16 @@ fn apply_cave_life(
     let Some(cave_life) = &mut state.cave_life else {
         return;
     };
+    let settled_water = state
+        .hydrology
+        .as_ref()
+        .map(WorkerHydrology::settled_water);
     let active_chunks = &state.active_chunks;
     let planned = cave_life.update(
         &shared.mirror.read(),
         &shared.multiblock,
         &state.world_edits,
+        settled_water.as_ref(),
         camera_chunk,
         state.world_revision,
         |coordinate| {
