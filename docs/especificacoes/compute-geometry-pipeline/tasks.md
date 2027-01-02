@@ -7,13 +7,19 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dvhl91` (Fase 3)
 - **Atualizado em**: 2027-01-02
-- **Próximo passo**: CI, depois comparar imagem, tempo e VRAM no PC contra o mesh shader; marcar `GEO-09` a `GEO-13` só com essas medidas
+- **Próximo passo**: Fase 4 (`GEO-14`), em thread e branch novas
 - **Bloqueios e achados**:
   - Flag de teste `--geometry-pipeline mesh_shader|compute` no lugar de `--compute-terrain`; só o índice fixo ficou (empate em `GEO-08`). O modo compute cria o dispositivo sem a extensão nem o recurso de mesh shader.
   - Água com registros compactos em vez de vértices prontos: 16 bytes por face de água em movimento (alturas em 16 bits), 16 por quad de água parada e 4 por quad de queda. O vertex shader reconstrói o resto.
   - Terreno distante, modelos e mobs usam 4 bytes por registro. Somadas as listas vivas ao mesmo tempo, o simulador prevê 44 MiB com o reaproveitamento de memória do frame graph.
   - Os mesh shaders da água, das gotas e dos mobs passaram a somar vértices no grupo inteiro; antes somavam só no subgrupo, o que daria contagem errada em placas com subgrupo menor que 32.
   - `build_coarse_fluid_mesh` (água distante) nunca é desenhado em nenhum pipeline; no compute, o pipeline dele não é criado.
+  - Fase 3 (RTX 3050 Laptop, 0.1.301, release, capturas intercaladas, mesh / compute). Replay padrão, 3 por modo: GPU do quadro 8,983 / 8,540 ms (−4,9%; −4,1% sem o carregamento), p95 13,243 / 12,823 ms; mesh da 0.1.296, 9,120 ms. Replay de terra, 2 por modo: 10,921 / 10,618 ms (−2,8%; −1,8% sem o carregamento, quase empate). Passes alterados: 1,045 / 0,652 ms e 1,315 / 0,904 ms. Vitrine com modelos, vidro e mobs, 1 captura por modo, só indicativa: 11,720 / 10,474 ms.
+  - VRAM de pico da Fase 3: 946,7 / 978,9 MiB (+32,2, o mesmo da Fase 2), por causa do reaproveitamento dos transitórios. Maior uso de lista: 29% (terreno, na vitrine). Nenhum estouro.
+  - 21 vistas comparadas, sem falha de geometria; as diferenças vêm de água, vento, partículas, sombras e ruído da iluminação.
+  - Validação da Fase 3 (0.1.302): 0 VUIDs, 0 erros de sincronização e `untracked_frees` 0 nos dois modos na vitrine (modelos, vidro, gelo, subvoxels, partículas) e com um modelo translúcido de teste, que nenhum conteúdo tem; replay padrão e cena de quedas, rios, lagos e mar conferidos na 0.1.301. Não cobertos: muitos mobs em cena, câmera dentro de um subvoxel e placa sem mesh shader.
+  - O bloco `cristal` pulsa a 0,5 Hz: fotos tiradas em pontos diferentes do pulso diferem até 5/255 de brilho no mesmo pipeline.
+  - Vertex shader não pode declarar buffer gravável sem `vertexPipelineStoresAndAtomics`: usar uma declaração somente leitura no mesmo binding. Cada entrada de vértice vira um módulo `<entrada>.vertex.spv`; um teste de `vox-framegraph` confere todos.
   - `BLK-134` encerrada: em 6 capturas intercaladas de cada lado, `DrawMeshP1` na edição ficou em 0,359 ms contra 0,375 ms do executável anterior à Fase 1. Esse mesmo executável varia de 0,299 a 0,375 ms entre séries; comparar só capturas da mesma série.
   - `GEO-07` (RTX 3050 Laptop, 0.1.296, release): 0 VUIDs com sincronização e `untracked_frees` 0 nos três modos. Nas 7 vistas, nenhum defeito de terreno; `mob perto` e o seletor passam da tolerância, com a diferença visível em borboletas e bordas da folhagem. Mobs e vento mudam entre execuções e escondem diferenças pequenas: para `GEO-19`, parar os dois antes de comparar.
   - `GEO-08`, critério 4 atendido. Replay padrão, 4 capturas intercaladas por modo (mesh / indexed / unindexed): GPU do quadro 8,975 / 8,857 / 8,884 ms; p95 12,728 / 12,757 / 12,746 ms; `DrawMeshP1` 0,533 / 0,350 / 0,360 ms; soma de desenho e montagem 0,539 / 0,414 / 0,423 ms. Replay de terra, 2 capturas: GPU 10,801 / 10,768 / 10,731 ms. VRAM: +32,2 MiB.
@@ -78,27 +84,27 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Demais geometrias
 
-- [ ] **GEO-09 — Converter o terreno distante**
+- [x] **GEO-09 — Converter o terreno distante**
   - **Depende de**: `GEO-08`
   - **Escopo**: `lod.slang`, com transição e duas fases.
   - **Validação**: simulador e comparação de imagem.
 
-- [ ] **GEO-10 — Converter modelos pesados e mobs**
+- [x] **GEO-10 — Converter modelos pesados e mobs**
   - **Depende de**: `GEO-08`
   - **Escopo**: `heavy.slang` e `mob_render.slang`, com registro de triângulo.
   - **Validação**: comparação de imagem em cena com mobs e `.vmesh`.
 
-- [ ] **GEO-11 — Converter a água**
+- [x] **GEO-11 — Converter a água**
   - **Depende de**: `GEO-08`
   - **Escopo**: quatro shaders de `fluid_render.slang`, com registros compactos; corrigir a soma por subgrupo.
   - **Validação**: comparação de imagem em rio, lago, mar e queda.
 
-- [ ] **GEO-12 — Converter as formas de tamanho fixo**
+- [x] **GEO-12 — Converter as formas de tamanho fixo**
   - **Depende de**: `GEO-04`
   - **Escopo**: UI, partículas, proxies de mobs, micropartículas de água e subvoxels por vertex shader direto.
   - **Validação**: `ui_sim.py`; comparação de imagem.
 
-- [ ] **GEO-13 — Converter os translúcidos**
+- [x] **GEO-13 — Converter os translúcidos**
   - **Depende de**: `GEO-07`, `GEO-10`
   - **Escopo**: terreno e modelos translúcidos no pipeline compute.
   - **Validação**: comparação de imagem em gelo e vidro; 0 VUIDs sem a extensão.
