@@ -147,6 +147,7 @@ fn load_config(cli: &CliOptions) -> Result<Config, ConfigError> {
 fn shader_directory(ui_spv_path: &Path) -> PathBuf {
     ui_spv_path
         .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }

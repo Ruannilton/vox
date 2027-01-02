@@ -22,6 +22,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-09 | **Normais e tangentes por atributo** | Substituir derivadas de tela nos templates/malhas `.vmesh`; pré-requisito de normal mapping |
+| BLK-131 | **Pipeline de geometria sem mesh shader** | [compute-geometry-pipeline](../especificacoes/compute-geometry-pipeline/plan.md): malha montada em compute, escolhida pelo jogador e montada a cada quadro (`ADR-GP1`) |
+| BLK-132 | **Malha guardada por chunk no pipeline compute** | Opção C da `ADR-GP1`, adiada pelo Ruan: reaproveitar a malha entre quadros para baratear a câmera parada. Custa VRAM e exige refazer a malha em edição, streaming, LOD e vizinhos. Depende do `BLK-131` e das medidas de `GEO-08` |
 
 ## Mundo e Streaming
 
@@ -32,6 +34,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-125 | **Margem do lago sem água ao chegar** | No PC, uns 18 s depois de chegar ao lago, a água da margem às vezes ainda não carregou e a borda fica em degraus de 32 blocos; visto ao conferir a BLK-89, causa não investigada |
 | BLK-129 | **Queda d'água depois de cavar a borda** | Ao cavar a soleira de um patamar, as laterais do corte ficam secas e um pedaço da cortina fica por cima da água nova. Para repetir: remover x -216 e -215, y 135 a 137, z -85 a -82, e olhar de (-215.5, 139.5, -91) para (-215.5, 135.8, -83) |
 | BLK-130 | **Musgo e hera crescem dentro da queda d'água** | O sistema `soil_succession` do `core` planta em pedra musgosa com o jogo aberto e não vê a água da queda, que é só desenho; visto perto de (503, 153, 872), causa deduzida do código |
+| BLK-131 | **Scripts Rust no Mod Studio fora do repositório** | O Studio localiza `vox-mod-sdk` pelo caminho de compilação (`env!("CARGO_MANIFEST_DIR")` em `tools/vox-mod-studio/src/wasm_compiler.rs`); no pacote binário, levar os crates do SDK e resolvê-los ao lado do executável |
 
 ### Otimização
 
