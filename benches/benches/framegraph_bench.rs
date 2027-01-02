@@ -44,7 +44,7 @@ fn build_sample_frame_graph() -> FrameGraph {
     let a1 = graph.write(p0, scratch_a, ResourceUsage::ComputeWrite);
 
     let p1 = graph.add_pass("DrawMeshP1", QueueType::Graphics, None, false, 0);
-    let _ = graph.read(p1, a1, ResourceUsage::MeshShaderRead);
+    let _ = graph.read(p1, a1, ResourceUsage::GeometryRead);
     let d1 = graph.write(p1, depth, ResourceUsage::DepthAttachmentWrite);
     let g1 = graph.write(p1, gbuffer, ResourceUsage::ColorAttachmentWrite);
 

@@ -137,6 +137,14 @@ jobs:
       - name: Build do jogo (shaders, conteúdo e engine)
         run: python3 tools/vox_cli build
 
+      - name: Validar os módulos SPIR-V (spirv-val)
+        run: |
+          status=0
+          for module in bin/*.spv; do
+            spirv-val --target-env vulkan1.4 "$module" || { echo "::error::$module"; status=1; }
+          done
+          exit $status
+
       - name: Build do workspace
         run: cargo build --workspace
 

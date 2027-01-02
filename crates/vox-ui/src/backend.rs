@@ -6,18 +6,24 @@ use vk_mem::Alloc;
 
 use crate::types::{
     AtlasTarget, AtlasUploadRegion, DEFAULT_MAX_ELEMENTS, UiElement, UiError, UiPushConstants,
-    UiRenderInfo, UiSetup, VramAllocCallback, VramFreeCallback,
+    UiGeometry, UiRenderInfo, UiSetup, VramAllocCallback, VramFreeCallback,
 };
 
 const ELEMENTS_PER_GROUP: u32 = 32;
+const MESH_ENTRY: &CStr = c"build_ui_mesh";
+const FRAGMENT_ENTRY: &CStr = c"frag_main";
 const DEFAULT_MEMORY_PRIORITY: f32 = 0.5;
 pub const UI_ATLAS_SIZE: u32 = 1024;
 pub const TEXT_ATLAS_SIZE: u32 = 1024;
 const ATLAS_STAGING_CAPACITY_BYTES: usize = 8 * 1024 * 1024;
 
+enum UiGeometryDraw {
+    MeshShader(ash::ext::mesh_shader::Device),
+}
+
 pub struct UiBackend {
     device: ash::Device,
-    mesh_shader_loader: ash::ext::mesh_shader::Device,
+    geometry: UiGeometryDraw,
     queue: vk::Queue,
     upload_pool: vk::CommandPool,
     set_layout: vk::DescriptorSetLayout,
@@ -53,6 +59,23 @@ pub struct UiBackend {
     max_elements: usize,
     on_vram_alloc: Option<VramAllocCallback>,
     on_vram_free: Option<VramFreeCallback>,
+}
+
+impl UiGeometryDraw {
+    fn shader_stage(&self) -> vk::ShaderStageFlags {
+        match self {
+            Self::MeshShader(_) => vk::ShaderStageFlags::MESH_EXT,
+        }
+    }
+
+    fn record_draw(&self, command_buffer: vk::CommandBuffer, group_count: u32) {
+        match self {
+            // SAFETY: o chamador grava dentro de um passe com o pipeline da interface ligado.
+            Self::MeshShader(loader) => unsafe {
+                loader.cmd_draw_mesh_tasks(command_buffer, group_count, 1, 1);
+            },
+        }
+    }
 }
 
 impl UiBackend {
@@ -205,12 +228,18 @@ impl UiBackend {
         }
         let staging_mapped_ptr = staging_alloc_out.mapped_data as *mut u8;
 
+        let (geometry, geometry_spirv, geometry_entry) = match setup.geometry {
+            UiGeometry::MeshShader { loader, spirv } => {
+                (UiGeometryDraw::MeshShader(loader), spirv, MESH_ENTRY)
+            }
+        };
+        let geometry_stage = geometry.shader_stage();
         let bindings = [
             vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER_DYNAMIC)
                 .descriptor_count(1)
-                .stage_flags(vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT),
+                .stage_flags(geometry_stage | vk::ShaderStageFlags::FRAGMENT),
             vk::DescriptorSetLayoutBinding::default()
                 .binding(1)
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
@@ -277,7 +306,7 @@ impl UiBackend {
         );
 
         let push_constant_ranges = [vk::PushConstantRange {
-            stage_flags: vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+            stage_flags: geometry_stage | vk::ShaderStageFlags::FRAGMENT,
             offset: 0,
             size: size_of::<UiPushConstants>() as u32,
         }];
@@ -290,31 +319,17 @@ impl UiBackend {
                 .create_pipeline_layout(&pipeline_layout_info, None)?
         };
 
-        let spirv_words: Vec<u32> = setup
-            .spirv
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|chunk| u32::from_le_bytes(*chunk))
-            .collect();
-        let shader_module_info = vk::ShaderModuleCreateInfo::default().code(&spirv_words);
-        let shader_module = unsafe {
-            setup
-                .device
-                .create_shader_module(&shader_module_info, None)?
-        };
-
-        let mesh_entry: &CStr = c"mesh_main";
-        let frag_entry: &CStr = c"frag_main";
+        let geometry_module = create_shader_module(&setup.device, &geometry_spirv)?;
+        let fragment_module = create_shader_module(&setup.device, &setup.spirv)?;
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::MESH_EXT)
-                .module(shader_module)
-                .name(mesh_entry),
+                .stage(geometry_stage)
+                .module(geometry_module)
+                .name(geometry_entry),
             vk::PipelineShaderStageCreateInfo::default()
                 .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(shader_module)
-                .name(frag_entry),
+                .module(fragment_module)
+                .name(FRAGMENT_ENTRY),
         ];
 
         let viewport_state = vk::PipelineViewportStateCreateInfo::default()
@@ -362,12 +377,13 @@ impl UiBackend {
                 .map_err(|(_, err)| err)?[0]
         };
         unsafe {
-            setup.device.destroy_shader_module(shader_module, None);
+            setup.device.destroy_shader_module(geometry_module, None);
+            setup.device.destroy_shader_module(fragment_module, None);
         }
 
         Ok(Self {
             device: setup.device,
-            mesh_shader_loader: setup.mesh_shader_loader,
+            geometry,
             queue: setup.queue,
             upload_pool,
             set_layout,
@@ -643,14 +659,13 @@ impl UiBackend {
             self.device.cmd_push_constants(
                 command_buffer,
                 self.pipeline_layout,
-                vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+                self.geometry.shader_stage() | vk::ShaderStageFlags::FRAGMENT,
                 0,
                 bytemuck::bytes_of(&push_constants),
             );
 
             let group_count = (count as u32).div_ceil(ELEMENTS_PER_GROUP);
-            self.mesh_shader_loader
-                .cmd_draw_mesh_tasks(command_buffer, group_count, 1, 1);
+            self.geometry.record_draw(command_buffer, group_count);
         }
     }
 
@@ -1287,6 +1302,21 @@ fn write_descriptor_set(
     unsafe {
         device.update_descriptor_sets(&writes, &[]);
     }
+}
+
+fn create_shader_module(
+    device: &ash::Device,
+    spirv: &[u8],
+) -> ash::prelude::VkResult<vk::ShaderModule> {
+    let words: Vec<u32> = spirv
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| u32::from_le_bytes(*chunk))
+        .collect();
+    let module_info = vk::ShaderModuleCreateInfo::default().code(&words);
+    // SAFETY: `words` vive ate o fim da chamada e contem um modulo SPIR-V do pacote de shaders.
+    unsafe { device.create_shader_module(&module_info, None) }
 }
 
 fn allocation_tracking_key(allocation: &vk_mem::Allocation) -> usize {

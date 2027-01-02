@@ -1,4 +1,5 @@
 import common;
+import lib.geometry_vertices;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 
@@ -329,17 +330,6 @@ groupshared uint shared_plane_triangle_count[12];
 groupshared uint shared_total_vertices;
 groupshared uint shared_total_triangles;
 
-MeshVertex coarse_make_vertex(float3 world_position, uint block_id, uint transition) {
-    MeshVertex v;
-    v.world_position = world_position;
-    v.clip_position = mul(push_constants.view_projection_matrix, float4(world_position, 1.0));
-    v.block_id = block_id;
-    v.uv = float2(-1.0, -1.0);
-    v.color = 0u;
-    v.transition = transition;
-    return v;
-}
-
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(32, 1, 1)]
@@ -380,8 +370,8 @@ void build_coarse_region_mesh(
         plane_cell_base[plane_axis] = region_base[plane_axis] + layer;
         plane_cell_base[axis_u] = region_base[axis_u];
         plane_cell_base[axis_v] = region_base[axis_v];
-        float plane_world_check = float(chunk.chunk_world_origin[plane_axis]) +
-            float(plane_cell_base[plane_axis] + (plane_positive ? 1 : 0)) * float(COARSE_VOXEL_SCALE);
+        float plane_world_check = coarse_plane_position(
+            chunk.chunk_world_origin, plane_axis, plane_cell_base[plane_axis], plane_positive);
         bool camera_sees_face = plane_positive
             ? (push_constants.camera_position[plane_axis] > plane_world_check)
             : (push_constants.camera_position[plane_axis] < plane_world_check);
@@ -438,16 +428,14 @@ void build_coarse_region_mesh(
 
     uint vertex_cursor = shared_plane_vertex_count[plane];
     uint triangle_cursor = shared_plane_triangle_count[plane];
-    uint chunk_transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u) | TRANSITION_COARSE_MESH_BIT;
+    uint chunk_transition = chunk_transition_bits(chunk.transition_flags, chunk.transition_param) | TRANSITION_COARSE_MESH_BIT;
     int axis_u = (plane_axis + 1) % 3;
     int axis_v = (plane_axis + 2) % 3;
-    float plane_world = float(chunk.chunk_world_origin[plane_axis]) +
-        float(plane_cell_base[plane_axis] + (plane_positive ? 1 : 0)) * float(COARSE_VOXEL_SCALE);
 
     for (uint q = 0u; q < plane_quad_count; q++) {
         int3 cell = plane_cell_base;
         uint material = plane_merged_material;
-        float quad_size = float(COARSE_VOXEL_SCALE) * 2.0;
+        uint cell_span = plane_merged ? 2u : 1u;
         if (plane_merged) {
             cell[axis_u] = region_base[axis_u];
             cell[axis_v] = region_base[axis_v];
@@ -463,31 +451,15 @@ void build_coarse_region_mesh(
                 }
                 seen++;
             }
-            quad_size = float(COARSE_VOXEL_SCALE);
         }
 
-        float u0 = float(chunk.chunk_world_origin[axis_u]) + float(cell[axis_u]) * float(COARSE_VOXEL_SCALE);
-        float v0 = float(chunk.chunk_world_origin[axis_v]) + float(cell[axis_v]) * float(COARSE_VOXEL_SCALE);
-        float u1 = u0 + quad_size;
-        float v1 = v0 + quad_size;
-
-        float3 c00 = float3(0.0); c00[plane_axis] = plane_world; c00[axis_u] = u0; c00[axis_v] = v0;
-        float3 c10 = float3(0.0); c10[plane_axis] = plane_world; c10[axis_u] = u1; c10[axis_v] = v0;
-        float3 c11 = float3(0.0); c11[plane_axis] = plane_world; c11[axis_u] = u1; c11[axis_v] = v1;
-        float3 c01 = float3(0.0); c01[plane_axis] = plane_world; c01[axis_u] = u0; c01[axis_v] = v1;
-
-        verts[vertex_cursor + 0u] = coarse_make_vertex(c00, material, chunk_transition);
-        verts[vertex_cursor + 1u] = coarse_make_vertex(c10, material, chunk_transition);
-        verts[vertex_cursor + 2u] = coarse_make_vertex(c11, material, chunk_transition);
-        verts[vertex_cursor + 3u] = coarse_make_vertex(c01, material, chunk_transition);
-
-        if (plane_positive) {
-            tris[triangle_cursor + 0u] = uint3(vertex_cursor + 0u, vertex_cursor + 1u, vertex_cursor + 2u);
-            tris[triangle_cursor + 1u] = uint3(vertex_cursor + 0u, vertex_cursor + 2u, vertex_cursor + 3u);
-        } else {
-            tris[triangle_cursor + 0u] = uint3(vertex_cursor + 0u, vertex_cursor + 2u, vertex_cursor + 1u);
-            tris[triangle_cursor + 1u] = uint3(vertex_cursor + 0u, vertex_cursor + 3u, vertex_cursor + 2u);
+        [unroll]
+        for (uint corner = 0u; corner < COARSE_QUAD_VERTEX_COUNT; corner++) {
+            verts[vertex_cursor + corner] = coarse_quad_vertex(
+                chunk.chunk_world_origin, plane_direction, cell, cell_span, corner, material, chunk_transition);
         }
+        tris[triangle_cursor + 0u] = coarse_quad_triangle(plane_direction, 0u) + vertex_cursor;
+        tris[triangle_cursor + 1u] = coarse_quad_triangle(plane_direction, 1u) + vertex_cursor;
         vertex_cursor += 4u;
         triangle_cursor += 2u;
     }

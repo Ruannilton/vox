@@ -494,11 +494,7 @@ impl SubvoxelGpu {
                 .size(vk::WHOLE_SIZE)
                 .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
                 .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .dst_stage_mask(
-                    vk::PipelineStageFlags2::COMPUTE_SHADER
-                        | vk::PipelineStageFlags2::MESH_SHADER_EXT
-                        | vk::PipelineStageFlags2::FRAGMENT_SHADER,
-                )
+                .dst_stage_mask(gpu.geometry.kind().world_read_stages())
                 .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ);
             let barriers = [barrier];
             let dependency = vk::DependencyInfo::default().buffer_memory_barriers(&barriers);

@@ -22,7 +22,7 @@ use vox_engine::voxel_sky_exposure::VoxelSkyExposure;
 use vox_engine::voxel_surface_cache::VoxelSurfaceCache;
 use vox_engine::vulkan::{GpuContext, SwapchainState};
 use vox_framegraph::{FrameGraph, TransientPoolConfig, TransientResourcePool};
-use vox_ui::{DEFAULT_MAX_ELEMENTS, UiSetup, UiSystem};
+use vox_ui::{DEFAULT_MAX_ELEMENTS, UiGeometry, UiSetup, UiSystem};
 use winit::dpi::LogicalSize;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
@@ -209,6 +209,7 @@ impl EngineState {
             event_loop,
             &vox_app.config,
             &vox_app.ui_spirv,
+            &vox_app.ui_mesh_spirv,
             voxel_gpu.albedo_palette.view,
         )?;
         match ui_system.load_ui_bundle(&voxel_assets.ui_bundle) {
@@ -612,7 +613,8 @@ impl EngineState {
         window: &Window,
         event_loop: &ActiveEventLoop,
         config: &Config,
-        ui_spirv: &Vec<u8>,
+        ui_spirv: &[u8],
+        ui_mesh_spirv: &[u8],
         icon_array_view: vk::ImageView,
     ) -> Result<UiSystem, EngineInitError> {
         let ui_system = {
@@ -622,13 +624,16 @@ impl EngineState {
                 instance: gpu.instance.clone(),
                 device: gpu.device.clone(),
                 physical_device: gpu.physical_device,
-                mesh_shader_loader: gpu.mesh_shader_loader.clone(),
+                geometry: UiGeometry::MeshShader {
+                    loader: gpu.mesh_shader_loader.clone(),
+                    spirv: ui_mesh_spirv.to_vec(),
+                },
                 queue: *gpu.queues.graphics.queue.lock(),
                 queue_family: gpu.queues.graphics.family_index,
                 color_format: swapchain_format,
                 frames_in_flight: config.frames_in_flight,
                 max_elements: DEFAULT_MAX_ELEMENTS,
-                spirv: ui_spirv.clone(),
+                spirv: ui_spirv.to_vec(),
                 icon_array_view,
                 on_vram_alloc: Some(|ptr, size| {
                     vox_tracy::vram_alloc_categorized(ptr, size, vox_tracy::VramCategory::Ui)

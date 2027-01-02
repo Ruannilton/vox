@@ -1,4 +1,5 @@
 use rspirv_reflect::rspirv::dr::Operand;
+use rspirv_reflect::spirv::Capability;
 use rspirv_reflect::{DescriptorType, Reflection};
 use thiserror::Error;
 
@@ -18,6 +19,7 @@ pub struct SpirvReflectionSummary {
     pub bindings: Vec<ReflectedBinding>,
     pub push_constant_size: u32,
     pub entry_point_names: Vec<String>,
+    pub requires_mesh_shader: bool,
 }
 
 #[derive(Debug, Error)]
@@ -64,10 +66,18 @@ pub fn reflect_spirv(spirv_bytes: &[u8]) -> Result<SpirvReflectionSummary, Refle
         })
         .collect();
 
+    let requires_mesh_shader = reflection
+        .0
+        .capabilities
+        .iter()
+        .flat_map(|instruction| &instruction.operands)
+        .any(|operand| matches!(operand, Operand::Capability(Capability::MeshShadingEXT)));
+
     Ok(SpirvReflectionSummary {
         bindings,
         push_constant_size,
         entry_point_names,
+        requires_mesh_shader,
     })
 }
 

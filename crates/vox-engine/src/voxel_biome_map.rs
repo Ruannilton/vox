@@ -466,9 +466,7 @@ pub(crate) fn copy_with_shader_barriers(
     destination: vk::Buffer,
     regions: &[vk::BufferCopy],
 ) {
-    let shader_stages = vk::PipelineStageFlags2::COMPUTE_SHADER
-        | vk::PipelineStageFlags2::MESH_SHADER_EXT
-        | vk::PipelineStageFlags2::FRAGMENT_SHADER;
+    let shader_stages = gpu.geometry.kind().world_read_stages();
     let before_copy = [vk::BufferMemoryBarrier2::default()
         .src_stage_mask(shader_stages)
         .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)

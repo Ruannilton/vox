@@ -74,6 +74,7 @@ pub(crate) struct VoxApp {
     shader_dir: PathBuf,
     telemetry_dir: PathBuf,
     ui_spirv: Vec<u8>,
+    ui_mesh_spirv: Vec<u8>,
     events: EventBus,
     _log_guard: LogGuard,
     ui_hud: UiHudState,
@@ -132,6 +133,7 @@ impl VoxApp {
             shader_dir: config.shader_dir,
             telemetry_dir: config.telemetry_dir,
             ui_spirv: config.ui_spirv,
+            ui_mesh_spirv: config.ui_mesh_spirv,
             events: config.events,
             _log_guard: config.log_guard,
             ui_hud: UiHudState::new(),
@@ -1131,6 +1133,7 @@ impl VoxApp {
         }
 
         let render_finished_semaphore = swapchain.render_finished_semaphores[image_index as usize];
+        let world_read_stages = gpu.geometry_pipeline_kind().world_read_stages();
         let mut wait_semaphores = Vec::with_capacity(3);
         wait_semaphores.push(
             vk::SemaphoreSubmitInfo::default()
@@ -1142,11 +1145,7 @@ impl VoxApp {
                 vk::SemaphoreSubmitInfo::default()
                     .semaphore(gpu.compute_timeline)
                     .value(snapshot.compute_value)
-                    .stage_mask(
-                        vk::PipelineStageFlags2::COMPUTE_SHADER
-                            | vk::PipelineStageFlags2::MESH_SHADER_EXT
-                            | vk::PipelineStageFlags2::FRAGMENT_SHADER,
-                    ),
+                    .stage_mask(world_read_stages),
             );
         }
         if snapshot.coarse_compute_value > 0 {
@@ -1154,11 +1153,7 @@ impl VoxApp {
                 vk::SemaphoreSubmitInfo::default()
                     .semaphore(gpu.coarse_timeline)
                     .value(snapshot.coarse_compute_value)
-                    .stage_mask(
-                        vk::PipelineStageFlags2::COMPUTE_SHADER
-                            | vk::PipelineStageFlags2::MESH_SHADER_EXT
-                            | vk::PipelineStageFlags2::FRAGMENT_SHADER,
-                    ),
+                    .stage_mask(world_read_stages),
             );
         }
 

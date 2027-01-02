@@ -53,11 +53,18 @@ pub struct UiPushConstants {
     pub target_srgb: u32,
 }
 
+pub enum UiGeometry {
+    MeshShader {
+        loader: ash::ext::mesh_shader::Device,
+        spirv: Vec<u8>,
+    },
+}
+
 pub struct UiSetup {
     pub instance: ash::Instance,
     pub device: ash::Device,
     pub physical_device: vk::PhysicalDevice,
-    pub mesh_shader_loader: ash::ext::mesh_shader::Device,
+    pub geometry: UiGeometry,
     pub queue: vk::Queue,
     pub queue_family: u32,
     pub color_format: vk::Format,

@@ -17,6 +17,37 @@ import engine
 from commands import create_parser
 from incremental import BuildState, BuildStep, parse_dependencies
 from project import BuildError
+from shaders import read_entry_points, shader_steps
+
+
+class ShaderModuleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.steps = {step.outputs[0].name: step.command for step in shader_steps("slangc", False)}
+
+    def entries(self, module_name: str) -> list[str]:
+        command = self.steps[module_name]
+        return [command[index + 1] for index, argument in enumerate(command) if argument == "-entry"]
+
+    def test_every_mesh_entry_has_its_own_module(self) -> None:
+        mesh_modules = [name for name in self.steps if name.endswith(".mesh.spv")]
+        self.assertTrue(mesh_modules)
+        for name in mesh_modules:
+            self.assertEqual(self.entries(name), [name.removesuffix(".mesh.spv")])
+
+    def test_shared_module_leaves_mesh_entries_out(self) -> None:
+        entries = self.entries("render.spv")
+        self.assertIn("shade_voxel", entries)
+        self.assertNotIn("build_brick_mesh", entries)
+
+    def test_entry_points_are_read_with_their_stage(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "sample.slang"
+            source.write_text(
+                '[shader("mesh")]\n[numthreads(1, 1, 1)]\n[outputtopology("triangle")]\nvoid build() {}\n'
+                '[shader("fragment")]\nfloat4 shade() : SV_Target { return 0; }\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(read_entry_points(source), [("mesh", "build"), ("fragment", "shade")])
 
 
 class IncrementalTests(unittest.TestCase):

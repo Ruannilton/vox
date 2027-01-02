@@ -6,9 +6,11 @@ use parking_lot::Mutex;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use thiserror::Error;
 use tracing::{error, info, warn};
+use vox_framegraph::GeometryPipelineKind;
 use winit::window::Window;
 
 use crate::config::GraphicsDeviceKind;
+use crate::geometry_pipeline::{GeometryPipeline, MeshShaderGeometry};
 use crate::voxel_types::{
     DESCRIPTOR_SET_BINDING_COUNT, FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS,
     FRAME_PUSH_BINDING_CLOUD_IMAGE, FRAME_PUSH_BINDING_CLOUD_OUTPUT, FRAME_PUSH_BINDING_DEPTH,
@@ -18,18 +20,15 @@ use crate::voxel_types::{
     FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_RT_GLOBALS,
     FRAME_PUSH_DESCRIPTOR_BINDING_COUNT, HiZPushConstants, PUSH_CONSTANTS_SIZE,
 };
+use crate::vulkan::capabilities::{
+    DeviceCapabilities, choose_device, required_device_extensions,
+};
 use crate::vulkan::pipeline_cache::PipelineCache;
 use crate::vulkan::queues::GpuQueues;
 
 const VALIDATION_LAYER_NAME: &CStr = c"VK_LAYER_KHRONOS_validation";
 const MEMORY_PRIORITY_REQUESTED: bool = true;
 const SCREEN_MEMORY_PRIORITY: f32 = 1.0;
-
-const REQUIRED_DEVICE_EXTENSIONS: &[&CStr] = &[
-    ash::khr::swapchain::NAME,
-    ash::ext::mesh_shader::NAME,
-    ash::ext::memory_budget::NAME,
-];
 
 #[derive(Debug, Error)]
 pub enum VulkanError {
@@ -63,6 +62,7 @@ pub struct GpuContext {
     pub device: ash::Device,
     pub swapchain_loader: ash::khr::swapchain::Device,
     pub mesh_shader_loader: ash::ext::mesh_shader::Device,
+    pub(crate) geometry: Box<dyn GeometryPipeline>,
     pub push_descriptor_loader: Option<ash::khr::push_descriptor::Device>,
     pub diagnostic_checkpoints_loader: Option<ash::nv::device_diagnostic_checkpoints::Device>,
     pub queues: GpuQueues,
@@ -222,8 +222,9 @@ impl GpuContext {
             )?
         };
 
-        let (physical_device, graphics_family, compute_family, push_descriptor_supported) =
-            select_physical_device(&instance, &surface_loader, surface)?;
+        let geometry_kind = GeometryPipelineKind::MeshShader;
+        let (physical_device, graphics_family, compute_family) =
+            select_physical_device(&instance, &surface_loader, surface, geometry_kind)?;
 
         let properties = unsafe { instance.get_physical_device_properties(physical_device) };
         let (supported_base, supported_v12) = query_optional_features(&instance, physical_device);
@@ -292,14 +293,10 @@ impl GpuContext {
             memory_priority_supported, pageable_device_local_memory_supported
         );
 
-        let mut device_extensions: Vec<*const i8> = vec![
-            ash::khr::swapchain::NAME.as_ptr(),
-            ash::ext::mesh_shader::NAME.as_ptr(),
-            ash::ext::memory_budget::NAME.as_ptr(),
-        ];
-        if push_descriptor_supported {
-            device_extensions.push(ash::khr::push_descriptor::NAME.as_ptr());
-        }
+        let mut device_extensions: Vec<*const i8> = required_device_extensions(geometry_kind)
+            .iter()
+            .map(|extension| extension.as_ptr())
+            .collect();
         if diagnostic_checkpoints_supported {
             device_extensions.push(ash::nv::device_diagnostic_checkpoints::NAME.as_ptr());
         }
@@ -335,9 +332,8 @@ impl GpuContext {
             .dynamic_rendering(true)
             .synchronization2(true)
             .shader_demote_to_helper_invocation(true);
-        let mut enabled_mesh_shader = vk::PhysicalDeviceMeshShaderFeaturesEXT::default()
-            .mesh_shader(true)
-            .task_shader(true);
+        let mut enabled_mesh_shader =
+            vk::PhysicalDeviceMeshShaderFeaturesEXT::default().mesh_shader(true);
         let mut enabled_perf_query = vk::PhysicalDevicePerformanceQueryFeaturesKHR::default()
             .performance_counter_query_pools(true);
         let mut enabled_memory_priority =
@@ -384,8 +380,8 @@ impl GpuContext {
         let mesh_shader_loader = ash::ext::mesh_shader::Device::new(&instance, &device);
         let debug_utils_device = debug_utils_supported
             .then(|| ash::ext::debug_utils::Device::new(&instance, &device));
-        let push_descriptor_loader = push_descriptor_supported
-            .then(|| ash::khr::push_descriptor::Device::new(&instance, &device));
+        let push_descriptor_loader =
+            Some(ash::khr::push_descriptor::Device::new(&instance, &device));
         let diagnostic_checkpoints_loader = diagnostic_checkpoints_supported
             .then(|| ash::nv::device_diagnostic_checkpoints::Device::new(&instance, &device));
 
@@ -441,7 +437,7 @@ impl GpuContext {
             graphics_pipeline_layout,
             compute_pipeline_layout,
             hiz_pipeline_layout,
-        ) = create_voxel_layouts(&device)?;
+        ) = create_voxel_layouts(&device, geometry_kind)?;
 
         let pipeline_cache = Arc::new(PipelineCache::load(&device)?);
 
@@ -456,6 +452,7 @@ impl GpuContext {
             physical_device,
             device,
             swapchain_loader,
+            geometry: Box::new(MeshShaderGeometry::new(mesh_shader_loader.clone())),
             mesh_shader_loader,
             push_descriptor_loader,
             diagnostic_checkpoints_loader,
@@ -470,7 +467,7 @@ impl GpuContext {
             device_sampler_anisotropy_supported,
             device_sampler_filter_minmax_supported,
             device_buffer_device_address_supported,
-            device_push_descriptor_supported: push_descriptor_supported,
+            device_push_descriptor_supported: true,
             device_performance_query_supported,
             memory_priority_supported,
             device_max_sampler_anisotropy,
@@ -488,6 +485,10 @@ impl GpuContext {
             hiz_pipeline_layout,
             destroyed: false,
         })
+    }
+
+    pub fn geometry_pipeline_kind(&self) -> GeometryPipelineKind {
+        self.geometry.kind()
     }
 
     pub fn sample_initial_gpu_timestamp(&self) -> Option<i64> {
@@ -716,6 +717,7 @@ fn select_depth_format(
 
 fn create_voxel_layouts(
     device: &ash::Device,
+    geometry_kind: GeometryPipelineKind,
 ) -> ash::prelude::VkResult<(
     vk::DescriptorSetLayout,
     vk::DescriptorSetLayout,
@@ -724,9 +726,7 @@ fn create_voxel_layouts(
     vk::PipelineLayout,
     vk::PipelineLayout,
 )> {
-    let shader_stages = vk::ShaderStageFlags::COMPUTE
-        | vk::ShaderStageFlags::MESH_EXT
-        | vk::ShaderStageFlags::FRAGMENT;
+    let shader_stages = vk::ShaderStageFlags::COMPUTE | geometry_kind.draw_shader_stages();
     let mut bindings = [vk::DescriptorSetLayoutBinding::default(); DESCRIPTOR_SET_BINDING_COUNT];
     for (binding_index, binding) in bindings.iter_mut().enumerate() {
         *binding = vk::DescriptorSetLayoutBinding::default()
@@ -753,9 +753,7 @@ fn create_voxel_layouts(
 
     let frame_push_compute_fragment =
         vk::ShaderStageFlags::COMPUTE | vk::ShaderStageFlags::FRAGMENT;
-    let frame_push_all = vk::ShaderStageFlags::COMPUTE
-        | vk::ShaderStageFlags::MESH_EXT
-        | vk::ShaderStageFlags::FRAGMENT;
+    let frame_push_all = vk::ShaderStageFlags::COMPUTE | geometry_kind.draw_shader_stages();
     let mut frame_push_bindings =
         [vk::DescriptorSetLayoutBinding::default(); FRAME_PUSH_DESCRIPTOR_BINDING_COUNT];
     for binding_index in 0..FRAME_PUSH_BINDING_HIZ_PYRAMID as usize {
@@ -859,7 +857,7 @@ fn create_voxel_layouts(
 
     let set_layouts = [voxel_set_layout, frame_push_set_layout];
     let graphics_push_range = [vk::PushConstantRange::default()
-        .stage_flags(vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT)
+        .stage_flags(geometry_kind.draw_shader_stages())
         .offset(0)
         .size(PUSH_CONSTANTS_SIZE)];
     let graphics_layout_info = vk::PipelineLayoutCreateInfo::default()
@@ -913,106 +911,27 @@ fn select_physical_device(
     instance: &ash::Instance,
     surface_loader: &ash::khr::surface::Instance,
     surface: vk::SurfaceKHR,
-) -> Result<(vk::PhysicalDevice, u32, u32, bool), VulkanError> {
-    let devices = unsafe { instance.enumerate_physical_devices()? };
-    let mut best_candidate: Option<(u32, vk::PhysicalDevice, u32, u32, bool, String)> = None;
-
-    for physical_device in devices {
-        let properties = unsafe { instance.get_physical_device_properties(physical_device) };
-        let device_name = unsafe { CStr::from_ptr(properties.device_name.as_ptr()) }
-            .to_string_lossy()
-            .into_owned();
-
-        let extensions = unsafe {
-            instance
-                .enumerate_device_extension_properties(physical_device)
-                .unwrap_or_default()
-        };
-        let has_extension = |required: &CStr| {
-            extensions.iter().any(|ext| {
-                let name = cstr_from_vulkan_name(&ext.extension_name);
-                name == required
-            })
-        };
-
-        let missing_extensions: Vec<&str> = REQUIRED_DEVICE_EXTENSIONS
-            .iter()
-            .filter(|&&required| !has_extension(required))
-            .map(|ext| ext.to_str().unwrap_or("?"))
-            .collect();
-        if !missing_extensions.is_empty() {
-            info!(
-                "Dispositivo ignorado: {} — extensoes ausentes: {:?}",
-                device_name, missing_extensions
-            );
-            continue;
-        }
-
-        if !has_required_features(instance, physical_device) {
-            info!(
-                "Dispositivo ignorado: {} — features obrigatorias ausentes",
-                device_name
-            );
-            continue;
-        }
-
-        let queue_families =
-            unsafe { instance.get_physical_device_queue_family_properties(physical_device) };
-        let mut graphics_family: Option<u32> = None;
-        let mut dedicated_compute: Option<u32> = None;
-        for (index, family) in queue_families.iter().enumerate() {
-            let family_index = index as u32;
-            let present_supported = unsafe {
-                surface_loader
-                    .get_physical_device_surface_support(physical_device, family_index, surface)
-                    .unwrap_or(false)
-            };
-            if family.queue_flags.contains(vk::QueueFlags::GRAPHICS)
-                && present_supported
-                && graphics_family.is_none()
-            {
-                graphics_family = Some(family_index);
-            }
-            if family.queue_flags.contains(vk::QueueFlags::COMPUTE)
-                && !family.queue_flags.contains(vk::QueueFlags::GRAPHICS)
-                && dedicated_compute.is_none()
-            {
-                dedicated_compute = Some(family_index);
-            }
-        }
-
-        let Some(graphics_index) = graphics_family else {
-            continue;
-        };
-        let compute_index = dedicated_compute.unwrap_or(graphics_index);
-        let push_descriptor_supported = has_extension(ash::khr::push_descriptor::NAME);
-        let score = if properties.device_type == vk::PhysicalDeviceType::DISCRETE_GPU {
-            2
-        } else {
-            1
-        };
-
-        if best_candidate
-            .as_ref()
-            .is_none_or(|(best_score, _, _, _, _, _)| score > *best_score)
-        {
-            best_candidate = Some((
-                score,
-                physical_device,
-                graphics_index,
-                compute_index,
-                push_descriptor_supported,
-                device_name,
-            ));
-        }
-    }
-
-    let Some((_, device, graphics_family, compute_family, push_descriptor, name)) = best_candidate
-    else {
-        return Err(VulkanError::NoSuitablePhysicalDevice);
-    };
-    info!("Dispositivo selecionado: {}", name);
-    Ok((device, graphics_family, compute_family, push_descriptor))
+    geometry_kind: GeometryPipelineKind,
+) -> Result<(vk::PhysicalDevice, u32, u32), VulkanError> {
+    let physical_devices = unsafe { instance.enumerate_physical_devices()? };
+    let capabilities: Vec<DeviceCapabilities> = physical_devices
+        .iter()
+        .map(|&physical_device| {
+            DeviceCapabilities::query(instance, physical_device, surface_loader, surface)
+        })
+        .collect();
+    let index =
+        choose_device(&capabilities, geometry_kind).ok_or(VulkanError::NoSuitablePhysicalDevice)?;
+    let selected = &capabilities[index];
+    let graphics_family = selected
+        .graphics_family
+        .ok_or(VulkanError::NoSuitablePhysicalDevice)?;
+    selected.log(geometry_kind);
+    Ok((
+        physical_devices[index],
+        graphics_family,
+        selected.dedicated_compute_family.unwrap_or(graphics_family),
+    ))
 }
 
 fn query_optional_features(
@@ -1080,34 +999,6 @@ fn query_physical_device_features2<T: vk::ExtendsPhysicalDeviceFeatures2>(
         instance.get_physical_device_features2(physical_device, &mut features2);
     }
     extension
-}
-
-fn has_required_features(instance: &ash::Instance, physical_device: vk::PhysicalDevice) -> bool {
-    let mut v11 = vk::PhysicalDeviceVulkan11Features::default();
-    let mut v12 = vk::PhysicalDeviceVulkan12Features::default();
-    let mut v13 = vk::PhysicalDeviceVulkan13Features::default();
-    let mut mesh_shader = vk::PhysicalDeviceMeshShaderFeaturesEXT::default();
-    let mut features2 = vk::PhysicalDeviceFeatures2::default()
-        .push_next(&mut v11)
-        .push_next(&mut v12)
-        .push_next(&mut v13)
-        .push_next(&mut mesh_shader);
-    unsafe { instance.get_physical_device_features2(physical_device, &mut features2) };
-
-    let base = features2.features;
-    base.shader_int16 == vk::TRUE
-        && base.shader_int64 == vk::TRUE
-        && base.fragment_stores_and_atomics == vk::TRUE
-        && v11.shader_draw_parameters == vk::TRUE
-        && v11.storage_buffer16_bit_access == vk::TRUE
-        && v11.uniform_and_storage_buffer16_bit_access == vk::TRUE
-        && v12.timeline_semaphore == vk::TRUE
-        && v12.scalar_block_layout == vk::TRUE
-        && v13.dynamic_rendering == vk::TRUE
-        && v13.synchronization2 == vk::TRUE
-        && v13.shader_demote_to_helper_invocation == vk::TRUE
-        && mesh_shader.mesh_shader == vk::TRUE
-        && mesh_shader.task_shader == vk::TRUE
 }
 
 unsafe extern "system" fn vulkan_debug_callback(

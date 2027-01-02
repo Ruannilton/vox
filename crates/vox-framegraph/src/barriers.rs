@@ -1,11 +1,14 @@
 use ash::vk;
 
 use crate::types::{
-    CrossQueueDependency, FrameGraph, INVALID_PASS, INVALID_RESOURCE, PassHandle, QueueType,
-    ResourceKind, ResourceUsage, SyncState, TransientResourcePool,
+    CrossQueueDependency, FrameGraph, GeometryPipelineKind, INVALID_PASS, INVALID_RESOURCE,
+    PassHandle, QueueType, ResourceKind, ResourceUsage, SyncState, TransientResourcePool,
 };
 
-pub fn usage_to_sync_state(usage: ResourceUsage) -> SyncState {
+pub fn usage_to_sync_state(
+    usage: ResourceUsage,
+    geometry_pipeline: GeometryPipelineKind,
+) -> SyncState {
     match usage {
         ResourceUsage::ComputeRead => SyncState {
             stage: vk::PipelineStageFlags2::COMPUTE_SHADER,
@@ -31,9 +34,8 @@ pub fn usage_to_sync_state(usage: ResourceUsage) -> SyncState {
             layout: vk::ImageLayout::UNDEFINED,
             is_write: false,
         },
-        ResourceUsage::MeshShaderRead => SyncState {
-            stage: vk::PipelineStageFlags2::TASK_SHADER_EXT
-                | vk::PipelineStageFlags2::MESH_SHADER_EXT,
+        ResourceUsage::GeometryRead => SyncState {
+            stage: geometry_pipeline.geometry_pipeline_stage(),
             access: vk::AccessFlags2::SHADER_STORAGE_READ,
             layout: vk::ImageLayout::UNDEFINED,
             is_write: false,
@@ -201,7 +203,7 @@ pub(crate) fn infer_barriers(
             if physical_id >= physical_count {
                 continue;
             }
-            let access_sync = usage_to_sync_state(access.usage);
+            let access_sync = usage_to_sync_state(access.usage, frame_graph.geometry_pipeline);
             if !touched[physical_id] {
                 touched[physical_id] = true;
                 merged_sync[physical_id] = access_sync;
@@ -229,7 +231,7 @@ pub(crate) fn infer_barriers(
             if physical_id >= physical_count {
                 continue;
             }
-            let access_sync = usage_to_sync_state(access.usage);
+            let access_sync = usage_to_sync_state(access.usage, frame_graph.geometry_pipeline);
             if !touched[physical_id] {
                 touched[physical_id] = true;
                 merged_sync[physical_id] = access_sync;

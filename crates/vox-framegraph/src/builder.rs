@@ -3,15 +3,16 @@ use std::borrow::Cow;
 use ash::vk;
 
 use crate::types::{
-    BufferDesc, ColorAttachmentDesc, DepthAttachmentDesc, FrameGraph, INVALID_BLOCK, INVALID_PASS,
-    INVALID_RESOURCE, ImageDesc, MAX_COLOR_ATTACHMENTS, PassCallback, PassHandle, PhysicalResource,
-    QueueType, RenderPassNode, ResourceAccess, ResourceHandle, ResourceKind, ResourceUsage,
-    VirtualResource,
+    BufferDesc, ColorAttachmentDesc, DepthAttachmentDesc, FrameGraph, GeometryPipelineKind,
+    INVALID_BLOCK, INVALID_PASS, INVALID_RESOURCE, ImageDesc, MAX_COLOR_ATTACHMENTS, PassCallback,
+    PassHandle, PhysicalResource, QueueType, RenderPassNode, ResourceAccess, ResourceHandle,
+    ResourceKind, ResourceUsage, VirtualResource,
 };
 
 impl FrameGraph {
     pub fn begin_frame(has_async_compute: bool) -> Self {
         Self {
+            geometry_pipeline: GeometryPipelineKind::default(),
             has_async_compute,
             physical_resources: Vec::new(),
             virtual_resources: Vec::new(),
@@ -40,6 +41,10 @@ impl FrameGraph {
         self.backbuffer_target = INVALID_RESOURCE;
         self.total_barriers = 0;
         self.culled_pass_count = 0;
+    }
+
+    pub fn set_geometry_pipeline(&mut self, geometry_pipeline: GeometryPipelineKind) {
+        self.geometry_pipeline = geometry_pipeline;
     }
 
     pub fn import_buffer(
