@@ -75,6 +75,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
   - `vox run [args do vox.exe]`: compila só o que mudou (shaders Slang em paralelo → `bin/*.spv`, `core.wasm`, ferramentas Odin, `bin/game.vpack`, engine Rust), atualiza `bin/vox.exe` e abre em `bin/`.
   - `vox tracy [--headless] [args do vox.exe]`: compila com a feature `tracy` e executa; sem `--headless` abre `tools/tracy/tracy-profiler.exe`, e com `--headless` captura sem janela salvando periodicamente e ao fechar.
   - `vox build [--tracy] [--output <nome>]`: só compila.
+  - `vox package [--release]`: monta em `dist/` o pacote distribuível (jogo, launcher, Mod Studio, ferramentas, `slangc`, mod `core` e SDK); o workflow `packages.yml` roda isso em cada push na `main`.
   - `vox studio`: compila e abre o Vox Mod Studio.
   - `vox launcher`: compila tudo e abre o launcher (perfis, configurações e mods). Publica também `bin/vox-debug.exe`, a build de debug (compilada com a feature `tracy`) que o perfil pode escolher; com `--release`, `vox.exe` sai otimizado e `vox-debug.exe` continua de debug.
   - `vox perf -OutputName <nome> [-BuildProfile dev|release] [-DisableValidation]`: captura headless (`run_perf_capture.ps1`); depois, `python .agents/skills/vox-performance-analysis/scripts/extract_tracy_data.py "<TRACE_PATH>"`.

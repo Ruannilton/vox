@@ -19,6 +19,7 @@ from engine import (
     run_tests,
 )
 from incremental import BuildState
+from package import assemble_package
 from project import BUILD_STATE_DIRECTORY, REPOSITORY_ROOT, BuildError, report
 from shaders import build_shaders
 
@@ -64,6 +65,9 @@ def create_parser() -> argparse.ArgumentParser:
 
     launcher_parser = add_command(commands, "launcher", "compila o que mudou e abre o Vox Launcher", handle_launcher, True)
     add_build_options(launcher_parser)
+
+    package_parser = add_command(commands, "package", "compila e monta o pacote distribuível em dist/", handle_package, False)
+    add_build_options(package_parser)
 
     add_command(commands, "studio", "compila e abre o Vox Mod Studio", handle_studio, True)
     add_command(commands, "perf", "captura headless ou `perf compare <base> <atual>`", handle_perf, True)
@@ -131,6 +135,17 @@ def handle_launcher(options: argparse.Namespace, extra_arguments: list[str]) -> 
     )
     build_all(options, engine_options)
     return launch_launcher(extra_arguments)
+
+
+def handle_package(options: argparse.Namespace, _: list[str]) -> int:
+    engine_options = EngineOptions(
+        release=options.release,
+        companions=LAUNCHER_COMPANIONS,
+        debug_output_name=LAUNCHER_DEBUG_ENGINE,
+    )
+    build_all(options, engine_options)
+    assemble_package(options.release)
+    return 0
 
 
 def handle_studio(_: argparse.Namespace, extra_arguments: list[str]) -> int:

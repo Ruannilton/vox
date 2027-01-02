@@ -1,0 +1,156 @@
+name: Pacotes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/packages.yml
+      - tools/vox_cli/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_VERSION: "1.100.1"
+  SLANG_VERSION: "2026.24.2"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package-windows:
+    name: Pacote Windows (${{ matrix.profile }})
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug, release]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Instalar Rust
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      - name: Cache do Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: package-${{ matrix.profile }}
+          cache-on-failure: true
+
+      - name: Instalar Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          stripdown: true
+          cache: true
+
+      - name: Instalar slangc
+        shell: bash
+        run: |
+          tools="$(cygpath -u "$RUNNER_TEMP")/tools"
+          mkdir -p "$tools/slang"
+          curl -fsSL --retry 3 -o "$tools/slang.zip" "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-windows-x86_64.zip"
+          7z x -y "-o$(cygpath -w "$tools/slang")" "$(cygpath -w "$tools/slang.zip")" > /dev/null
+          echo "VULKAN_SDK=" >> "$GITHUB_ENV"
+          cygpath -w "$tools/slang/bin" >> "$GITHUB_PATH"
+
+      - name: Montar pacote
+        shell: bash
+        run: python tools/vox_cli package ${{ matrix.profile == 'release' && '--release' || '' }}
+
+      - name: Conferir o pacote fora do repositório
+        shell: pwsh
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP "conferencia"
+          Expand-Archive -Path (Get-ChildItem dist/*.zip).FullName -DestinationPath $destination
+          Set-Location (Get-ChildItem $destination -Directory).FullName
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'slang|VulkanSDK' }) -join ';'
+          $env:VULKAN_SDK = ""
+          function Confirm-Success { if ($LASTEXITCODE -ne 0) { throw "falhou com código $LASTEXITCODE" } }
+          ./vox.exe --check-content; Confirm-Success
+          ./vox-debug.exe --check-content; Confirm-Success
+          ./vox-launcher.exe --smoke-test | Out-Host; Confirm-Success
+          ./vox-mod-studio.exe --export-vmod mod-sources/core exportado.vmod | Out-Host; Confirm-Success
+          ./vox-mod.exe mod-sources/core -o montado.vmod; Confirm-Success
+          ./vox-pack.exe montado.vmod -o montado.vpack --idmap-out montado.idmap.json; Confirm-Success
+
+      - name: Publicar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vox-windows-${{ matrix.profile }}
+          path: dist/*.zip
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+
+  package-linux:
+    name: Pacote Linux (${{ matrix.profile }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug, release]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Instalar Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      - name: Cache do Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: package-${{ matrix.profile }}
+          cache-on-failure: true
+
+      - name: Instalar dependências de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config build-essential libasound2-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev libwayland-dev \
+            libfontconfig1-dev libfreetype-dev libvulkan-dev libegl1 libgl1 clang lld
+
+      - name: Instalar slangc
+        run: |
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools/slang"
+          curl -fsSL --retry 3 -o "$tools/slang.tar.gz" "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-linux-x86_64.tar.gz"
+          tar -xzf "$tools/slang.tar.gz" -C "$tools/slang"
+          echo "$tools/slang/bin" >> "$GITHUB_PATH"
+
+      - name: Montar pacote
+        run: python3 tools/vox_cli package ${{ matrix.profile == 'release' && '--release' || '' }}
+
+      - name: Conferir o pacote fora do repositório
+        run: |
+          destination="$RUNNER_TEMP/conferencia"
+          mkdir -p "$destination"
+          tar -xzf dist/*.tar.gz -C "$destination"
+          cd "$destination"/vox-*
+          clean() { env -i HOME="$HOME" PATH=/usr/bin:/bin "$@"; }
+          clean ./vox --check-content
+          clean ./vox-debug --check-content
+          clean ./vox-launcher --smoke-test
+          clean ./vox-mod-studio --export-vmod mod-sources/core exportado.vmod
+          clean ./vox-mod mod-sources/core -o montado.vmod
+          clean ./vox-pack montado.vmod -o montado.vpack --idmap-out montado.idmap.json
+
+      - name: Publicar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vox-linux-${{ matrix.profile }}
+          path: dist/*.tar.gz
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
