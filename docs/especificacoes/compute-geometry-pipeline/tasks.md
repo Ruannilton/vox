@@ -7,7 +7,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-kbyist`
 - **Atualizado em**: 2027-01-02
-- **Próximo passo**: decisão do Ruan sobre a `ADR-GP1` e a placa mínima; depois, `GEO-01`
+- **Próximo passo**: `GEO-01`; a placa mínima só precisa ser decidida antes de `GEO-17`
 - **Bloqueios e achados**: só planejamento, feito pela leitura da `main` 0.1.290 (`8e014ce`); nada implementado ou medido. Não há task shader em uso, mas a seleção da placa o exige. Os `.spv` misturam mesh, compute e fragment. O desenho do terreno próximo põe todos os itens em uma dimensão (pico de 116 mil) sem consultar `maxMeshWorkGroupCount`. A água soma vértices só dentro do subgrupo. Falta uma placa sem mesh shader para o teste final.
 
 ## Regras de Execução

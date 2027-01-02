@@ -2,7 +2,7 @@
 id: ADR-GP1
 titulo: Montagem de geometria selecionável, com mesh shader ou compute
 tipo: decisao
-status: pendente
+status: aceita
 specs_afetadas: [compute-geometry-pipeline]
 ultima_atualizacao: 2027-01-02
 ---
@@ -50,7 +50,7 @@ Desde a ADR-B10 não há estágio task: frustum, oclusão B2, Hi-Z em duas fases
 
 ## Decisão
 
-Pendente do Ruan. Recomendação: Opção A para terreno, modelos e mobs; Opção B só para a água; Opção D só para formas de tamanho fixo (UI, partículas, proxies e subvoxels). `auto` prefere mesh shader.
+Opção A, escolhida pelo Ruan: a malha é montada a cada quadro no terreno, nos modelos e nos mobs. Opção B só para a água; Opção D só para formas de tamanho fixo (UI, partículas, proxies e subvoxels). `auto` prefere mesh shader. A Opção C fica para depois, no `BLK-132`.
 
 ## Consequências
 
@@ -62,3 +62,4 @@ Pendente do Ruan. Recomendação: Opção A para terreno, modelos e mobs; Opçã
 ## Histórico
 
 - 2027-01-02 — Decisão registrada como pendente.
+- 2027-01-02 — Opção A aceita pelo Ruan; Opção C enviada ao backlog (`BLK-132`).

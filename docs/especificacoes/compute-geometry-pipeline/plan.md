@@ -4,7 +4,7 @@
 
 Permitir que o jogo rode sem `VK_EXT_mesh_shader`, com a malha montada em compute, e que o jogador escolha o pipeline quando a placa suportar os dois. Jogo, engine e mods se comportam igual nos dois.
 
-Decisão de arquitetura: [ADR-GP1](../../decisoes/ADR-GP1-montagem-geometria-por-pipeline.md), pendente do Ruan. Nenhum código antes dela. Estudo completo, com fontes e alternativas: <https://claude.ai/artifact/3M8T2BhVU886ZfPAwQs6ob>.
+Decisão de arquitetura: [ADR-GP1](../../decisoes/ADR-GP1-montagem-geometria-por-pipeline.md) (malha montada a cada quadro). Estudo completo, com fontes e alternativas: <https://claude.ai/artifact/3M8T2BhVU886ZfPAwQs6ob>.
 
 ## 2. Escopo
 
@@ -16,7 +16,7 @@ Decisão de arquitetura: [ADR-GP1](../../decisoes/ADR-GP1-montagem-geometria-por
 ### Não escopo
 
 - Trocar de pipeline com o jogo aberto.
-- Malha persistente por chunk, Visibility Buffer (`BLK-49`) e rasterização por software.
+- Malha persistente por chunk (`BLK-132`), Visibility Buffer (`BLK-49`) e rasterização por software.
 - Aumentar os limites de geometria dos mods.
 - Mudar iluminação, geração de mundo ou formato `.vpack`.
 
