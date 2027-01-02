@@ -10,6 +10,7 @@ use crate::voxel_assets::VoxelAssets;
 use crate::voxel_mirror::{MirrorChunkPage, MirrorManager, MirrorPageState};
 use crate::voxel_multiblock::{MultiblockRegistry, prepare_large_areas};
 use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate, pack_voxel_edit};
+use crate::voxel_water_settlement::{GeneratedWater, SettledWaterTile};
 use crate::world_edits::WorldEditStore;
 
 const CAVE_LIFE_BUDGET_MS: f64 = 1.0;
@@ -57,6 +58,7 @@ pub(crate) struct CaveLife {
     is_natural_block: Vec<bool>,
     finished: HashMap<ChunkCoordinate, ChunkVersion>,
     scanned_state: Option<(u64, u64, ChunkCoordinate)>,
+    scanned_water: GeneratedWater,
 }
 
 impl ChunkSurroundings<'_> {
@@ -225,14 +227,17 @@ impl CaveLife {
             is_natural_block,
             finished: HashMap::new(),
             scanned_state: None,
+            scanned_water: GeneratedWater::default(),
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn update(
         &mut self,
         mirror: &MirrorManager,
         registry: &Mutex<MultiblockRegistry>,
         world_edits: &WorldEditStore,
+        generated_water: Option<&GeneratedWater>,
         camera_chunk: ChunkCoordinate,
         world_revision: u64,
         chunk_generation: impl Fn(ChunkCoordinate) -> Option<u32>,
@@ -242,7 +247,9 @@ impl CaveLife {
             world_revision,
             camera_chunk,
         );
-        if self.scanned_state == Some(state) {
+        let is_same_water =
+            generated_water.is_none_or(|water| water.is_same_as(&self.scanned_water));
+        if self.scanned_state == Some(state) && is_same_water {
             return Vec::new();
         }
         let _zone = vox_tracy::zone_span("cave_vegetation");
@@ -275,7 +282,9 @@ impl CaveLife {
             if start.elapsed().as_secs_f64() * 1000.0 >= CAVE_LIFE_BUDGET_MS {
                 return planned;
             }
-            let Some(edits) = self.plan_chunk(mirror, registry, world_edits, coordinate) else {
+            let Some(edits) =
+                self.plan_chunk(mirror, registry, world_edits, generated_water, coordinate)
+            else {
                 continue;
             };
             self.finished.insert(coordinate, version);
@@ -284,6 +293,7 @@ impl CaveLife {
             }
         }
         self.scanned_state = Some(state);
+        self.scanned_water = generated_water.cloned().unwrap_or_default();
         planned
     }
 
@@ -292,6 +302,7 @@ impl CaveLife {
         mirror: &MirrorManager,
         registry: &Mutex<MultiblockRegistry>,
         world_edits: &WorldEditStore,
+        generated_water: Option<&GeneratedWater>,
         coordinate: ChunkCoordinate,
     ) -> Option<Vec<u32>> {
         let first_y = coordinate[1] * CHUNK_SIZE;
@@ -302,12 +313,27 @@ impl CaveLife {
             return Some(Vec::new());
         }
         let surroundings = ChunkSurroundings::collect(mirror, coordinate)?;
+        let water_tile = match generated_water {
+            Some(water) => {
+                Some(water.region_tile(coordinate[0] * CHUNK_SIZE, coordinate[2] * CHUNK_SIZE)?)
+            }
+            None => None,
+        };
         let mut edits = Vec::new();
         let mut has_prepared_areas = false;
         for column in 0..COLUMNS_PER_CHUNK {
             let (local_x, local_z) = (column & 31, column >> 5);
             let surface = samples.at(local_x, local_z);
-            let covered = covered_cells(surface.height as i32 - CAVE_LIFE_MINIMUM_COVER, first_y);
+            let falling_water = water_tile.map_or(0, |tile| {
+                falling_water_cells(
+                    tile,
+                    coordinate[0] * CHUNK_SIZE + local_x as i32,
+                    coordinate[2] * CHUNK_SIZE + local_z as i32,
+                    first_y,
+                )
+            });
+            let covered = covered_cells(surface.height as i32 - CAVE_LIFE_MINIMUM_COVER, first_y)
+                & !falling_water;
             if covered == 0 {
                 continue;
             }
@@ -469,6 +495,18 @@ fn covered_cells(highest_covered: i32, first_y: i32) -> u32 {
     }
 }
 
+fn falling_water_cells(
+    water_tile: &SettledWaterTile,
+    world_x: i32,
+    world_z: i32,
+    first_y: i32,
+) -> u32 {
+    if water_tile.falling_water_depth(world_x, world_z) == 0.0 {
+        return 0;
+    }
+    !covered_cells(water_tile.column_at(world_x, world_z).terrain_top, first_y)
+}
+
 fn set_bits(mut mask: u32) -> impl Iterator<Item = i32> {
     std::iter::from_fn(move || {
         if mask == 0 {
@@ -492,8 +530,11 @@ fn gpu_voxel_index(local_x: i32, local_y: i32, local_z: i32) -> u32 {
 mod tests {
     use std::path::Path;
 
+    use bytemuck::Zeroable;
+
     use super::*;
     use crate::voxel_multiblock::MultiblockAssetsView;
+    use crate::voxel_river_falls::{RiverFall, RiverFallBlock};
 
     const SOLID_BLOCK_TOP: usize = 8;
     const LOAD_ORDERS: [[i32; 3]; 3] = [[1, 1, 1], [-1, 1, -1], [1, -1, 1]];
@@ -555,7 +596,9 @@ mod tests {
                     mirror.materialize_from_ring(coordinate, 1, slot, true, &hollow, &solid_table);
                     loop {
                         let results =
-                            life.update(&mirror, &registry, &world_edits, base, 0, |_| Some(1));
+                            life.update(&mirror, &registry, &world_edits, None, base, 0, |_| {
+                                Some(1)
+                            });
                         for (chunk, _, edits) in results {
                             for &edit in &edits {
                                 let voxel_index = edit & 0x7FFF;
@@ -625,6 +668,24 @@ mod tests {
         assert!(results[0].get(&base).is_some_and(|edits| !edits.is_empty()));
         assert_eq!(results[0], results[1]);
         assert_eq!(results[0], results[2]);
+    }
+
+    #[test]
+    fn cave_plants_stay_out_of_the_falling_water() {
+        let mut block = RiverFallBlock::zeroed();
+        block.world_x = 4;
+        block.world_z = 8;
+        block.film_mask = 1 << 6;
+        let fall = RiverFall {
+            block,
+            source_voxel: [0; 3],
+        };
+        let water = GeneratedWater::with_river_falls([0, 0], vec![fall]);
+        let tile = water.region_tile(0, 0).unwrap();
+        assert_eq!(falling_water_cells(tile, 6, 9, 0), !1);
+        assert_eq!(falling_water_cells(tile, 6, 9, 32), u32::MAX);
+        assert_eq!(falling_water_cells(tile, 6, 9, -32), 0);
+        assert_eq!(falling_water_cells(tile, 5, 9, 0), 0);
     }
 
     #[test]

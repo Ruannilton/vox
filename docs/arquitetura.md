@@ -379,6 +379,7 @@ A vegetação é um detalhe aplicado depois do terreno. A GPU marca, em paralelo
 - **Blocos independentes**: rios e lagos terminam em margem na divisa, então um bloco nunca depende do vizinho.
 - **GPU**: uma tabela circular de regiões aponta para os dados. A `voxel_worker` invalida a posição, espera a timeline gráfica e só então regrava.
 - **Simulação**: a thread de fluidos só mexe em regiões assentadas. Água parada longe do jogador devolve a página densa quando elas ficam escassas, e plantas colocadas em água parada só registram o sólido, sem ocupar página.
+- **Quedas entre patamares (`river-falls`)**: a trilha da água que transborda sai do mesmo cálculo da água assentada e viaja no mesmo retrato. Ela é desenho, não fluido, e cede a coluna à água simulada.
 
 ## Scripts WebAssembly em Mods (`wasm-mods`)
 - `.vmod` inclui `WasmModule = 9` (`scripts/*.wasm`) e `ScriptSource = 10` (`scripts/*.c`/`.rs`); `.vpack` v3 adiciona a seção `WasmModules = 27` (header `792 B`).

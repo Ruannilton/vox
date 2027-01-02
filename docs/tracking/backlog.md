@@ -30,6 +30,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-125 | **Margem do lago sem água ao chegar** | No PC, uns 18 s depois de chegar ao lago, a água da margem às vezes ainda não carregou e a borda fica em degraus de 32 blocos; visto ao conferir a BLK-89, causa não investigada |
+| BLK-129 | **Queda d'água depois de cavar a borda** | Ao cavar a soleira de um patamar, as laterais do corte ficam secas e um pedaço da cortina fica por cima da água nova. Para repetir: remover x -216 e -215, y 135 a 137, z -85 a -82, e olhar de (-215.5, 139.5, -91) para (-215.5, 135.8, -83) |
+| BLK-130 | **Musgo e hera crescem dentro da queda d'água** | O sistema `soil_succession` do `core` planta em pedra musgosa com o jogo aberto e não vê a água da queda, que é só desenho; visto perto de (503, 153, 872), causa deduzida do código |
 
 ### Otimização
 
@@ -86,7 +88,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-20 | **Gamepad e coalescência de `MouseMove` em gravações** | Reduzir volume de eventos gravados e adicionar suporte a controle |
 | BLK-21 | **Comandos de sensibilidade e velocidade** | `SetMouseSensitivity` e `SetMoveSpeed` configuráveis em runtime |
 | BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Instanciar corpos `rapier3d` dinâmicos e render para sub-estruturas desconectadas retornadas por `MultiblockRegistry::find_disconnected_bfs6` |
-| BLK-60 | **Queda d'água entre patamares de rio** | Desenhar a água caindo de um patamar para o outro nos rios em encosta |
 | BLK-115 | **Animais selvagens que se aproximam de quem anda devagar** | Parte que faltou da interação INT-12 do [core-living-world](../especificacoes/core-living-world/plan.md): hoje só os domésticos chegam perto |
 | BLK-117 | **Texturas do `core` de origem não confirmada** | Refazer as listadas em [texturas-do-core](../obsidian/texturas-do-core.md) antes de distribuir o jogo |
 | BLK-118 | **Subir por escadas de mão e cipós** | A engine não tem escalada; as casas na árvore usam degraus |
