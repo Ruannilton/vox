@@ -5,9 +5,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 ## Estado
 
 - **Responsável**: Claude
-- **Branch**: `claude/project-thread-5aojen` (Fase 2, PR 74)
+- **Branch**: `claude/project-thread-dvhl91` (Fase 3)
 - **Atualizado em**: 2027-01-02
-- **Próximo passo**: Fase 3, em thread e branch novas, a partir de `GEO-09`
+- **Próximo passo**: implementar `GEO-09` a `GEO-13` nesta branch; depois medir no PC contra o mesh shader
 - **Bloqueios e achados**:
   - Flag de teste `--compute-terrain indexed|unindexed`: só o terreno próximo opaco é montado em compute; o resto segue por mesh shader (`GeometryPipelineKind::ComputeTerrain`, a remover em `GEO-13`).
   - `BLK-134` encerrada: em 6 capturas intercaladas de cada lado, `DrawMeshP1` na edição ficou em 0,359 ms contra 0,375 ms do executável anterior à Fase 1. Esse mesmo executável varia de 0,299 a 0,375 ms entre séries; comparar só capturas da mesma série.
