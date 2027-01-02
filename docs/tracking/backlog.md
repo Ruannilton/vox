@@ -16,6 +16,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-49 | **Visibility Buffer na passagem primária** | Emitir VisID 64-bit (`R32G32_UINT`) para blocos opacos e resolver materiais em compute, justificado junto com `BLK-09`. Adiado em 2026-12-27: a passagem primária custa 0,30 de 4,02 ms de GPU; reavaliar acima de 1 ms, de 20% do quadro ou com normal mapping |
+| BLK-134 | **Terreno próximo 0,04 ms mais lento durante edições** | Achado na fase 1 do `compute-geometry-pipeline`: no trecho de edição do replay padrão, `DrawMeshP1` passou de cerca de 0,33 para 0,37 ms (RTX 3050 Laptop, 11 capturas de cada lado); o quadro inteiro não mudou. Some com os mesh shaders anteriores a `lib/geometry_vertices.slang`, e trocar só `lod.slang` não basta. Próximo passo: trocar só `build_brick_mesh` e depois só `build_heavy_meshlet`. Resolver antes de comparar os pipelines em `GEO-08` |
 
 ### Feature
 
@@ -34,7 +35,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-125 | **Margem do lago sem água ao chegar** | No PC, uns 18 s depois de chegar ao lago, a água da margem às vezes ainda não carregou e a borda fica em degraus de 32 blocos; visto ao conferir a BLK-89, causa não investigada |
 | BLK-129 | **Queda d'água depois de cavar a borda** | Ao cavar a soleira de um patamar, as laterais do corte ficam secas e um pedaço da cortina fica por cima da água nova. Para repetir: remover x -216 e -215, y 135 a 137, z -85 a -82, e olhar de (-215.5, 139.5, -91) para (-215.5, 135.8, -83) |
 | BLK-130 | **Musgo e hera crescem dentro da queda d'água** | O sistema `soil_succession` do `core` planta em pedra musgosa com o jogo aberto e não vê a água da queda, que é só desenho; visto perto de (503, 153, 872), causa deduzida do código |
-| BLK-131 | **Scripts Rust no Mod Studio fora do repositório** | O Studio localiza `vox-mod-sdk` pelo caminho de compilação (`env!("CARGO_MANIFEST_DIR")` em `tools/vox-mod-studio/src/wasm_compiler.rs`); no pacote binário, levar os crates do SDK e resolvê-los ao lado do executável |
+| BLK-133 | **Scripts Rust no Mod Studio fora do repositório** | O Studio localiza `vox-mod-sdk` pelo caminho de compilação (`env!("CARGO_MANIFEST_DIR")` em `tools/vox-mod-studio/src/wasm_compiler.rs`); no pacote binário, levar os crates do SDK e resolvê-los ao lado do executável |
 
 ### Otimização
 

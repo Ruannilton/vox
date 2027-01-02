@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-jz1pp9` (PR 71, Fase 1)
 - **Atualizado em**: 2027-01-02
-- **Próximo passo**: no PC, comparar imagem, tempo de GPU e VUIDs da Fase 1 com a `main`; depois `GEO-06`. A placa mínima só precisa ser decidida antes de `GEO-17`
-- **Bloqueios e achados**: Fase 1 implementada; nada medido ainda. Com várias entradas de mesh no mesmo `.spv` o `spirv-val` falha, por isso cada entrada tem módulo próprio (`<entrada>.mesh.spv`). A seleção aceita Vulkan 1.3 com aviso e só avisa quando `maxMeshWorkGroupCount[0]` fica abaixo de 116 mil itens; dividir o despacho continua pendente. `GeometryPipeline` (`geometry_pipeline/`) declara a montagem no grafo antes do passe de desenho; formas de tamanho fixo ainda não passam por `declare_assembly`. A água soma vértices só dentro do subgrupo. Falta uma placa sem mesh shader para o teste final.
+- **Próximo passo**: `GEO-06`, em branch nova; a placa mínima só precisa ser decidida antes de `GEO-17`
+- **Bloqueios e achados**: Fase 1 concluída. RTX 3050 Laptop, replay padrão, 6 capturas por lado: GPU do quadro +0,4%, CPU +0,3%, 0 VUIDs, `untracked_frees=0`, sem diferença visível em 7 vistas (o único mob fotografado foi uma abelha). `DrawMeshP1` ficou 0,04 ms mais lento durante edições, por causa dos shaders (`BLK-134`). Com várias entradas de mesh no mesmo `.spv` o `spirv-val` falha, por isso cada entrada tem módulo próprio (`<entrada>.mesh.spv`). A seleção aceita Vulkan 1.3 com aviso e só avisa quando `maxMeshWorkGroupCount[0]` fica abaixo de 116 mil itens; dividir o despacho continua pendente. `GeometryPipeline` (`geometry_pipeline/`) declara a montagem no grafo antes do passe de desenho; formas de tamanho fixo ainda não passam por `declare_assembly`. A água soma vértices só dentro do subgrupo. Falta uma placa sem mesh shader para o teste final.
 
 ## Regras de Execução
 
@@ -20,27 +20,27 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Separação
 
-- [ ] **GEO-01 — Consultar as capacidades da placa**
+- [x] **GEO-01 — Consultar as capacidades da placa**
   - **Depende de**: `ADR-GP1` aceita
   - **Escopo**: `vulkan/context.rs`: `DeviceCapabilities`; deixar de exigir task shader; conferir versão, endereços de buffer, push descriptors, limites de grupos e estágios e tamanho de subgrupo; registrar no log.
   - **Validação**: testes de seleção com capacidades simuladas no CI.
 
-- [ ] **GEO-02 — Separar os módulos SPIR-V por pipeline**
+- [x] **GEO-02 — Separar os módulos SPIR-V por pipeline**
   - **Depende de**: —
   - **Escopo**: shaders com entrada `mesh` e `tools/vox_cli/shaders.py`: compute, fragment e vertex em módulos sem a capability de mesh.
   - **Validação**: `spirv-val --target-env vulkan1.4` e verificação por reflexão no CI.
 
-- [ ] **GEO-03 — Tornar neutra a leitura de geometria no frame graph**
+- [x] **GEO-03 — Tornar neutra a leitura de geometria no frame graph**
   - **Depende de**: —
   - **Escopo**: `ResourceUsage::GeometryRead`; remover `TASK_SHADER_EXT`; trocar as menções fixas a `MESH_EXT` em layouts, push constants, barreiras e semáforos.
   - **Validação**: testes do `vox-framegraph` com os dois pipelines.
 
-- [ ] **GEO-04 — Mover o pipeline atual para a interface**
+- [x] **GEO-04 — Mover o pipeline atual para a interface**
   - **Depende de**: `GEO-02`, `GEO-03`
   - **Escopo**: `render_graph_bridge/` e `voxel_gpu_pipelines.rs`: `GeometryPipeline` com a implementação por mesh shader.
   - **Validação**: CI; no PC, mesma imagem e tempo dentro de 2%.
 
-- [ ] **GEO-05 — Compartilhar as fórmulas de vértice**
+- [x] **GEO-05 — Compartilhar as fórmulas de vértice**
   - **Depende de**: `GEO-02`
   - **Escopo**: `lib/`: vértice de face, de template, de região distante e de meshlet, usados pelos mesh shaders atuais.
   - **Validação**: shaders no CI; no PC, mesma captura de `GEO-04`.
