@@ -5,10 +5,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 ## Estado
 
 - **Responsável**: Claude
-- **Branch**: `claude/project-thread-kbyist`
+- **Branch**: `claude/project-thread-jz1pp9` (PR 71, Fase 1)
 - **Atualizado em**: 2027-01-02
-- **Próximo passo**: `GEO-01`; a placa mínima só precisa ser decidida antes de `GEO-17`
-- **Bloqueios e achados**: só planejamento, feito pela leitura da `main` 0.1.290 (`8e014ce`); nada implementado ou medido. Não há task shader em uso, mas a seleção da placa o exige. Os `.spv` misturam mesh, compute e fragment. O desenho do terreno próximo põe todos os itens em uma dimensão (pico de 116 mil) sem consultar `maxMeshWorkGroupCount`. A água soma vértices só dentro do subgrupo. Falta uma placa sem mesh shader para o teste final.
+- **Próximo passo**: no PC, comparar imagem, tempo de GPU e VUIDs da Fase 1 com a `main`; depois `GEO-06`. A placa mínima só precisa ser decidida antes de `GEO-17`
+- **Bloqueios e achados**: Fase 1 implementada; nada medido ainda. Com várias entradas de mesh no mesmo `.spv` o `spirv-val` falha, por isso cada entrada tem módulo próprio (`<entrada>.mesh.spv`). A seleção aceita Vulkan 1.3 com aviso e só avisa quando `maxMeshWorkGroupCount[0]` fica abaixo de 116 mil itens; dividir o despacho continua pendente. `GeometryPipeline` (`geometry_pipeline/`) declara a montagem no grafo antes do passe de desenho; formas de tamanho fixo ainda não passam por `declare_assembly`. A água soma vértices só dentro do subgrupo. Falta uma placa sem mesh shader para o teste final.
 
 ## Regras de Execução
 
