@@ -4861,7 +4861,7 @@ where
             let _ = graph.read(
                 draw_subvoxels_translucent,
                 depth_for_subvoxel,
-                ResourceUsage::FragmentRead,
+                ResourceUsage::DepthSampledRead,
             );
             subvoxel_geometry.read_by(graph, draw_subvoxels_translucent);
         }
