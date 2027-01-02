@@ -184,7 +184,7 @@ impl DeviceCapabilities {
             ));
         }
         let (limit_name, group_limit) = match kind {
-            GeometryPipelineKind::MeshShader | GeometryPipelineKind::ComputeTerrain => (
+            GeometryPipelineKind::MeshShader => (
                 "maxMeshWorkGroupCount",
                 self.limits
                     .max_mesh_work_group_count
@@ -332,7 +332,7 @@ impl DeviceCapabilities {
 
 pub(crate) fn required_device_extensions(kind: GeometryPipelineKind) -> &'static [&'static CStr] {
     match kind {
-        GeometryPipelineKind::MeshShader | GeometryPipelineKind::ComputeTerrain => {
+        GeometryPipelineKind::MeshShader => {
             &MESH_SHADER_DEVICE_EXTENSIONS
         }
         GeometryPipelineKind::ComputeExpansion => &COMMON_DEVICE_EXTENSIONS,

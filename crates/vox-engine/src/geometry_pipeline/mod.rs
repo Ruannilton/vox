@@ -1,24 +1,33 @@
-mod compute_terrain;
+mod compute_expansion;
 mod mesh_shader;
 
 use std::ffi::CStr;
 use std::path::Path;
 
 use ash::vk;
-use vox_framegraph::{FrameGraph, GeometryPipelineKind, PassHandle, ResourceHandle, ResourceUsage};
+use vox_framegraph::{
+    FrameGraph, GeometryPipelineKind, PassHandle, ResourceHandle, ResourceUsage, buffer_address,
+};
 
 use crate::voxel_gpu_pipelines::{
     RT_ALBEDO_ROUGHNESS_FORMAT, RT_GUIDE_NORMAL_BLOCK_FORMAT, RT_OIT_ACCUM_FORMAT,
     RT_OIT_REVEAL_FORMAT, create_graphics_pipeline,
 };
+use crate::voxel_queue_usage::DrawQueue;
 use crate::vulkan::GpuContext;
 
-pub(crate) use compute_terrain::ComputeTerrainGeometry;
+pub(crate) use compute_expansion::ComputeExpansionGeometry;
 pub(crate) use mesh_shader::MeshShaderGeometry;
 
-pub(crate) type AssemblyRecorder = Box<dyn Fn(&ash::Device, vk::CommandBuffer, AssemblyDispatch)>;
+pub(crate) type AssemblyBinder = Box<dyn Fn(&ash::Device, vk::CommandBuffer, vk::DeviceAddress)>;
+pub(crate) type UsageRecorder =
+    Box<dyn Fn(&ash::Device, vk::CommandBuffer, &[(DrawQueue, vk::Buffer)])>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+const PHASE_CONSTANT: u32 = 0;
+const SUBVOXEL_MODE_CONSTANT: u32 = 0;
+const TRANSLUCENT_CONSTANT: u32 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum GeometryFamily {
     Terrain,
     DistantTerrain,
@@ -41,66 +50,60 @@ pub(crate) enum GeometryTarget {
     TranslucentWithoutDepth,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum GeometryVariant {
+    FirstPhase,
+    SecondPhase,
+    Translucent,
+    SubvoxelOutside,
+    SubvoxelInside,
+    SubvoxelTranslucent,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum GeometryDraw {
     Groups(u32),
     Indirect {
         buffer: vk::Buffer,
-        offset: vk::DeviceSize,
+        groups_offset: vk::DeviceSize,
+        vertices_offset: vk::DeviceSize,
     },
     Expanded {
         buffer: vk::Buffer,
         address: vk::DeviceAddress,
-        phase: GeometryPhase,
+        variant: GeometryVariant,
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GeometryPhase {
-    First,
-    Second,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TerrainFaceDraw {
-    Indexed,
-    Unindexed,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum AssemblyGroups {
-    Direct(u32),
-    Indirect {
-        buffer: vk::Buffer,
-        offset: vk::DeviceSize,
-    },
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct AssemblyDispatch {
-    pub(crate) pipeline: vk::Pipeline,
-    pub(crate) address: vk::DeviceAddress,
-    pub(crate) groups: AssemblyGroups,
-}
-
-pub(crate) struct PhasedAssembly {
+pub(crate) struct GeometryExpansion {
     pub(crate) family: GeometryFamily,
-    pub(crate) phase: GeometryPhase,
+    pub(crate) variant: GeometryVariant,
     pub(crate) sources: GeometrySources,
-    pub(crate) world: Vec<ResourceHandle>,
+    pub(crate) bind: AssemblyBinder,
+}
+
+pub(crate) struct GeometryAssembly {
+    pub(crate) pass_name: &'static str,
     pub(crate) telemetry_tag: u32,
-    pub(crate) record: AssemblyRecorder,
+    pub(crate) expansions: Vec<GeometryExpansion>,
+    pub(crate) world: Vec<ResourceHandle>,
+    pub(crate) record_usage: Option<UsageRecorder>,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct GeometryPipelineDescription<'a> {
     pub(crate) family: GeometryFamily,
-    pub(crate) specialization: &'a [(u32, u32)],
+    pub(crate) variant: GeometryVariant,
     pub(crate) fragment_module: vk::ShaderModule,
     pub(crate) fragment_entry: &'a CStr,
     pub(crate) layout: vk::PipelineLayout,
     pub(crate) target: GeometryTarget,
     pub(crate) cull_mode: vk::CullModeFlags,
+}
+
+struct SpecializationConstants {
+    map_entries: Vec<vk::SpecializationMapEntry>,
+    values: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -122,17 +125,14 @@ pub(crate) trait GeometryPipeline: Send + Sync {
 
     fn declare_assembly(
         &self,
-        graph: &mut FrameGraph,
-        family: GeometryFamily,
-        sources: GeometrySources,
-    ) -> GeometrySources;
-
-    fn declare_phased_assembly(
-        &self,
-        graph: &mut FrameGraph,
-        assembly: PhasedAssembly,
-    ) -> GeometrySources {
-        self.declare_assembly(graph, assembly.family, assembly.sources)
+        _graph: &mut FrameGraph,
+        assembly: GeometryAssembly,
+    ) -> Vec<GeometrySources> {
+        assembly
+            .expansions
+            .into_iter()
+            .map(|expansion| expansion.sources)
+            .collect()
     }
 
     fn destroy(&self, _gpu: &GpuContext) {}
@@ -145,13 +145,58 @@ pub(crate) trait GeometryPipeline: Send + Sync {
     );
 }
 
-impl TerrainFaceDraw {
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "indexed" => Some(Self::Indexed),
-            "unindexed" => Some(Self::Unindexed),
-            _ => None,
+#[cfg(test)]
+impl GeometryFamily {
+    pub(crate) const ALL: [Self; 12] = [
+        Self::Terrain,
+        Self::DistantTerrain,
+        Self::HeavyMeshlets,
+        Self::MobMeshlets,
+        Self::MobProxies,
+        Self::Subvoxels,
+        Self::FluidSurface,
+        Self::FluidMacro,
+        Self::DistantFluid,
+        Self::RiverFalls,
+        Self::FluidDroplets,
+        Self::Particles,
+    ];
+}
+
+impl GeometryVariant {
+    fn specialization(self) -> &'static [(u32, u32)] {
+        match self {
+            Self::FirstPhase => &[],
+            Self::SecondPhase => &[(PHASE_CONSTANT, 1)],
+            Self::Translucent => &[(TRANSLUCENT_CONSTANT, 1)],
+            Self::SubvoxelOutside => &[(SUBVOXEL_MODE_CONSTANT, 0)],
+            Self::SubvoxelInside => &[(SUBVOXEL_MODE_CONSTANT, 1)],
+            Self::SubvoxelTranslucent => &[(SUBVOXEL_MODE_CONSTANT, 2)],
         }
+    }
+}
+
+impl SpecializationConstants {
+    fn new(constants: &[(u32, u32)]) -> Self {
+        Self {
+            map_entries: constants
+                .iter()
+                .enumerate()
+                .map(|(index, (constant_id, _))| {
+                    vk::SpecializationMapEntry::default()
+                        .constant_id(*constant_id)
+                        .offset((index * size_of::<u32>()) as u32)
+                        .size(size_of::<u32>())
+                })
+                .collect(),
+            values: constants.iter().map(|(_, value)| *value).collect(),
+        }
+    }
+
+    fn info(&self) -> vk::SpecializationInfo<'_> {
+        vk::SpecializationInfo::default()
+            .map_entries(&self.map_entries)
+            .data(bytemuck::cast_slice(&self.values))
     }
 }
 
@@ -164,6 +209,21 @@ impl GeometrySources {
             let _ = graph.read(draw_pass, handle, ResourceUsage::GeometryRead);
         }
     }
+
+    pub(crate) fn draw(
+        &self,
+        device: &ash::Device,
+        graph: &FrameGraph,
+        variant: GeometryVariant,
+        direct: GeometryDraw,
+    ) -> GeometryDraw {
+        self.expanded
+            .map_or(direct, |handle| GeometryDraw::Expanded {
+                buffer: graph.vk_buffer(handle),
+                address: buffer_address(device, graph, handle),
+                variant,
+            })
+    }
 }
 
 fn create_geometry_pipeline(
@@ -171,30 +231,9 @@ fn create_geometry_pipeline(
     description: &GeometryPipelineDescription,
     geometry_stage: vk::PipelineShaderStageCreateInfo,
 ) -> ash::prelude::VkResult<vk::Pipeline> {
-    let map_entries: Vec<vk::SpecializationMapEntry> = description
-        .specialization
-        .iter()
-        .enumerate()
-        .map(|(index, (constant_id, _))| {
-            vk::SpecializationMapEntry::default()
-                .constant_id(*constant_id)
-                .offset((index * size_of::<u32>()) as u32)
-                .size(size_of::<u32>())
-        })
-        .collect();
-    let values: Vec<u32> = description
-        .specialization
-        .iter()
-        .map(|(_, value)| *value)
-        .collect();
-    let specialization = vk::SpecializationInfo::default()
-        .map_entries(&map_entries)
-        .data(bytemuck::cast_slice(&values));
-    let geometry_stage = if description.specialization.is_empty() {
-        geometry_stage
-    } else {
-        geometry_stage.specialization_info(&specialization)
-    };
+    let constants = SpecializationConstants::new(description.variant.specialization());
+    let specialization = constants.info();
+    let geometry_stage = geometry_stage.specialization_info(&specialization);
     let stages = [
         geometry_stage,
         vk::PipelineShaderStageCreateInfo::default()

@@ -1,5 +1,8 @@
 mod commands;
+mod geometry;
+
 use commands::*;
+use geometry::*;
 
 use std::mem::size_of;
 
@@ -7,15 +10,15 @@ use ash::vk;
 use glam::Mat4;
 use tracing::{error, info};
 use vox_framegraph::{
-    BufferDesc, CompileError, ExecutorHooks, FrameGraph, ImageDesc, QueueType, ResourceHandle,
-    ResourceUsage, TransientResourcePool, buffer_address, push_descriptors,
+    BufferDesc, CompileError, ExecutorHooks, FrameGraph, ImageDesc, PassHandle, QueueType,
+    ResourceHandle, ResourceUsage, TransientResourcePool, buffer_address, push_descriptors,
 };
 
 use crate::atmosphere::AtmosphereFrame;
 use crate::config::{Config, GiQuality};
 use crate::geometry_pipeline::{
-    AssemblyDispatch, AssemblyGroups, GeometryDraw, GeometryFamily, GeometryPhase,
-    GeometrySources, PhasedAssembly,
+    AssemblyBinder, GeometryAssembly, GeometryDraw, GeometryExpansion, GeometryFamily,
+    GeometryPipeline, GeometrySources, GeometryVariant, UsageRecorder,
 };
 use crate::voxel_engine::WorldSnapshotMeta;
 use crate::voxel_entity_light::VoxelEntityLight;
@@ -47,6 +50,7 @@ use crate::voxel_types::{
     FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_RADIANCE,
     FRAME_PUSH_BINDING_RT_GLOBALS, GiReservoir, HIZ_P2_INDIRECT_X_WORD, HIZ_REJECTED_STATE_WORDS,
     HiZGlobals, LIGHT_ID_TABLE_CAPACITY, LIGHT_STATE_WORDS_PER_FRAME, MAX_EDIT_JOBS_PER_FLUSH,
+    PARTICLE_DRAW_WORD, FLUID_DROPLET_DRAW_WORD, SUBVOXEL_DRAW_WORD,
     RtGlobals, SC_ACTIVE_DISPATCH_OFFSET, SC_COUNTERS_BYTES, SC_HIT_DISPATCH_OFFSET,
     SC_RAY_DISPATCH_OFFSET, SC_SHADOW_DISPATCH_OFFSET, SURFACE_CACHE_TILE_CAPACITY,
     VoxelPushConstants, WF_COUNTERS_BYTES, WF_HIT_DISPATCH_OFFSET, WF_RAY_DISPATCH_OFFSET,
@@ -58,6 +62,8 @@ use crate::vulkan::{GpuContext, GpuImage, submit_one_time_graphics};
 const HIZ_REJECTED_INDIRECT_X_WORD: usize = 1;
 const FLUID_MACRO_FINE_GRID_SIDE: u32 = 13;
 const FLUID_MACRO_GROUPS_PER_CHUNK: u32 = 16;
+const FLUID_MACRO_FINE_GROUPS: u32 =
+    FLUID_MACRO_FINE_GRID_SIDE * FLUID_MACRO_FINE_GRID_SIDE * FLUID_MACRO_GROUPS_PER_CHUNK;
 
 pub const TELEMETRY_TAG_NONE: u32 = 0;
 pub const TELEMETRY_TAG_APPLY_EDITS: u32 = 1;
@@ -119,6 +125,9 @@ pub const TELEMETRY_TAG_DRAW_PARTICLES: u32 = 57;
 pub const TELEMETRY_TAG_SUN_SHADOW_TRACE: u32 = 58;
 pub const TELEMETRY_TAG_EXPAND_GEOMETRY_P1: u32 = 59;
 pub const TELEMETRY_TAG_EXPAND_GEOMETRY_P2: u32 = 60;
+pub const TELEMETRY_TAG_EXPAND_MOBS: u32 = 61;
+pub const TELEMETRY_TAG_EXPAND_TRANSLUCENT: u32 = 62;
+pub const TELEMETRY_TAG_EXPAND_FLUID: u32 = 63;
 
 const CLOUD_LAYER_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 const CLOUD_GROUP_SIZE: u32 = 8;
@@ -505,6 +514,7 @@ where
         edit_job_offset: frame_slot * (MAX_EDIT_JOBS_PER_FLUSH as u32),
         visible_chunk_capacity: input.config.visible_capacity,
         stamp_job_count: 0,
+        geometry_address: 0,
     };
     let coarse_push_constants = VoxelPushConstants {
         view_projection_matrix: input.view_projection.to_cols_array_2d(),
@@ -514,6 +524,7 @@ where
         edit_job_offset: frame_slot * input.config.coarse_work_queue_slot_words,
         visible_chunk_capacity: input.config.coarse_visible_capacity,
         stamp_job_count: 0,
+        geometry_address: 0,
     };
 
     let state_offset = (frame_slot as u64)
@@ -1085,6 +1096,15 @@ where
     let gpu_ptr = input.gpu as *const GpuContext as usize;
     let voxel_gpu_ptr = input.voxel_gpu as *const VoxelGpu as usize;
     let hiz_ptr = &*input.voxel_hiz as *const VoxelHiZ as usize;
+    let assembly_context = AssemblyContext {
+        gpu: gpu_ptr,
+        voxel_gpu: voxel_gpu_ptr,
+        voxel_hiz: hiz_ptr,
+        dynamic_offsets,
+        rt_globals_offset,
+        hiz_globals_offset,
+        frame_slot,
+    };
     let entity_light_ptr = &*input.entity_light as *const VoxelEntityLight as usize;
     let rt_ptr = &*input.voxel_rt as *const VoxelRt as usize;
     let targets_ptr = input.render_targets as *const RenderTargets as usize;
@@ -1495,63 +1515,32 @@ where
                 float32: [0.0, 0.0, 0.0, 0.0],
             },
         };
-        let mut first_phase_geometry = Vec::with_capacity(3);
-        if visible_count > 0 {
-            first_phase_geometry.push(geometry.declare_phased_assembly(
-                graph,
-                PhasedAssembly {
-                    family: GeometryFamily::Terrain,
-                    phase: GeometryPhase::First,
-                    sources: GeometrySources {
-                        storage: vec![work_queue],
-                        indirect: vec![work_queue],
-                        expanded: None,
-                    },
-                    world: vec![occupancy_pool, material_plane_pool, chunk_headers],
-                    telemetry_tag: TELEMETRY_TAG_EXPAND_GEOMETRY_P1,
-                    record: Box::new(move |device, cmd, dispatch| {
-                        let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
-                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                        let hiz = unsafe { &*(hiz_ptr as *const VoxelHiZ) };
-                        record_geometry_assembly(
-                            device,
-                            cmd,
-                            gpu,
-                            voxel_gpu,
-                            hiz,
-                            dynamic_offsets,
-                            hiz_globals_offset,
-                            &push_constants,
-                            dispatch,
-                        );
-                    }),
-                },
-            ));
-            first_phase_geometry.push(geometry.declare_assembly(
-                graph,
-                GeometryFamily::HeavyMeshlets,
-                GeometrySources {
-                    storage: vec![heavy_queue_state, heavy_queue_items],
-                    indirect: vec![heavy_queue_state],
-                    expanded: None,
-                },
-            ));
-        }
-        if coarse_visible_count > 0 {
-            first_phase_geometry.push(geometry.declare_assembly(
-                graph,
-                GeometryFamily::DistantTerrain,
-                GeometrySources {
-                    storage: vec![coarse_work_queue],
-                    indirect: vec![coarse_work_queue],
-                    expanded: None,
-                },
-            ));
-        }
-        let mut terrain_faces = first_phase_geometry
-            .iter()
-            .find_map(|sources| sources.expanded);
-        let first_phase_faces = terrain_faces;
+        let first_phase_geometry = OpaqueSources::declare(
+            geometry,
+            graph,
+            OpaqueRequest {
+                variant: GeometryVariant::FirstPhase,
+                pass_name: "expand_geometry_p1",
+                telemetry_tag: TELEMETRY_TAG_EXPAND_GEOMETRY_P1,
+                terrain: (visible_count > 0)
+                    .then(|| (vec![work_queue], work_queue)),
+                heavy: (visible_count > 0).then(|| {
+                    (
+                        vec![heavy_queue_state, heavy_queue_items],
+                        heavy_queue_state,
+                    )
+                }),
+                coarse: (coarse_visible_count > 0)
+                    .then(|| (vec![coarse_work_queue], coarse_work_queue)),
+                previous: None,
+                world: vec![occupancy_pool, material_plane_pool, chunk_headers],
+                push_constants,
+                coarse_push_constants,
+                context: assembly_context,
+                records_usage: !occlusion_hiz,
+            },
+        );
+        let first_phase_sources = first_phase_geometry.clone();
         let draw_mesh_p1 = graph.add_graphics_pass(
             "draw_mesh_p1",
             extent,
@@ -1570,13 +1559,16 @@ where
                     hiz_globals_offset,
                     &push_constants,
                     &coarse_push_constants,
-                    visible_count,
-                    coarse_visible_count,
-                    state_offset,
-                    heavy_state_offset,
-                    coarse_state_offset,
-                    (WORK_QUEUE_INDIRECT_X_WORD * 4) as vk::DeviceSize,
-                    expanded_draw(device, fg, first_phase_faces, GeometryPhase::First),
+                    first_phase_sources.draws(
+                        device,
+                        fg,
+                        GeometryVariant::FirstPhase,
+                        opaque_queue_draws(
+                            voxel_gpu,
+                            [state_offset, heavy_state_offset, coarse_state_offset],
+                            WORK_QUEUE_INDIRECT_X_WORD,
+                        ),
+                    ),
                     voxel_gpu.mesh_pipeline,
                     voxel_gpu.heavy_mesh_pipeline,
                     voxel_gpu.coarse_mesh_pipeline,
@@ -1626,9 +1618,7 @@ where
             ResourceUsage::GeometryRead,
         );
         let _ = graph.read(draw_mesh_p1, chunk_headers, ResourceUsage::GeometryRead);
-        for sources in &first_phase_geometry {
-            sources.read_by(graph, draw_mesh_p1);
-        }
+        first_phase_geometry.read_by(graph, draw_mesh_p1);
 
         if occlusion_hiz {
             let hiz_build_p1 = graph.add_pass(
@@ -2017,63 +2007,32 @@ where
                 );
             }
 
-            let mut second_phase_geometry = Vec::with_capacity(3);
-            if visible_count > 0 {
-                second_phase_geometry.push(geometry.declare_phased_assembly(
-                    graph,
-                    PhasedAssembly {
-                        family: GeometryFamily::Terrain,
-                        phase: GeometryPhase::Second,
-                        sources: GeometrySources {
-                            storage: vec![work_queue, rejected_full_bricks],
-                            indirect: vec![work_queue],
-                            expanded: terrain_faces,
-                        },
-                        world: vec![occupancy_pool, material_plane_pool, chunk_headers],
-                        telemetry_tag: TELEMETRY_TAG_EXPAND_GEOMETRY_P2,
-                        record: Box::new(move |device, cmd, dispatch| {
-                            let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
-                            let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                            let hiz = unsafe { &*(hiz_ptr as *const VoxelHiZ) };
-                            record_geometry_assembly(
-                                device,
-                                cmd,
-                                gpu,
-                                voxel_gpu,
-                                hiz,
-                                dynamic_offsets,
-                                hiz_globals_offset,
-                                &push_constants,
-                                dispatch,
-                            );
-                        }),
-                    },
-                ));
-                second_phase_geometry.push(geometry.declare_assembly(
-                    graph,
-                    GeometryFamily::HeavyMeshlets,
-                    GeometrySources {
-                        storage: vec![heavy_queue_state, heavy_queue_items, rejected_heavy_items],
-                        indirect: vec![heavy_queue_state],
-                        expanded: None,
-                    },
-                ));
-            }
-            if coarse_visible_count > 0 {
-                second_phase_geometry.push(geometry.declare_assembly(
-                    graph,
-                    GeometryFamily::DistantTerrain,
-                    GeometrySources {
-                        storage: vec![coarse_work_queue, rejected_coarse_regions],
-                        indirect: vec![coarse_work_queue],
-                        expanded: None,
-                    },
-                ));
-            }
-            terrain_faces = second_phase_geometry
-                .iter()
-                .find_map(|sources| sources.expanded);
-            let second_phase_faces = terrain_faces;
+            let second_phase_geometry = OpaqueSources::declare(
+                geometry,
+                graph,
+                OpaqueRequest {
+                    variant: GeometryVariant::SecondPhase,
+                    pass_name: "expand_geometry_p2",
+                    telemetry_tag: TELEMETRY_TAG_EXPAND_GEOMETRY_P2,
+                    terrain: (visible_count > 0)
+                        .then(|| (vec![work_queue, rejected_full_bricks], work_queue)),
+                    heavy: (visible_count > 0).then(|| {
+                        (
+                            vec![heavy_queue_state, heavy_queue_items, rejected_heavy_items],
+                            heavy_queue_state,
+                        )
+                    }),
+                    coarse: (coarse_visible_count > 0)
+                        .then(|| (vec![coarse_work_queue, rejected_coarse_regions], coarse_work_queue)),
+                    previous: Some(&first_phase_geometry),
+                    world: vec![occupancy_pool, material_plane_pool, chunk_headers],
+                    push_constants,
+                    coarse_push_constants,
+                    context: assembly_context,
+                    records_usage: true,
+                },
+            );
+            let second_phase_sources = second_phase_geometry.clone();
             let draw_mesh_p2 = graph.add_graphics_pass(
                 "draw_mesh_p2",
                 extent,
@@ -2092,13 +2051,16 @@ where
                         hiz_globals_offset,
                         &push_constants,
                         &coarse_push_constants,
-                        visible_count,
-                        coarse_visible_count,
-                        state_offset,
-                        heavy_state_offset,
-                        coarse_state_offset,
-                        (HIZ_P2_INDIRECT_X_WORD * 4) as vk::DeviceSize,
-                        expanded_draw(device, fg, second_phase_faces, GeometryPhase::Second),
+                        second_phase_sources.draws(
+                            device,
+                            fg,
+                            GeometryVariant::SecondPhase,
+                            opaque_queue_draws(
+                                voxel_gpu,
+                                [state_offset, heavy_state_offset, coarse_state_offset],
+                                HIZ_P2_INDIRECT_X_WORD,
+                            ),
+                        ),
                         voxel_gpu.mesh_p2_pipeline,
                         voxel_gpu.heavy_mesh_p2_pipeline,
                         voxel_gpu.coarse_mesh_p2_pipeline,
@@ -2146,9 +2108,7 @@ where
                 chunk_headers,
                 ResourceUsage::GeometryRead,
             );
-            for sources in &second_phase_geometry {
-                sources.read_by(graph, draw_mesh_p2);
-            }
+            second_phase_geometry.read_by(graph, draw_mesh_p2);
 
             let hiz_build_p2 = graph.add_pass(
                 "hiz_build_p2",
@@ -2175,15 +2135,9 @@ where
         let usage_readback = graph.add_pass(
             "queue_usage_readback",
             QueueType::Graphics,
-            Some(Box::new(move |device, cmd, fg| {
+            Some(Box::new(move |device, cmd, _fg| {
                 let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                 let sources = [
-                    (
-                        terrain_faces.is_some(),
-                        DrawQueue::TerrainFaces,
-                        terrain_faces.map_or(vk::Buffer::null(), |faces| fg.vk_buffer(faces)),
-                        0,
-                    ),
                     (
                         visible_count > 0,
                         DrawQueue::Full,
@@ -2224,9 +2178,6 @@ where
             for state in [work_queue, heavy_queue_state] {
                 let _ = graph.read(usage_readback, state, ResourceUsage::TransferSrc);
             }
-        }
-        if let Some(faces) = terrain_faces {
-            let _ = graph.read(usage_readback, faces, ResourceUsage::TransferSrc);
         }
         if coarse_visible_count > 0 {
             let _ = graph.read(
@@ -2333,6 +2284,7 @@ where
                     } + indirect_offset,
                     instance_count,
                     max_visible_items: crate::voxel_types::MAX_MOB_VISIBLE_MESHLETS as u32,
+                    geometry_address: 0,
                 };
                 let mob_visible_buf = graph.import_buffer(
                     "mob_visible_meshlets",
@@ -2398,19 +2350,33 @@ where
                     ResourceUsage::ComputeReadWrite,
                 );
 
-                let mob_geometry = geometry.declare_assembly(
-                    graph,
-                    GeometryFamily::MobMeshlets,
-                    GeometrySources {
-                        storage: vec![mob_visible_buf],
-                        indirect: vec![mob_indirect_buf],
-                        expanded: None,
-                    },
-                );
+                let mob_geometry = geometry
+                    .declare_assembly(
+                        graph,
+                        GeometryAssembly {
+                            pass_name: "expand_mobs",
+                            telemetry_tag: TELEMETRY_TAG_EXPAND_MOBS,
+                            expansions: vec![GeometryExpansion {
+                                family: GeometryFamily::MobMeshlets,
+                                variant: GeometryVariant::FirstPhase,
+                                sources: GeometrySources {
+                                    storage: vec![mob_visible_buf, mob_indirect_buf],
+                                    indirect: vec![mob_indirect_buf],
+                                    expanded: None,
+                                },
+                                bind: assembly_context.bind_mobs(mob_push),
+                            }],
+                            world: Vec::new(),
+                            record_usage: Some(assembly_context.usage_recorder()),
+                        },
+                    )
+                    .pop()
+                    .unwrap_or_default();
+                let mob_sources = mob_geometry.clone();
                 let draw_mobs = graph.add_graphics_pass(
                     "draw_mobs",
                     extent,
-                    Some(Box::new(move |device, cmd, _fg| {
+                    Some(Box::new(move |device, cmd, fg| {
                         let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                         let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                         let viewports = [vk::Viewport::default()
@@ -2440,10 +2406,12 @@ where
                             gpu.geometry.record_draw(
                                 cmd,
                                 GeometryFamily::MobMeshlets,
-                                GeometryDraw::Indirect {
-                                    buffer: voxel_gpu.mob_indirect_draw.handle,
-                                    offset: indirect_offset,
-                                },
+                                mob_sources.draw(
+                                    device,
+                                    fg,
+                                    GeometryVariant::FirstPhase,
+                                    queue_draw(voxel_gpu.mob_indirect_draw.handle, indirect_offset),
+                                ),
                             );
                         }
                     })),
@@ -2844,15 +2812,11 @@ where
             );
             let _ = graph.write(subvoxel_hash_build, subvoxel_hash_buf, ResourceUsage::ComputeWrite);
 
-            let subvoxel_geometry = geometry.declare_assembly(
-                graph,
-                GeometryFamily::Subvoxels,
-                GeometrySources {
+            let subvoxel_geometry = GeometrySources {
                     storage: vec![subvoxel_indirect_buf, subvoxel_outside_buf, subvoxel_inside_buf],
                     indirect: vec![subvoxel_indirect_buf],
                     expanded: None,
-                },
-            );
+            };
             let draw_subvoxels_opaque = graph.add_graphics_pass(
                 "draw_subvoxels_opaque",
                 extent,
@@ -2915,7 +2879,8 @@ where
                             GeometryFamily::Subvoxels,
                             GeometryDraw::Indirect {
                                 buffer: voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
-                                offset: 0,
+                                groups_offset: 0,
+                                vertices_offset: subvoxel_draw_offset(0),
                             },
                         );
                         device.cmd_bind_pipeline(
@@ -2928,7 +2893,8 @@ where
                             GeometryFamily::Subvoxels,
                             GeometryDraw::Indirect {
                                 buffer: voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
-                                offset: 12,
+                                groups_offset: 12,
+                                vertices_offset: subvoxel_draw_offset(1),
                             },
                         );
                     }
@@ -4591,10 +4557,9 @@ where
 
         let fluid_voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
         let mut fluid_wq_resource = None;
-        let mut active_meso_slots = 0u32;
         let mut fluid_wq_offset = 0u64;
         if let Some(fluid_gpu) = fluid_voxel_gpu.fluid_gpu.as_ref() {
-            active_meso_slots = fluid_gpu.active_slot_count();
+            let active_meso_slots = fluid_gpu.active_slot_count();
             fluid_wq_offset = (frame_slot as u64) * fluid_gpu.work_queue_slot_bytes();
             if active_meso_slots > 0
                 && fluid_voxel_gpu.fluid_build_wq_pipeline != vk::Pipeline::null()
@@ -4636,33 +4601,45 @@ where
             }
         }
 
-        let mut translucent_geometry = Vec::with_capacity(2);
-        if visible_count > 0 {
-            translucent_geometry.push(geometry.declare_assembly(
-                graph,
-                GeometryFamily::Terrain,
-                GeometrySources {
-                    storage: vec![work_queue],
-                    indirect: vec![work_queue],
-                    expanded: None,
-                },
-            ));
-            translucent_geometry.push(geometry.declare_assembly(
-                graph,
-                GeometryFamily::HeavyMeshlets,
-                GeometrySources {
-                    storage: vec![heavy_queue_state, heavy_queue_items],
-                    indirect: vec![heavy_queue_state],
-                    expanded: None,
-                },
-            ));
-        }
+        let translucent_geometry = OpaqueSources::declare(
+            geometry,
+            graph,
+            OpaqueRequest {
+                variant: GeometryVariant::Translucent,
+                pass_name: "expand_translucent",
+                telemetry_tag: TELEMETRY_TAG_EXPAND_TRANSLUCENT,
+                terrain: (visible_count > 0).then(|| (vec![work_queue], work_queue)),
+                heavy: (visible_count > 0)
+                    .then(|| (vec![heavy_queue_state, heavy_queue_items], heavy_queue_state)),
+                coarse: None,
+                previous: None,
+                world: vec![occupancy_pool, material_plane_pool, chunk_headers],
+                push_constants,
+                coarse_push_constants,
+                context: assembly_context,
+                records_usage: true,
+            },
+        );
+        let translucent_sources = translucent_geometry.clone();
         let draw_translucent = graph.add_graphics_pass(
             "draw_translucent",
             extent,
-            Some(Box::new(move |device, cmd, _fg| {
+            Some(Box::new(move |device, cmd, fg| {
                 let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                 let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                let draws = translucent_sources.draws(
+                    device,
+                    fg,
+                    GeometryVariant::Translucent,
+                    opaque_queue_draws(
+                        voxel_gpu,
+                        [state_offset, heavy_state_offset, 0],
+                        WORK_QUEUE_INDIRECT_X_WORD,
+                    ),
+                );
+                let Some((terrain, heavy)) = draws.full else {
+                    return;
+                };
                 record_translucent_pass(
                     device,
                     cmd,
@@ -4672,9 +4649,8 @@ where
                     dynamic_offsets,
                     rt_globals_offset,
                     &push_constants,
-                    visible_count,
-                    state_offset,
-                    heavy_state_offset,
+                    terrain,
+                    heavy,
                 );
             })),
             false,
@@ -4742,9 +4718,7 @@ where
             chunk_headers,
             ResourceUsage::FragmentRead,
         );
-        for sources in &translucent_geometry {
-            sources.read_by(graph, draw_translucent);
-        }
+        translucent_geometry.read_by(graph, draw_translucent);
         if direct_grid_active
             && let (
                 Some(instances_handle),
@@ -4782,15 +4756,11 @@ where
             (subvoxel_indirect_buf_opt, subvoxel_translucent_buf_opt)
         {
             let depth_for_subvoxel = depth_buffer;
-            let subvoxel_geometry = geometry.declare_assembly(
-                graph,
-                GeometryFamily::Subvoxels,
-                GeometrySources {
+            let subvoxel_geometry = GeometrySources {
                     storage: vec![subvoxel_indirect_buf, subvoxel_translucent_buf],
                     indirect: vec![subvoxel_indirect_buf],
                     expanded: None,
-                },
-            );
+            };
             let draw_subvoxels_translucent = graph.add_graphics_pass(
                 "draw_subvoxels_translucent",
                 extent,
@@ -4863,7 +4833,8 @@ where
                             GeometryFamily::Subvoxels,
                             GeometryDraw::Indirect {
                                 buffer: voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
-                                offset: 24,
+                                groups_offset: 24,
+                                vertices_offset: subvoxel_draw_offset(2),
                             },
                         );
                     }
@@ -4890,7 +4861,7 @@ where
             let _ = graph.read(
                 draw_subvoxels_translucent,
                 depth_for_subvoxel,
-                ResourceUsage::FragmentRead,
+                ResourceUsage::DepthSampledRead,
             );
             subvoxel_geometry.read_by(graph, draw_subvoxels_translucent);
         }
@@ -4906,26 +4877,27 @@ where
                 vk::PipelineStageFlags2::ALL_COMMANDS,
             );
             let fluid_depth_handle = depth_buffer;
-            let surface_geometry = fluid_wq_resource.map(|fluid_queue| {
-                geometry.declare_assembly(
-                    graph,
-                    GeometryFamily::FluidSurface,
-                    GeometrySources {
-                        storage: vec![fluid_queue],
-                        indirect: vec![fluid_queue],
-                        expanded: None,
-                    },
-                )
-            });
-            let droplet_geometry = geometry.declare_assembly(
+            let macro_groups = macro_tile_count + FLUID_MACRO_FINE_GROUPS;
+            let river_fall_blocks = fluid_gpu.river_fall_block_count();
+            let fluid_geometry = FluidSources::declare(
+                geometry,
                 graph,
-                GeometryFamily::FluidDroplets,
-                GeometrySources {
+                FluidRequest {
+                    surface_queue: fluid_wq_resource,
+                    has_river_falls: river_fall_blocks > 0
+                        && fluid_voxel_gpu.fluid_river_fall_pipeline != vk::Pipeline::null(),
+                    world: vec![occupancy_pool, chunk_headers],
+                    push_constants,
+                    context: assembly_context,
+                },
+            );
+            let fluid_sources = fluid_geometry.clone();
+            let fluid_queue = fluid_gpu.fluid_work_queue.handle;
+            let droplet_geometry = GeometrySources {
                     storage: Vec::new(),
                     indirect: vec![micro_state],
                     expanded: None,
-                },
-            );
+            };
             let draw_fluid = graph.add_graphics_pass(
                 "draw_fluid",
                 extent,
@@ -4943,10 +4915,18 @@ where
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
-                        visible_count,
-                        macro_tile_count,
-                        active_meso_slots,
-                        fluid_wq_offset,
+                        fluid_sources.draws(
+                            device,
+                            fg,
+                            GeometryDraw::Groups(macro_groups),
+                            GeometryDraw::Groups(river_fall_blocks),
+                            queue_draw(
+                                fluid_queue,
+                                fluid_wq_offset
+                                    + (WORK_QUEUE_INDIRECT_X_WORD * size_of::<u32>())
+                                        as vk::DeviceSize,
+                            ),
+                        ),
                     );
                 })),
                 false,
@@ -4976,9 +4956,7 @@ where
                 vk::ClearValue::default(),
                 true,
             );
-            if let Some(sources) = &surface_geometry {
-                sources.read_by(graph, draw_fluid);
-            }
+            fluid_geometry.read_by(graph, draw_fluid);
             droplet_geometry.read_by(graph, draw_fluid);
             let _ = graph.read(draw_fluid, occupancy_pool, ResourceUsage::GeometryRead);
             let _ = graph.read(draw_fluid, chunk_headers, ResourceUsage::GeometryRead);
@@ -5051,15 +5029,11 @@ where
             );
 
             let particle_depth_handle = depth_buffer;
-            let particle_geometry = geometry.declare_assembly(
-                graph,
-                GeometryFamily::Particles,
-                GeometrySources {
+            let particle_geometry = GeometrySources {
                     storage: vec![particle_pool, visible_particles, particle_indirect],
                     indirect: vec![particle_indirect],
                     expanded: None,
-                },
-            );
+            };
             let draw_particles = graph.add_graphics_pass(
                 "draw_particles",
                 extent,

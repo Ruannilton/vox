@@ -6,19 +6,23 @@ use bytemuck::{Pod, Zeroable};
 use vox_config::ParticleMode;
 use vox_vpack::particles::{ParticleCatalog, ParticleEffect};
 
-use crate::geometry_pipeline::{GeometryFamily, GeometryPipelineDescription, GeometryTarget};
+use crate::geometry_pipeline::{
+    GeometryFamily, GeometryPipelineDescription, GeometryTarget, GeometryVariant,
+};
 use crate::particle_emitters::{PARTICLE_SPAWNS_PER_FRAME, ParticleSpawn};
 use crate::voxel_gpu_pipelines::{create_compute_pipeline, load_shader_module};
+use crate::voxel_types::PARTICLE_DRAW_WORD;
 use crate::vulkan::{GpuBuffer, GpuContext, upload_bytes_to_device_buffer_graphics};
 
-pub(crate) const PARTICLE_INDIRECT_BYTES: vk::DeviceSize = 16;
+pub(crate) const PARTICLE_INDIRECT_BYTES: vk::DeviceSize =
+    ((PARTICLE_DRAW_WORD + 4) * size_of::<u32>()) as vk::DeviceSize;
 const PARTICLE_BYTES: vk::DeviceSize = 32;
 const PARTICLES_PER_UPDATE_GROUP: u32 = 64;
 const AMBIENT_EMITTER_LIMIT: usize = 16;
 const LOW_CAPACITY: u32 = vox_config::PARTICLE_CAPACITY / 4;
 const FRAME_GLOBALS_BYTES: vk::DeviceSize = 512;
-const FRAME_SLOT_BYTES: vk::DeviceSize =
-    FRAME_GLOBALS_BYTES + (PARTICLE_SPAWNS_PER_FRAME * size_of::<ParticleSpawn>()) as vk::DeviceSize;
+const FRAME_SLOT_BYTES: vk::DeviceSize = FRAME_GLOBALS_BYTES
+    + (PARTICLE_SPAWNS_PER_FRAME * size_of::<ParticleSpawn>()) as vk::DeviceSize;
 const VOLUME_HALF_EXTENT: [f32; 3] = [48.0, 24.0, 48.0];
 const MAXIMUM_DELTA_SECONDS: f32 = 0.1;
 // bit 0 = descarta todas as particulas
@@ -26,8 +30,9 @@ const PARTICLE_FLAG_RESET: u32 = 1 << 0;
 const _: () = assert!(size_of::<ParticleGlobals>() as vk::DeviceSize <= FRAME_GLOBALS_BYTES);
 const _: () = assert!(size_of::<ParticleGlobals>() == 352);
 const _: () = assert!(size_of::<GpuParticleEffect>() == 80);
-const _: () =
-    assert!(vox_config::PARTICLE_CAPACITY as u64 * PARTICLE_BYTES == vox_config::PARTICLE_POOL_BYTES);
+const _: () = assert!(
+    vox_config::PARTICLE_CAPACITY as u64 * PARTICLE_BYTES == vox_config::PARTICLE_POOL_BYTES
+);
 
 pub(crate) struct VoxelParticles {
     shader_module: vk::ShaderModule,
@@ -117,7 +122,7 @@ impl VoxelParticles {
                 shader_dir,
                 &GeometryPipelineDescription {
                     family: GeometryFamily::Particles,
-                    specialization: &[],
+                    variant: GeometryVariant::FirstPhase,
                     fragment_module: shader_module,
                     fragment_entry: c"shade_particle",
                     layout: gpu.graphics_pipeline_layout,
@@ -144,7 +149,12 @@ impl VoxelParticles {
         } else {
             mode
         };
-        if self.pool.as_ref().map_or(ParticleMode::Off, |pool| pool.mode) == wanted {
+        if self
+            .pool
+            .as_ref()
+            .map_or(ParticleMode::Off, |pool| pool.mode)
+            == wanted
+        {
             return Ok(());
         }
         if let Some(mut pool) = self.pool.take() {
@@ -278,11 +288,8 @@ impl ParticlePool {
         let storage =
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
         let particles = GpuBuffer::create(gpu, u64::from(capacity) * PARTICLE_BYTES, storage)?;
-        let visible = GpuBuffer::create(
-            gpu,
-            u64::from(capacity) * size_of::<u32>() as u64,
-            storage,
-        )?;
+        let visible =
+            GpuBuffer::create(gpu, u64::from(capacity) * size_of::<u32>() as u64, storage)?;
         let indirect = GpuBuffer::create(
             gpu,
             PARTICLE_INDIRECT_BYTES,
@@ -294,7 +301,12 @@ impl ParticlePool {
             effect_bytes.len() as vk::DeviceSize,
             storage | vk::BufferUsageFlags::TRANSFER_DST,
         )?;
-        upload_bytes_to_device_buffer_graphics(gpu, one_time_cmd, effect_bytes, effects_buffer.handle)?;
+        upload_bytes_to_device_buffer_graphics(
+            gpu,
+            one_time_cmd,
+            effect_bytes,
+            effects_buffer.handle,
+        )?;
         let frame_data = GpuBuffer::create_host_sequential(
             gpu,
             u64::from(frames_in_flight) * FRAME_SLOT_BYTES,

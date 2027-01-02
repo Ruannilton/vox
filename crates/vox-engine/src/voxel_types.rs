@@ -77,7 +77,7 @@ pub use vox_vpack::{
 };
 
 pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 53;
-pub const PUSH_CONSTANTS_SIZE: u32 = 96;
+pub const PUSH_CONSTANTS_SIZE: u32 = 104;
 
 pub const FRAME_PUSH_DESCRIPTOR_BINDING_COUNT: usize = 18;
 pub const FRAME_PUSH_BINDING_DEPTH: u32 = 0;
@@ -119,13 +119,23 @@ pub const WORK_QUEUE_APPEND_COUNT_WORD: usize = 0;
 pub const WORK_QUEUE_OVERFLOW_WORD: usize = 1;
 pub const WORK_QUEUE_INDIRECT_X_WORD: usize = 2;
 
+pub(crate) const GEOMETRY_LIST_DISPATCH_WORD: usize = 3;
+pub(crate) const GEOMETRY_LIST_DRAW_COUNT_WORD: usize = 6;
+pub(crate) const GEOMETRY_LIST_STATE_WORDS: usize = WORK_QUEUE_STATE_WORDS;
+pub(crate) const GEOMETRY_LIST_PHASES: usize = 2;
+pub(crate) const GEOMETRY_LIST_DRAW_MAXIMUM: usize = 256;
+pub(crate) const GEOMETRY_LIST_COMMAND_WORDS: usize = 5;
+pub(crate) const GEOMETRY_LIST_QUADS_PER_DRAW: usize = 16_384;
 pub(crate) const TERRAIN_FACE_CAPACITY: usize = 4_194_304;
-pub(crate) const TERRAIN_FACES_PER_DRAW: usize = 16_384;
-pub(crate) const TERRAIN_FACE_DRAW_MAXIMUM: usize = TERRAIN_FACE_CAPACITY / TERRAIN_FACES_PER_DRAW;
-pub(crate) const TERRAIN_FACE_COMMAND_WORDS: usize = 5;
-pub(crate) const TERRAIN_FACE_DISPATCH_WORD: usize = 3;
-pub(crate) const TERRAIN_FACE_DRAW_COUNT_WORD: usize = 6;
-pub(crate) const TERRAIN_FACE_STATE_WORDS: usize = 8;
+pub(crate) const COARSE_FACE_CAPACITY: usize = 1_048_576;
+pub(crate) const HEAVY_TRIANGLE_CAPACITY: usize = 2_097_152;
+pub(crate) const MOB_TRIANGLE_CAPACITY: usize = 2_097_152;
+pub(crate) const FLUID_FACE_CAPACITY: usize = 524_288;
+pub(crate) const MACRO_WATER_QUAD_CAPACITY: usize = 327_680;
+pub(crate) const RIVER_FALL_QUAD_CAPACITY: usize = 327_680;
+pub(crate) const SUBVOXEL_DRAW_WORD: usize = 16;
+pub(crate) const PARTICLE_DRAW_WORD: usize = 4;
+pub(crate) const FLUID_DROPLET_DRAW_WORD: usize = 8;
 
 pub const NEIGHBOR_OFFSETS: [ChunkCoordinate; 6] = [
     [1, 0, 0],
@@ -397,7 +407,7 @@ pub const SURFACE_CACHE_COUNTERS_WORDS: usize = 32;
 pub const SUBVOXEL_HASH_CAPACITY: usize = 65_536;
 pub const SUBVOXEL_HASH_EMPTY_SLOT: u32 = u32::MAX;
 pub const SUBVOXEL_MAX_UPLOADS_PER_FRAME: usize = 64;
-pub const SUBVOXEL_INDIRECT_COMMAND_WORDS: usize = 16;
+pub const SUBVOXEL_INDIRECT_COMMAND_WORDS: usize = 28;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -718,6 +728,12 @@ pub struct MobPushConstants {
     pub indirect_cmd_address: u64,
     pub instance_count: u32,
     pub max_visible_items: u32,
+    pub geometry_address: u64,
+}
+
+impl MobPushConstants {
+    pub(crate) const GEOMETRY_ADDRESS_OFFSET: u32 =
+        std::mem::offset_of!(MobPushConstants, geometry_address) as u32;
 }
 
 const _: () = assert!(std::mem::size_of::<BoneTransform>() == 32);
@@ -730,7 +746,7 @@ const _: () = assert!(std::mem::size_of::<MobRenderInstance>() == 48);
 const _: () = assert!(std::mem::size_of::<MobVisibleMeshletItem>() == 8);
 const _: () = assert!(std::mem::size_of::<MobShadowDisc>() == 16);
 const _: () = assert!(std::mem::size_of::<MobGpuTable>() == 64);
-const _: () = assert!(std::mem::size_of::<MobPushConstants>() == 112);
+const _: () = assert!(std::mem::size_of::<MobPushConstants>() == 120);
 
 pub const FLUID_GPU_CELL_SIZE_BYTES: usize = 4;
 pub const FLUID_WORK_QUEUE_STATE_WORDS: usize = 8;
@@ -818,16 +834,15 @@ pub struct VoxelPushConstants {
     pub edit_job_offset: u32,
     pub visible_chunk_capacity: u32,
     pub stamp_job_count: u32,
+    pub geometry_address: u64,
 }
 
 impl VoxelPushConstants {
-    // endereço da geometria expandida: palavra baixa em batch_job_offset, palavra alta em edit_job_offset
     pub(crate) const GEOMETRY_ADDRESS_OFFSET: u32 =
-        std::mem::offset_of!(VoxelPushConstants, batch_job_offset) as u32;
+        std::mem::offset_of!(VoxelPushConstants, geometry_address) as u32;
 
     pub(crate) fn with_geometry_address(mut self, address: u64) -> Self {
-        self.batch_job_offset = address as u32;
-        self.edit_job_offset = (address >> 32) as u32;
+        self.geometry_address = address;
         self
     }
 }
@@ -914,7 +929,7 @@ mod tests {
         assert_eq!(size_of::<BiomeDefinition>(), 80);
         assert_eq!(size_of::<WorldgenProbeGlobals>(), 32);
         assert!(size_of::<VoxelPushConstants>() <= 128);
-        assert_eq!(size_of::<VoxelPushConstants>(), 96);
+        assert_eq!(size_of::<VoxelPushConstants>(), PUSH_CONSTANTS_SIZE as usize);
         assert_eq!(size_of::<StampChunkJob>(), 16);
         assert_eq!(size_of::<CoarseStampJob>(), 16);
         assert_eq!(size_of::<StructureDefinition>(), 64);

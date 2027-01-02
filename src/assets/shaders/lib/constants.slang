@@ -59,17 +59,32 @@ static const uint COARSE_ITEM_TRANSITION_MASK  = 0x3u;
 static const uint MESH_VERTEX_MAXIMUM   = 256;
 static const uint MESH_TRIANGLE_MAXIMUM = 192;
 
-static const uint TERRAIN_FACE_CAPACITY            = 4194304u;
-static const uint TERRAIN_FACES_PER_DRAW           = 16384u;
-static const uint TERRAIN_FACE_DRAW_MAXIMUM        = TERRAIN_FACE_CAPACITY / TERRAIN_FACES_PER_DRAW;
-static const uint TERRAIN_FACE_COMMAND_WORDS       = 5u;
-static const uint TERRAIN_FACE_COUNT_WORD          = 0u;
-static const uint TERRAIN_FACE_OVERFLOW_WORD       = 1u;
-static const uint TERRAIN_FACE_FIRST_PHASE_WORD    = 2u;
-static const uint TERRAIN_FACE_DISPATCH_WORD       = 3u;
-static const uint TERRAIN_FACE_DRAW_COUNT_WORD     = 6u;
-static const uint TERRAIN_FACE_STATE_WORDS         = 8u;
-static const uint TERRAIN_FACE_GROUPS_PER_ROW      = 256u;
+static const uint GEOMETRY_LIST_COUNT_WORD       = 0u;
+static const uint GEOMETRY_LIST_OVERFLOW_WORD    = 1u;
+static const uint GEOMETRY_LIST_FIRST_PHASE_WORD = 2u;
+static const uint GEOMETRY_LIST_DISPATCH_WORD    = 3u;
+static const uint GEOMETRY_LIST_DRAW_COUNT_WORD  = 6u;
+static const uint GEOMETRY_LIST_STATE_WORDS      = 8u;
+static const uint GEOMETRY_LIST_PHASES           = 2u;
+static const uint GEOMETRY_LIST_DRAW_MAXIMUM     = 256u;
+static const uint GEOMETRY_LIST_COMMAND_WORDS    = 5u;
+static const uint GEOMETRY_LIST_QUADS_PER_DRAW   = 16384u;
+static const uint GEOMETRY_LIST_GROUPS_PER_ROW   = 256u;
+
+static const uint SHAPE_VERTICES_PER_QUAD   = 6u;
+static const uint SHAPE_QUAD_CORNERS[6]     = { 0u, 1u, 2u, 0u, 2u, 3u };
+static const uint SUBVOXEL_BOX_VERTICES     = 36u;
+static const uint SUBVOXEL_DRAW_WORD        = 16u;
+static const uint PARTICLE_DRAW_WORD        = 4u;
+static const uint FLUID_DROPLET_DRAW_WORD   = 8u;
+
+static const uint TERRAIN_FACE_CAPACITY     = 4194304u;
+static const uint COARSE_FACE_CAPACITY      = 1048576u;
+static const uint HEAVY_TRIANGLE_CAPACITY   = 2097152u;
+static const uint MOB_TRIANGLE_CAPACITY     = 2097152u;
+static const uint FLUID_FACE_CAPACITY       = 524288u;
+static const uint MACRO_WATER_QUAD_CAPACITY = 327680u;
+static const uint RIVER_FALL_QUAD_CAPACITY  = 327680u;
 
 static const uint MAX_TEMPLATE_VERTICES         = 32;
 static const uint MAX_TEMPLATE_TRIANGLES        = 24;

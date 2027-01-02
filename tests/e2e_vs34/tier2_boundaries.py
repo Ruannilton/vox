@@ -771,7 +771,7 @@ main :: proc() {
     rust_abi = run_cargo_test(package="vox-engine", test_filter="test_gpu_struct_abi_layouts")
     if rust_abi.timed_out or rust_abi.returncode != 0:
         return False, f"Rust VoxelPushConstants ABI test failed: {rust_abi.stderr.strip() or rust_abi.stdout.strip()}"
-    return True, "VoxelPushConstants == 96 B (<= 128 B Vulkan minimum) and StampJob == 16 B verified"
+    return True, "VoxelPushConstants == 104 B (<= 128 B Vulkan minimum) and StampJob == 16 B verified"
 
 
 def t2_fa4_04_zero_stamp_job_count_and_invalid_mirror_slot_contract() -> tuple[bool, str]:
@@ -1072,7 +1072,7 @@ def get_tests() -> list[TestCase]:
         TestCase("T2_FA3_06_vox_pack_duplicate_structure_across_mods", 2, "FA3", "vox-pack rejects duplicate structure name across mods (exit 1)", t2_fa3_06_vox_pack_duplicate_structure_across_mods),
         TestCase("T2_FA4_01_slangc_rejects_broken_shader_syntax", 2, "FA4", "slangc rejects invalid Slang syntax with non-zero exit", t2_fa4_01_slangc_rejects_broken_shader_syntax),
         TestCase("T2_FA4_02_spirv_val_rejects_corrupt_spv", 2, "FA4", "spirv-val --target-env vulkan1.4 rejects corrupt .spv", t2_fa4_02_spirv_val_rejects_corrupt_spv),
-        TestCase("T2_FA4_03_push_constants_within_128_byte_vulkan_minimum", 2, "FA4", "VoxelPushConstants == 96 B (<= 128 B Vulkan minimum)", t2_fa4_03_push_constants_within_128_byte_vulkan_minimum),
+        TestCase("T2_FA4_03_push_constants_within_128_byte_vulkan_minimum", 2, "FA4", "VoxelPushConstants == 104 B (<= 128 B Vulkan minimum)", t2_fa4_03_push_constants_within_128_byte_vulkan_minimum),
         TestCase("T2_FA4_04_zero_stamp_job_count_and_invalid_mirror_slot_contract", 2, "FA4", "stamp_chunk_voxels guards zero stamp_job_count and mirror_ring_slot < 0", t2_fa4_04_zero_stamp_job_count_and_invalid_mirror_slot_contract),
         TestCase("T2_FA4_05_lod_stamp_cells_bounds_and_empty_flag_contract", 2, "FA4", "lod_stamp_cells clears CHUNK_FLAG_EMPTY and tracks occupied_count", t2_fa4_05_lod_stamp_cells_bounds_and_empty_flag_contract),
         TestCase("T2_FA5_01_event_mask_zero_no_dispatch", 2, "FA5", "event_mask == 0 zero-dispatch selective Pub/Sub boundary", t2_fa5_01_event_mask_zero_no_dispatch),

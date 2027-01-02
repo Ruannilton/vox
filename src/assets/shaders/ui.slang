@@ -43,6 +43,39 @@ struct VertexOut
     nointerpolation uint element : TEXCOORD2;
 };
 
+static const uint UI_VERTICES_PER_ELEMENT = 6;
+static const uint UI_QUAD_CORNERS[6] = { 0, 1, 2, 1, 3, 2 };
+
+VertexOut ui_element_vertex(uint index, uint corner)
+{
+    UIElement e = elements[index];
+    float2 unit = float2(corner & 1, corner >> 1);
+    VertexOut v;
+    v.element = index;
+    float2 pixel;
+    if ((e.flags & FLAG_TRIANGLE) != 0)
+    {
+        uint point = corner < 3 ? corner : 0;
+        pixel   = point == 0 ? e.pos_size.xy : (point == 1 ? e.pos_size.zw : e.uv_rect.xy);
+        v.uv    = float2(0.0, 0.0);
+        v.local = float2(float((e.reserved >> (point * 8)) & 0xFFu) / 255.0, 0.0);
+    }
+    else
+    {
+        pixel   = e.pos_size.xy + unit * e.pos_size.zw;
+        v.uv    = lerp(e.uv_rect.xy, e.uv_rect.zw, unit);
+        v.local = (unit - 0.5) * e.pos_size.zw;
+    }
+    v.position = float4(pixel / pc.screen_size * 2.0 - 1.0, 0.0, 1.0);
+    return v;
+}
+
+uint ui_element_corner(uint index, uint element_vertex)
+{
+    bool is_triangle = (elements[index].flags & FLAG_TRIANGLE) != 0;
+    return is_triangle && element_vertex >= 3 ? 0 : UI_QUAD_CORNERS[element_vertex];
+}
+
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(32, 1, 1)]
@@ -60,64 +93,26 @@ void build_ui_mesh(
     if (tid < count)
     {
         uint index = base + tid;
-        UIElement e = elements[index];
-
-        uint v0 = tid * 4;
-        if ((e.flags & FLAG_TRIANGLE) != 0)
+        uint first_vertex = tid * 4;
+        [ForceUnroll]
+        for (uint corner = 0; corner < 4; corner++)
+            verts[first_vertex + corner] = ui_element_vertex(index, corner);
+        for (uint triangle_index = 0; triangle_index < 2; triangle_index++)
         {
-            float2 points[3] = { e.pos_size.xy, e.pos_size.zw, e.uv_rect.xy };
-            float  alphas[3] = {
-                float((e.reserved >>  0) & 0xFFu) / 255.0,
-                float((e.reserved >>  8) & 0xFFu) / 255.0,
-                float((e.reserved >> 16) & 0xFFu) / 255.0
-            };
-
-            VertexOut first_vertex;
-            [ForceUnroll]
-            for (uint c = 0; c < 3; c++)
-            {
-                float2 ndc = points[c] / pc.screen_size * 2.0 - 1.0;
-
-                VertexOut v;
-                v.position = float4(ndc, 0.0, 1.0);
-                v.uv       = float2(0.0, 0.0);
-                v.local    = float2(alphas[c], 0.0);
-                v.element  = index;
-                verts[v0 + c] = v;
-                if (c == 0)
-                {
-                    first_vertex = v;
-                }
-            }
-            verts[v0 + 3] = first_vertex;
-
-            tris[tid * 2 + 0] = uint3(v0, v0 + 1, v0 + 2);
-            tris[tid * 2 + 1] = uint3(v0, v0, v0);
-        }
-        else
-        {
-            float2 origin = e.pos_size.xy;
-            float2 size   = e.pos_size.zw;
-
-            [ForceUnroll]
-            for (uint c = 0; c < 4; c++)
-            {
-                float2 corner = float2(c & 1, c >> 1);
-                float2 pixel  = origin + corner * size;
-                float2 ndc = pixel / pc.screen_size * 2.0 - 1.0;
-
-                VertexOut v;
-                v.position = float4(ndc, 0.0, 1.0);
-                v.uv       = lerp(e.uv_rect.xy, e.uv_rect.zw, corner);
-                v.local    = (corner - 0.5) * size;
-                v.element  = index;
-                verts[v0 + c] = v;
-            }
-
-            tris[tid * 2 + 0] = uint3(v0, v0 + 1, v0 + 2);
-            tris[tid * 2 + 1] = uint3(v0 + 1, v0 + 3, v0 + 2);
+            uint first_corner = triangle_index * 3;
+            tris[tid * 2 + triangle_index] = first_vertex + uint3(
+                ui_element_corner(index, first_corner),
+                ui_element_corner(index, first_corner + 1),
+                ui_element_corner(index, first_corner + 2));
         }
     }
+}
+
+[shader("vertex")]
+VertexOut ui_shape_vertex(uint vertex_index : SV_VulkanVertexID)
+{
+    uint index = vertex_index / UI_VERTICES_PER_ELEMENT;
+    return ui_element_vertex(index, ui_element_corner(index, vertex_index % UI_VERTICES_PER_ELEMENT));
 }
 
 float3 srgb_to_linear(float3 c)

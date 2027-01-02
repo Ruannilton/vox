@@ -6,7 +6,7 @@ use ash::vk;
 use tracing::info;
 
 use crate::config::Config;
-use crate::geometry_pipeline::{GeometryFamily, GeometryPipelineDescription, GeometryTarget};
+use crate::geometry_pipeline::{GeometryFamily, GeometryPipelineDescription, GeometryTarget, GeometryVariant};
 use crate::job_system::JobSystem;
 use crate::slang_linker::{WorldgenEntryPoint, WorldgenLinkOutput};
 use crate::voxel_gpu::VoxelGpu;
@@ -17,12 +17,6 @@ pub const RT_GUIDE_NORMAL_BLOCK_FORMAT: vk::Format = vk::Format::R32_UINT;
 pub const RT_ALBEDO_ROUGHNESS_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 pub const RT_OIT_ACCUM_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 pub const RT_OIT_REVEAL_FORMAT: vk::Format = vk::Format::R8_UNORM;
-const GEOMETRY_MODE_CONSTANT: u32 = 0;
-const TRANSLUCENT_PASS_CONSTANT: u32 = 2;
-const SECOND_PHASE_SPECIALIZATION: [(u32, u32); 1] = [(GEOMETRY_MODE_CONSTANT, 1)];
-const TRANSLUCENT_SPECIALIZATION: [(u32, u32); 2] =
-    [(GEOMETRY_MODE_CONSTANT, 0), (TRANSLUCENT_PASS_CONSTANT, 1)];
-
 pub(crate) fn init_pipelines_and_descriptors(
     gpu: &GpuContext,
     config: &Config,
@@ -164,7 +158,7 @@ pub(crate) fn init_pipelines_and_descriptors(
     };
     let opaque_description = GeometryPipelineDescription {
         family: GeometryFamily::Terrain,
-        specialization: &[],
+        variant: GeometryVariant::FirstPhase,
         fragment_module: voxel_gpu.render_shader_module,
         fragment_entry: c"shade_voxel",
         layout: gpu.graphics_pipeline_layout,
@@ -182,21 +176,21 @@ pub(crate) fn init_pipelines_and_descriptors(
     };
     voxel_gpu.mesh_pipeline = create_geometry(opaque_description)?;
     voxel_gpu.mesh_p2_pipeline = create_geometry(GeometryPipelineDescription {
-        specialization: &SECOND_PHASE_SPECIALIZATION,
+        variant: GeometryVariant::SecondPhase,
         ..opaque_description
     })?;
     voxel_gpu.heavy_mesh_pipeline = create_geometry(heavy_description)?;
     voxel_gpu.heavy_mesh_p2_pipeline = create_geometry(GeometryPipelineDescription {
-        specialization: &SECOND_PHASE_SPECIALIZATION,
+        variant: GeometryVariant::SecondPhase,
         ..heavy_description
     })?;
     voxel_gpu.coarse_mesh_pipeline = create_geometry(coarse_description)?;
     voxel_gpu.coarse_mesh_p2_pipeline = create_geometry(GeometryPipelineDescription {
-        specialization: &SECOND_PHASE_SPECIALIZATION,
+        variant: GeometryVariant::SecondPhase,
         ..coarse_description
     })?;
     let translucent_description = GeometryPipelineDescription {
-        specialization: &TRANSLUCENT_SPECIALIZATION,
+        variant: GeometryVariant::Translucent,
         fragment_entry: c"shade_translucent",
         target: GeometryTarget::Translucent,
         ..opaque_description
@@ -378,19 +372,19 @@ pub(crate) fn init_pipelines_and_descriptors(
             ..opaque_description
         };
         voxel_gpu.subvoxel_opaque_outside_pipeline = create_geometry(GeometryPipelineDescription {
-            specialization: &[(GEOMETRY_MODE_CONSTANT, 0)],
+            variant: GeometryVariant::SubvoxelOutside,
             fragment_entry: c"shade_subvoxel_opaque_outside",
             cull_mode: vk::CullModeFlags::BACK,
             ..subvoxel_description
         })?;
         voxel_gpu.subvoxel_opaque_inside_pipeline = create_geometry(GeometryPipelineDescription {
-            specialization: &[(GEOMETRY_MODE_CONSTANT, 1)],
+            variant: GeometryVariant::SubvoxelInside,
             fragment_entry: c"shade_subvoxel_opaque_inside",
             cull_mode: vk::CullModeFlags::FRONT,
             ..subvoxel_description
         })?;
         voxel_gpu.subvoxel_translucent_pipeline = create_geometry(GeometryPipelineDescription {
-            specialization: &[(GEOMETRY_MODE_CONSTANT, 2)],
+            variant: GeometryVariant::SubvoxelTranslucent,
             fragment_entry: c"shade_subvoxel_translucent",
             target: GeometryTarget::TranslucentWithoutDepth,
             cull_mode: vk::CullModeFlags::FRONT,

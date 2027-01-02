@@ -29,11 +29,12 @@ class ShaderModuleTests(unittest.TestCase):
         command = self.steps[module_name]
         return [command[index + 1] for index, argument in enumerate(command) if argument == "-entry"]
 
-    def test_every_mesh_entry_has_its_own_module(self) -> None:
-        mesh_modules = [name for name in self.steps if name.endswith(".mesh.spv")]
-        self.assertTrue(mesh_modules)
-        for name in mesh_modules:
-            self.assertEqual(self.entries(name), [name.removesuffix(".mesh.spv")])
+    def test_every_geometry_entry_has_its_own_module(self) -> None:
+        for suffix in (".mesh.spv", ".vertex.spv"):
+            modules = [name for name in self.steps if name.endswith(suffix)]
+            self.assertTrue(modules)
+            for name in modules:
+                self.assertEqual(self.entries(name), [name.removesuffix(suffix)])
 
     def test_shared_module_leaves_mesh_entries_out(self) -> None:
         entries = self.entries("render.spv")

@@ -53,7 +53,7 @@ Decisão de arquitetura: [ADR-GP1](../../decisoes/ADR-GP1-montagem-geometria-por
 - **Fase 2 — Protótipo do terreno (`GEO-06`..`GEO-08`)**: terreno próximo nos dois pipelines. Gate: critério 4. Se falhar, parar e levar os números ao Ruan.
 - **Fase 3 — Demais geometrias (`GEO-09`..`GEO-13`)**: gate de 0 VUIDs sem criar o dispositivo com mesh shader.
 - **Fase 4 — Escolha do jogador (`GEO-14`..`GEO-16`)**: configuração, launcher e custos.
-- **Fase 5 — Mais placas (`GEO-17`..`GEO-18`)**: exigência mínima, conforme a decisão do Ruan.
+- **Fase 5 — Mais placas (`GEO-17`..`GEO-18`)**: exigência mínima de Vulkan 1.3 e 4 GB de VRAM (decisão do Ruan, 2027-01-02).
 - **Fase 6 — Fechamento (`GEO-19`..`GEO-21`)**: paridade e documentação.
 
 ## 5. Critérios de Aceite

@@ -43,8 +43,8 @@ ENTRY_ARGUMENTS = {
         "sun_shadow_trace",
     ),
 }
-MESH_STAGE = "mesh"
-MESH_MODULE_SUFFIX = ".mesh.spv"
+GEOMETRY_MODULE_SUFFIXES = {"mesh": ".mesh.spv", "vertex": ".vertex.spv"}
+SHARED_VERTEX_ENTRIES = ("composite_vertex",)
 ENTRY_NAME_ARGUMENTS = ("-fvk-use-entrypoint-name",)
 ENTRY_POINT_PATTERN = re.compile(r'\[shader\("(\w+)"\)\]\s*(?:\[[^\]]*\]\s*)*\w+\s+(\w+)\s*\(')
 RELEASE_ARGUMENTS = ("-O3",)
@@ -79,12 +79,16 @@ def shader_steps(compiler: str, shader_debug: bool) -> list[BuildStep]:
 
 def source_steps(compiler: str, source: Path, shader_debug: bool) -> list[BuildStep]:
     entry_points = read_entry_points(source)
-    mesh_entries = [name for stage, name in entry_points if stage == MESH_STAGE]
-    if not mesh_entries:
+    geometry_entries = [
+        (stage, name)
+        for stage, name in entry_points
+        if stage in GEOMETRY_MODULE_SUFFIXES and name not in SHARED_VERTEX_ENTRIES
+    ]
+    if not geometry_entries:
         return [shader_step(compiler, source, shader_debug, f"{source.stem}.spv", ENTRY_ARGUMENTS.get(source.name, ()))]
-    other_entries = [name for stage, name in entry_points if stage != MESH_STAGE]
+    other_entries = [name for stage, name in entry_points if (stage, name) not in geometry_entries]
     modules = [(f"{source.stem}.spv", other_entries)] if other_entries else []
-    modules += [(f"{name}{MESH_MODULE_SUFFIX}", [name]) for name in mesh_entries]
+    modules += [(f"{name}{GEOMETRY_MODULE_SUFFIXES[stage]}", [name]) for stage, name in geometry_entries]
     return [
         shader_step(compiler, source, shader_debug, module_name, (*ENTRY_NAME_ARGUMENTS, *entry_arguments(entries)))
         for module_name, entries in modules

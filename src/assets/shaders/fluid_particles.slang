@@ -35,8 +35,36 @@ void fluid_micro_step(uint3 tid : SV_DispatchThreadID) {
         state[0u] = (capacity + 31u) >> 5u;
         state[1u] = 1u;
         state[2u] = 1u;
+        state[FLUID_DROPLET_DRAW_WORD + 0u] = capacity * SHAPE_VERTICES_PER_QUAD;
+        state[FLUID_DROPLET_DRAW_WORD + 1u] = 1u;
+        state[FLUID_DROPLET_DRAW_WORD + 2u] = 0u;
+        state[FLUID_DROPLET_DRAW_WORD + 3u] = 0u;
     }
 }
+
+ParticleVertex droplet_vertex(FluidMicroParticle particle, uint corner) {
+    static const float2 DROPLET_CORNERS[4] = {
+        float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0)
+    };
+    static const float DROPLET_HALF_SIZE = 0.08;
+    float2 uv = DROPLET_CORNERS[corner];
+    float2 offset = (uv * 2.0 - 1.0) * DROPLET_HALF_SIZE;
+    float3 to_camera = normalize(push_constants.camera_position - particle.position);
+    float3 right = normalize(cross(float3(0.0, 1.0, 0.0), to_camera));
+    float3 up = cross(to_camera, right);
+    float3 world_position = particle.position + right * offset.x + up * offset.y;
+    float3 light_tint = ((light_globals.counts.z & RENDER_FLAG_LIT) != 0u)
+        ? max(light_globals.sun_color.rgb + light_globals.sky_zenith.rgb * 0.6, float3(0.18))
+        : float3(1.0);
+
+    ParticleVertex vertex;
+    vertex.clip_position = mul(push_constants.view_projection_matrix, float4(world_position, 1.0));
+    vertex.quad_uv = uv;
+    vertex.color = float4(float3(0.85, 0.94, 1.0) * light_tint, saturate(particle.ttl) * 0.65);
+    return vertex;
+}
+
+groupshared uint shared_is_active[32];
 
 [shader("mesh")]
 [numthreads(32, 1, 1)]
@@ -57,46 +85,32 @@ void fluid_micro_mesh(
     FluidMicroParticle* particles = (FluidMicroParticle*)fg.micro_particles_address;
     bool active = index < capacity && particles[index].ttl > 0.0;
 
-    uint base_v = WavePrefixSum(active ? 4u : 0u);
-    uint base_t = WavePrefixSum(active ? 2u : 0u);
-    uint total_v = WaveActiveSum(active ? 4u : 0u);
-    uint total_t = WaveActiveSum(active ? 2u : 0u);
-    SetMeshOutputCounts(total_v, total_t);
+    shared_is_active[local_id.x] = active ? 1u : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    uint quad = 0u;
+    uint total_quads = 0u;
+    for (uint lane = 0u; lane < 32u; lane++) {
+        if (lane == local_id.x) quad = total_quads;
+        total_quads += shared_is_active[lane];
+    }
+    SetMeshOutputCounts(total_quads * 4u, total_quads * 2u);
     if (!active) return;
 
-    FluidMicroParticle p = particles[index];
-    float size = 0.08;
-    float2 offsets[4] = {
-        float2(-size, -size),
-        float2( size, -size),
-        float2( size,  size),
-        float2(-size,  size)
-    };
-    float2 uvs[4] = {
-        float2(0.0, 0.0),
-        float2(1.0, 0.0),
-        float2(1.0, 1.0),
-        float2(0.0, 1.0)
-    };
-    float3 to_cam = normalize(push_constants.camera_position - p.position);
-    float3 right = normalize(cross(float3(0.0, 1.0, 0.0), to_cam));
-    float3 up = cross(to_cam, right);
-    float alpha = saturate(p.ttl);
-
+    uint first_vertex = quad * 4u;
     [unroll]
-    for (uint c = 0u; c < 4u; c++) {
-        ParticleVertex v;
-        float3 wp = p.position + right * offsets[c].x + up * offsets[c].y;
-        v.clip_position = mul(push_constants.view_projection_matrix, float4(wp, 1.0));
-        v.quad_uv = uvs[c];
-        float3 light_tint = ((light_globals.counts.z & RENDER_FLAG_LIT) != 0u)
-            ? max(light_globals.sun_color.rgb + light_globals.sky_zenith.rgb * 0.6, float3(0.18))
-            : float3(1.0);
-        v.color = float4(float3(0.85, 0.94, 1.0) * light_tint, alpha * 0.65);
-        verts[base_v + c] = v;
+    for (uint corner = 0u; corner < 4u; corner++) {
+        verts[first_vertex + corner] = droplet_vertex(particles[index], corner);
     }
-    tris[base_t + 0u] = uint3(base_v + 0u, base_v + 1u, base_v + 2u);
-    tris[base_t + 1u] = uint3(base_v + 0u, base_v + 2u, base_v + 3u);
+    tris[quad * 2u + 0u] = first_vertex + uint3(0u, 1u, 2u);
+    tris[quad * 2u + 1u] = first_vertex + uint3(0u, 2u, 3u);
+}
+
+[shader("vertex")]
+ParticleVertex fluid_droplet_vertex(uint vertex_index : SV_VulkanVertexID) {
+    FluidMicroParticle particle =
+        ((FluidMicroParticle*)fluid_globals_ptr().micro_particles_address)[vertex_index / SHAPE_VERTICES_PER_QUAD];
+    if (particle.ttl <= 0.0) return (ParticleVertex)0;
+    return droplet_vertex(particle, SHAPE_QUAD_CORNERS[vertex_index % SHAPE_VERTICES_PER_QUAD]);
 }
 
 [shader("fragment")]

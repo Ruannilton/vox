@@ -28,7 +28,8 @@ use vox_engine::logging::LogGuard;
 use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_APPLY_EDITS, TELEMETRY_TAG_BUILD_WORK_QUEUE,
     TELEMETRY_TAG_CLOUD_LAYER, TELEMETRY_TAG_COMPOSITE, TELEMETRY_TAG_DRAW_PARTICLES,
-    TELEMETRY_TAG_EXPAND_GEOMETRY_P1, TELEMETRY_TAG_EXPAND_GEOMETRY_P2,
+    TELEMETRY_TAG_EXPAND_FLUID, TELEMETRY_TAG_EXPAND_GEOMETRY_P1,
+    TELEMETRY_TAG_EXPAND_GEOMETRY_P2, TELEMETRY_TAG_EXPAND_MOBS, TELEMETRY_TAG_EXPAND_TRANSLUCENT,
     TELEMETRY_TAG_SUN_SHADOW_TRACE,
     TELEMETRY_TAG_PARTICLES_UPDATE,
     TELEMETRY_TAG_DIRECT_ATROUS_BEGIN, TELEMETRY_TAG_DIRECT_ATROUS_END,
@@ -75,7 +76,7 @@ pub(crate) struct VoxApp {
     shader_dir: PathBuf,
     telemetry_dir: PathBuf,
     ui_spirv: Vec<u8>,
-    ui_mesh_spirv: Vec<u8>,
+    ui_geometry_spirv: Vec<u8>,
     events: EventBus,
     _log_guard: LogGuard,
     ui_hud: UiHudState,
@@ -134,7 +135,7 @@ impl VoxApp {
             shader_dir: config.shader_dir,
             telemetry_dir: config.telemetry_dir,
             ui_spirv: config.ui_spirv,
-            ui_mesh_spirv: config.ui_mesh_spirv,
+            ui_geometry_spirv: config.ui_geometry_spirv,
             events: config.events,
             _log_guard: config.log_guard,
             ui_hud: UiHudState::new(),
@@ -1374,6 +1375,11 @@ fn pass_telemetry_begin_spec(tag: u32) -> Option<(u32, u32, &'static str, u64)> 
         TELEMETRY_TAG_EXPAND_GEOMETRY_P2 => {
             (102, 103, "ExpandGeometryP2", BREADCRUMB_FRAME_GRAPH_PASS)
         }
+        TELEMETRY_TAG_EXPAND_MOBS => (104, 105, "ExpandMobs", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_EXPAND_TRANSLUCENT => {
+            (106, 107, "ExpandTranslucent", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_EXPAND_FLUID => (108, 109, "ExpandFluid", BREADCRUMB_FRAME_GRAPH_PASS),
         _ => return None,
     };
     Some(spec)
@@ -1431,6 +1437,9 @@ fn pass_telemetry_end_slot(tag: u32) -> Option<u32> {
         TELEMETRY_TAG_SUN_SHADOW_TRACE => 99,
         TELEMETRY_TAG_EXPAND_GEOMETRY_P1 => 101,
         TELEMETRY_TAG_EXPAND_GEOMETRY_P2 => 103,
+        TELEMETRY_TAG_EXPAND_MOBS => 105,
+        TELEMETRY_TAG_EXPAND_TRANSLUCENT => 107,
+        TELEMETRY_TAG_EXPAND_FLUID => 109,
         _ => return None,
     };
     Some(slot)

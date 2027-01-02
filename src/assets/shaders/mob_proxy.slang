@@ -75,25 +75,10 @@ float3 rotate_yaw(float3 value, float cos_yaw, float sin_yaw) {
     );
 }
 
-[shader("mesh")]
-[outputtopology("triangle")]
-[numthreads(32, 1, 1)]
-void build_mob_proxy_mesh(
-    uint3 group_id : SV_GroupID,
-    uint3 local_id : SV_GroupThreadID,
-    out indices uint3 tris[24],
-    out vertices MobProxyVertex verts[48]
-) {
-    uint instance_index = group_id.x;
-    if (instance_index >= mob_push.instance_count) {
-        SetMeshOutputCounts(0u, 0u);
-        return;
-    }
+static const uint MOB_PROXY_VERTICES = 48u;
+static const uint MOB_PROXY_TRIANGLES = 24u;
 
-    MobProxyInstance* instances = (MobProxyInstance*)mob_push.instances_address;
-    MobProxyInstance inst = instances[instance_index];
-    SetMeshOutputCounts(48u, 24u);
-
+MobProxyVertex mob_proxy_vertex(MobProxyInstance inst, uint vertex_index) {
     float cos_yaw = cos(inst.yaw_radians);
     float sin_yaw = sin(inst.yaw_radians);
     float4 body_color = unpack_mob_rgba8(inst.body_color_rgba);
@@ -109,30 +94,56 @@ void build_mob_proxy_mesh(
         inst.half_extents.z + heading_half.z * 0.65
     );
 
-    for (uint vertex_index = local_id.x; vertex_index < 48u; vertex_index += 32u) {
-        bool is_heading = vertex_index >= 24u;
-        uint local_vertex = is_heading ? (vertex_index - 24u) : vertex_index;
-        uint face_index = local_vertex >> 2u;
-        float3 corner = UNIT_CUBE_FACE_CORNERS[local_vertex];
-        float3 local_pos = is_heading
-            ? (heading_offset_local + corner * heading_half)
-            : (corner * inst.half_extents);
-        float3 world_pos = inst.center_world + rotate_yaw(local_pos, cos_yaw, sin_yaw);
-        float3 world_normal = rotate_yaw(UNIT_CUBE_FACE_NORMALS[face_index], cos_yaw, sin_yaw);
+    bool is_heading = vertex_index >= 24u;
+    uint local_vertex = is_heading ? (vertex_index - 24u) : vertex_index;
+    float3 corner = UNIT_CUBE_FACE_CORNERS[local_vertex];
+    float3 local_position = is_heading
+        ? (heading_offset_local + corner * heading_half)
+        : (corner * inst.half_extents);
+    float3 world_position = inst.center_world + rotate_yaw(local_position, cos_yaw, sin_yaw);
 
-        MobProxyVertex v;
-        v.clip_position = mul(mob_push.view_projection_matrix, float4(world_pos, 1.0));
-        v.world_normal = world_normal;
-        v.color = is_heading ? heading_color : body_color;
-        verts[vertex_index] = v;
+    MobProxyVertex vertex;
+    vertex.clip_position = mul(mob_push.view_projection_matrix, float4(world_position, 1.0));
+    vertex.world_normal = rotate_yaw(UNIT_CUBE_FACE_NORMALS[local_vertex >> 2u], cos_yaw, sin_yaw);
+    vertex.color = is_heading ? heading_color : body_color;
+    return vertex;
+}
+
+uint3 mob_proxy_triangle(uint triangle_index) {
+    return UNIT_CUBE_FACE_TRIS[triangle_index & 1u] + (triangle_index >> 1u) * 4u;
+}
+
+[shader("mesh")]
+[outputtopology("triangle")]
+[numthreads(32, 1, 1)]
+void build_mob_proxy_mesh(
+    uint3 group_id : SV_GroupID,
+    uint3 local_id : SV_GroupThreadID,
+    out indices uint3 tris[MOB_PROXY_TRIANGLES],
+    out vertices MobProxyVertex verts[MOB_PROXY_VERTICES]
+) {
+    uint instance_index = group_id.x;
+    if (instance_index >= mob_push.instance_count) {
+        SetMeshOutputCounts(0u, 0u);
+        return;
     }
 
-    for (uint tri_index = local_id.x; tri_index < 24u; tri_index += 32u) {
-        uint face = tri_index >> 1u;
-        uint tri_in_face = tri_index & 1u;
-        uint base_vertex = face * 4u;
-        tris[tri_index] = UNIT_CUBE_FACE_TRIS[tri_in_face] + base_vertex;
+    MobProxyInstance* instances = (MobProxyInstance*)mob_push.instances_address;
+    MobProxyInstance inst = instances[instance_index];
+    SetMeshOutputCounts(MOB_PROXY_VERTICES, MOB_PROXY_TRIANGLES);
+    for (uint vertex_index = local_id.x; vertex_index < MOB_PROXY_VERTICES; vertex_index += 32u) {
+        verts[vertex_index] = mob_proxy_vertex(inst, vertex_index);
     }
+    for (uint triangle_index = local_id.x; triangle_index < MOB_PROXY_TRIANGLES; triangle_index += 32u) {
+        tris[triangle_index] = mob_proxy_triangle(triangle_index);
+    }
+}
+
+[shader("vertex")]
+MobProxyVertex mob_proxy_shape_vertex(uint vertex_index : SV_VulkanVertexID) {
+    uint shape_vertex = vertex_index % (MOB_PROXY_TRIANGLES * 3u);
+    MobProxyInstance inst = ((MobProxyInstance*)mob_push.instances_address)[vertex_index / (MOB_PROXY_TRIANGLES * 3u)];
+    return mob_proxy_vertex(inst, mob_proxy_triangle(shape_vertex / 3u)[shape_vertex % 3u]);
 }
 
 [shader("fragment")]

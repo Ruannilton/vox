@@ -567,8 +567,8 @@ def t1_fa4_05_shader_abi_bindings_and_push_constants() -> tuple[bool, str]:
 
         rust_abi = run_cargo_test(package="vox-engine", test_filter="test_gpu_struct_abi_layouts")
         if rust_abi.timed_out or rust_abi.returncode != 0:
-            return False, f"Rust engine ABI test failed (DESCRIPTOR_SET_BINDING_COUNT==50 / VoxelPushConstants==96): {rust_abi.stderr.strip() or rust_abi.stdout.strip()}"
-    return True, "Shader ABI (bindings 46..49, StampChunkJob, CoarseStampJob, 50 descriptor bindings, 96B PushConstants) verified"
+            return False, f"Rust engine ABI test failed (DESCRIPTOR_SET_BINDING_COUNT==50 / VoxelPushConstants==104): {rust_abi.stderr.strip() or rust_abi.stdout.strip()}"
+    return True, "Shader ABI (bindings 46..49, StampChunkJob, CoarseStampJob, 50 descriptor bindings, 104B PushConstants) verified"
 
 
 def t1_fa4_06_assets_and_lod_sims_pass() -> tuple[bool, str]:

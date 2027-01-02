@@ -1,6 +1,13 @@
 import lib.gbuffer_guides;
+import lib.constants;
+import lib.geometry_list;
 
 static const uint MOB_TEXTURE_INDEX_NONE = 0xFFFFFFFFu;
+static const uint MOB_MESHLET_MAX_VERTICES = 64u;
+static const uint MOB_MESHLET_MAX_TRIANGLES = 126u;
+// bits 0..13 = meshlet visível | bits 14..20 = triângulo do meshlet
+static const uint MOB_TRIANGLE_ITEM_MASK = 0x3FFFu;
+static const uint MOB_TRIANGLE_SHIFT = 14u;
 
 struct BoneTransform {
     float4 rotation;
@@ -92,6 +99,7 @@ struct MobPushConstants {
     uint64_t indirect_cmd_address;
     uint     instance_count;
     uint     max_visible_items;
+    uint64_t geometry_address;
 };
 
 struct MobMeshVertexOut {
@@ -222,14 +230,35 @@ void mob_cull(uint3 dispatch_id : SV_DispatchThreadID) {
     }
 }
 
+MobMeshVertexOut mob_vertex(MobRenderInstance instance, uint vertex_index) {
+    MobGpuTable* table = (MobGpuTable*)mob_push.atlas_table_address;
+    MobVertex source = ((MobVertex*)table.vertices_address)[vertex_index];
+    BoneTransform bone = ((BoneTransform*)mob_push.poses_address)[instance.pose_offset + source.bone_id];
+    float3 world_position = bone.translation + rotate_by_quat(bone.rotation, source.position * bone.scale);
+
+    MobMeshVertexOut vertex;
+    vertex.clip_position = mul(mob_push.view_projection_matrix, float4(world_position, 1.0));
+    vertex.world_normal = rotate_by_quat(bone.rotation, source.normal);
+    vertex.color = unpack_mob_color(source.color_rgba);
+    vertex.uv = source.uv;
+    vertex.texture_index = source.texture_index;
+    return vertex;
+}
+
+uint3 mob_triangle_corners(uint triangle_index) {
+    MobGpuTable* table = (MobGpuTable*)mob_push.atlas_table_address;
+    uint packed_triangle = ((uint*)table.triangles_address)[triangle_index];
+    return uint3(packed_triangle & 0xFFu, (packed_triangle >> 8u) & 0xFFu, (packed_triangle >> 16u) & 0xFFu);
+}
+
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(32, 1, 1)]
 void build_mob_meshlet(
     uint3 group_id : SV_GroupID,
     uint3 local_id : SV_GroupThreadID,
-    out indices uint3 tris[126],
-    out vertices MobMeshVertexOut verts[64]
+    out indices uint3 tris[MOB_MESHLET_MAX_TRIANGLES],
+    out vertices MobMeshVertexOut verts[MOB_MESHLET_MAX_VERTICES]
 ) {
     uint work_index = group_id.x;
     if (work_index >= mob_push.max_visible_items) {
@@ -241,41 +270,72 @@ void build_mob_meshlet(
     MobVisibleMeshletItem* visible_items = (MobVisibleMeshletItem*)mob_push.visible_items_address;
     MobRenderInstance* instances = (MobRenderInstance*)mob_push.instances_address;
     MobMeshletHeader* meshlets = (MobMeshletHeader*)table.meshlets_address;
-    BoneTransform* poses = (BoneTransform*)mob_push.poses_address;
-    MobVertex* mob_vertices = (MobVertex*)table.vertices_address;
-    uint* mob_triangles = (uint*)table.triangles_address;
 
     MobVisibleMeshletItem item = visible_items[work_index];
     MobRenderInstance inst = instances[item.instance_index];
     MobMeshletHeader header = meshlets[item.meshlet_index];
-    uint vertex_count = min(header.counts & 0xFFFFu, 64u);
-    uint triangle_count = min(header.counts >> 16u, 126u);
+    uint vertex_count = min(header.counts & 0xFFFFu, MOB_MESHLET_MAX_VERTICES);
+    uint triangle_count = min(header.counts >> 16u, MOB_MESHLET_MAX_TRIANGLES);
     SetMeshOutputCounts(vertex_count, triangle_count);
 
-    for (uint vi = local_id.x; vi < vertex_count; vi += 32u) {
-        MobVertex mv = mob_vertices[header.vertex_offset + vi];
-        uint bone_idx = inst.pose_offset + mv.bone_id;
-        BoneTransform bone = poses[bone_idx];
-        float3 world_pos = bone.translation + rotate_by_quat(bone.rotation, mv.position * bone.scale);
-        float3 world_norm = rotate_by_quat(bone.rotation, mv.normal);
-
-        MobMeshVertexOut out_v;
-        out_v.clip_position = mul(mob_push.view_projection_matrix, float4(world_pos, 1.0));
-        out_v.world_normal = world_norm;
-        out_v.color = unpack_mob_color(mv.color_rgba);
-        out_v.uv = mv.uv;
-        out_v.texture_index = mv.texture_index;
-        verts[vi] = out_v;
+    for (uint vertex_index = local_id.x; vertex_index < vertex_count; vertex_index += 32u) {
+        verts[vertex_index] = mob_vertex(inst, header.vertex_offset + vertex_index);
     }
-
-    for (uint ti = local_id.x; ti < triangle_count; ti += 32u) {
-        uint packed_tri = mob_triangles[header.triangle_offset + ti];
-        tris[ti] = uint3(
-            packed_tri & 0xFFu,
-            (packed_tri >> 8u) & 0xFFu,
-            (packed_tri >> 16u) & 0xFFu
-        );
+    for (uint triangle_index = local_id.x; triangle_index < triangle_count; triangle_index += 32u) {
+        tris[triangle_index] = mob_triangle_corners(header.triangle_offset + triangle_index);
     }
+}
+
+GeometryList mob_triangles() {
+    return geometry_list_at(mob_push.geometry_address, MOB_TRIANGLE_CAPACITY, 0u);
+}
+
+uint visible_mob_meshlet_count() {
+    return min(((uint*)mob_push.indirect_cmd_address)[0u], mob_push.max_visible_items);
+}
+
+MobMeshletHeader visible_mob_meshlet(MobVisibleMeshletItem item) {
+    MobGpuTable* table = (MobGpuTable*)mob_push.atlas_table_address;
+    return ((MobMeshletHeader*)table.meshlets_address)[item.meshlet_index];
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void prepare_mob_triangles() {
+    mob_triangles().prepare((visible_mob_meshlet_count() + 31u) / 32u);
+}
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void expand_mob_triangles(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint item_index = geometry_list_item(group_id) * 32u + local_id.x;
+    uint triangle_count = 0u;
+    if (item_index < visible_mob_meshlet_count()) {
+        MobVisibleMeshletItem item = ((MobVisibleMeshletItem*)mob_push.visible_items_address)[item_index];
+        triangle_count = min(visible_mob_meshlet(item).counts >> 16u, MOB_MESHLET_MAX_TRIANGLES);
+    }
+    uint first_record = mob_triangles().allocate(triangle_count);
+    uint last_record = min(first_record + triangle_count, MOB_TRIANGLE_CAPACITY);
+    uint* records = mob_triangles().records();
+    for (uint record = first_record; record < last_record; record++) {
+        records[record] = item_index | ((record - first_record) << MOB_TRIANGLE_SHIFT);
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void finalize_mob_triangles() {
+    mob_triangles().finalize_triangles();
+}
+
+[shader("vertex")]
+MobMeshVertexOut mob_triangle_vertex(uint vertex_index : SV_VulkanVertexID) {
+    uint record = mob_triangles().records()[vertex_index / 3u];
+    MobVisibleMeshletItem item = ((MobVisibleMeshletItem*)mob_push.visible_items_address)[record & MOB_TRIANGLE_ITEM_MASK];
+    MobMeshletHeader header = visible_mob_meshlet(item);
+    uint3 corners = mob_triangle_corners(header.triangle_offset + (record >> MOB_TRIANGLE_SHIFT));
+    MobRenderInstance instance = ((MobRenderInstance*)mob_push.instances_address)[item.instance_index];
+    return mob_vertex(instance, header.vertex_offset + corners[vertex_index % 3u]);
 }
 
 [shader("fragment")]
