@@ -8,6 +8,8 @@ use vox_vpack::{
     BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME, BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER,
     BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT, BLOCK_DEFINITION_FLAG_CAST_SHADOWS,
     BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK, BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER,
+    BLOCK_DEFINITION_FLAG_FOLIAGE_SCATTER, BLOCK_DEFINITION_FLAG_FOLIAGE_SOFT_LIGHT,
+    BLOCK_DEFINITION_FLAG_FOLIAGE_TUFTS,
     BLOCK_DEFINITION_FLAG_NON_SOLID, BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL,
     BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES, BLOCK_DEFINITION_FLAG_SUBVOXEL,
     BLOCK_DEFINITION_FLAG_TRANSLUCENT, BLOCK_DEFINITION_FLAG_TRANSPARENT,
@@ -225,6 +227,8 @@ pub(crate) fn build_vpack_data(
             flags |= BLOCK_DEFINITION_FLAG_NON_SOLID;
             solid_value = false;
         }
+
+        flags |= parse_block_foliage(&context_label, fields, is_full_cube)?;
 
         let emission_color = parse_emission_color(&context_label, fields.get("emission"))?;
 
@@ -1162,6 +1166,52 @@ fn parse_block_wind(context_label: &str, fields: &Map<String, Value>) -> Result<
         1.0
     };
     Ok(pack_block_wind(style, strength))
+}
+
+fn parse_block_foliage(
+    context_label: &str,
+    fields: &Map<String, Value>,
+    is_full_cube: bool,
+) -> Result<u32, String> {
+    let Some(value) = fields.get("foliage").filter(|item| !item.is_null()) else {
+        return Ok(0);
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("{context_label}: 'foliage' deve ser objeto"))?;
+    let mut flags = 0;
+    for (key, item) in object {
+        let flag = match key.as_str() {
+            "tufts" => BLOCK_DEFINITION_FLAG_FOLIAGE_TUFTS,
+            "scatter" => BLOCK_DEFINITION_FLAG_FOLIAGE_SCATTER,
+            "soft_light" => BLOCK_DEFINITION_FLAG_FOLIAGE_SOFT_LIGHT,
+            _ => {
+                return Err(format!(
+                    "{context_label}: chave desconhecida 'foliage.{key}' (use 'tufts', 'scatter' ou 'soft_light')"
+                ));
+            }
+        };
+        let enabled = item
+            .as_bool()
+            .ok_or_else(|| format!("{context_label}: 'foliage.{key}' deve ser booleano"))?;
+        if enabled {
+            flags |= flag;
+        }
+    }
+    let has_tufts = flags & BLOCK_DEFINITION_FLAG_FOLIAGE_TUFTS != 0;
+    let renders_inner_faces =
+        fields.get("render_inner_faces").and_then(Value::as_bool) == Some(true);
+    if has_tufts && (!is_full_cube || renders_inner_faces) {
+        return Err(format!(
+            "{context_label}: 'foliage.tufts' exige cubo inteiro sem 'render_inner_faces'"
+        ));
+    }
+    if flags & BLOCK_DEFINITION_FLAG_FOLIAGE_SCATTER != 0 && is_full_cube {
+        return Err(format!(
+            "{context_label}: 'foliage.scatter' não vale para cubo inteiro"
+        ));
+    }
+    Ok(flags)
 }
 
 fn inferred_wind_style(fields: &Map<String, Value>) -> u32 {

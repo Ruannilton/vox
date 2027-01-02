@@ -1,7 +1,7 @@
 {
   "name": "flor_murcha",
-  "mesh": "builtin:cross",
-  "texture": "plants/flor_murcha",
+  "mesh": "meshes/touceira_baixa.json",
+  "texture": "foliage/flor_murcha",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -34,5 +34,9 @@
   },
   "wind": {
     "style": "blade"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

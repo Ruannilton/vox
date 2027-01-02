@@ -1,7 +1,7 @@
 {
   "name": "large_fern",
-  "mesh": "builtin:cross",
-  "texture": "large_fern_bottom",
+  "mesh": "meshes/samambaia_alta.json",
+  "texture": "foliage/large_fern",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -10,5 +10,9 @@
   },
   "tags": [
     "edible_grass"
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

@@ -1,7 +1,7 @@
 {
   "name": "amoreira",
-  "mesh": "builtin:cross",
-  "texture": "plants/amoreira",
+  "mesh": "meshes/arbusto.json",
+  "texture": "foliage/amoreira",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -57,5 +57,9 @@
         "tag": "fertile_soil"
       }
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

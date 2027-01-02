@@ -1,7 +1,7 @@
 {
   "name": "broto_lavanda",
-  "mesh": "builtin:cross",
-  "texture": "plants/broto",
+  "mesh": "meshes/touceira_baixa.json",
+  "texture": "foliage/broto",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -46,5 +46,9 @@
       "tag": "soil"
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

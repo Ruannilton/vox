@@ -86,6 +86,12 @@ Aceita um objeto único, um array `[...]` ou `{"blocks": [...]}`.
 - `texture` *(obrigatório)*: string única ou objeto com `all`, `sides`, `top`, `bottom`, `front`, `back`, `left`, `right`.
 - `transparent`, `translucent`, `opacity`, `roughness`, `cast_shadows`, `solid`, `dynamic_light`, `tags` (opcionais).
 - `cull_neighbors` *(padrão `!transparent && solid`; `false` trata o bloco como ar no culling de faces vizinhas, sem afetar colisão)*, `render_inner_faces` *(padrão `false`; emite faces traseiras, ex.: grades e vidros)*, `cull_same_block` *(padrão `false`; suprime a face entre dois blocos iguais)*.
+- `foliage` *(opcional)*: objeto com três chaves booleanas, todas `false` por padrão.
+  - `tufts`: cada face visível ganha um ramo de folhas maior que o bloco. Só em cubo inteiro, sem `render_inner_faces`. A textura é o desenho de um ramo com contorno transparente e miolo opaco (a faixa de 28% a 72% cobre a face do bloco). Usar com `cull_neighbors: true`, que esconde as folhas de dentro da copa.
+  - `scatter`: giro, deslocamento de até `0,18` bloco e escala de `0,85` a `1,15` por posição. Não usar em plantas que empilham, como cana e cipó.
+  - `soft_light`: inclina a normal da folhagem para cima, para suavizar o contraste entre os planos.
+- **Modelos de planta**: uma malha `.json` pode passar do bloco até raio horizontal `0,88` a partir do centro e altura de `-0,25` a `1,4`.
+- **Tamanho das texturas**: texturas de tamanhos diferentes convivem no mesmo pacote quando o maior é múltiplo inteiro do menor. As menores são ampliadas repetindo pixels, e o pacote inteiro passa a ocupar a memória do tamanho maior.
 - `emission`: `[r, g, b]` (`>= 0`).
 - `light`: nome de emissor em `emitters/` ou objeto inline (`type`: `point|spot|directional|aura`, `color`, `intensity`, `range`, `offset`, `direction`, `cast_shadows`, `flicker`, `flicker_hz`, `pulse`, `pulse_hz`, `dynamic`).
 - `physics`: `blocking`, `hittable`, `friction` (`>= 0`), `restitution` (`[0, 1]`).

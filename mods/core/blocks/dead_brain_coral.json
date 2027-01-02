@@ -1,8 +1,12 @@
 {
   "name": "dead_brain_coral",
-  "mesh": "builtin:cross",
-  "texture": "dead_brain_coral",
+  "mesh": "meshes/arbusto_baixo.json",
+  "texture": "foliage/dead_brain_coral",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

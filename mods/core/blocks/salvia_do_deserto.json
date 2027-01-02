@@ -1,7 +1,7 @@
 {
   "name": "salvia_do_deserto",
-  "mesh": "builtin:cross",
-  "texture": "plants/salvia_do_deserto",
+  "mesh": "meshes/arbusto_baixo.json",
+  "texture": "foliage/salvia_do_deserto",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -64,5 +64,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 14400.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

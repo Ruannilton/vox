@@ -1,7 +1,7 @@
 {
   "name": "oak_sapling",
-  "mesh": "builtin:cross",
-  "texture": "oak_sapling",
+  "mesh": "meshes/muda.json",
+  "texture": "foliage/oak_sapling",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -53,5 +53,9 @@
   ],
   "tags": [
     "sapling"
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

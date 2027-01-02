@@ -1,9 +1,15 @@
 {
   "name": "bush",
-  "mesh": "meshes/grass.vmesh",
-  "texture": "plants/firefly_bush",
+  "mesh": "meshes/arbusto.json",
+  "texture": "foliage/bush",
   "solid": false,
   "wind": {
     "style": "blade"
+  },
+  "transparent": true,
+  "cast_shadows": false,
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

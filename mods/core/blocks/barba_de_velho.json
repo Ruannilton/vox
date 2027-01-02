@@ -1,7 +1,7 @@
 {
   "name": "barba_de_velho",
-  "mesh": "builtin:cross",
-  "texture": "plants/barba_de_velho",
+  "mesh": "meshes/coluna.json",
+  "texture": "foliage/barba_de_velho",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -64,5 +64,9 @@
       ]
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
   }
 }

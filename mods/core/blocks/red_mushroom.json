@@ -1,7 +1,7 @@
 {
   "name": "red_mushroom",
-  "mesh": "builtin:cross",
-  "texture": "red_mushroom",
+  "mesh": "meshes/cogumelo.json",
+  "texture": "foliage/red_mushroom",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -56,5 +56,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 1800.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": false
+  }
 }

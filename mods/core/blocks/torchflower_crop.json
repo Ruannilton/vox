@@ -1,11 +1,15 @@
 {
   "name": "torchflower_crop",
-  "mesh": "builtin:cross",
-  "texture": "torchflower_crop_stage0",
+  "mesh": "meshes/touceira_baixa.json",
+  "texture": "foliage/torchflower_crop",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "wind": {
     "style": "blade"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

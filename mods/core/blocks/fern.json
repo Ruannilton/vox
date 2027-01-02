@@ -1,7 +1,7 @@
 {
   "name": "fern",
-  "mesh": "builtin:cross",
-  "texture": "fern",
+  "mesh": "meshes/samambaia.json",
+  "texture": "foliage/fern",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -10,5 +10,9 @@
   },
   "tags": [
     "edible_grass"
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

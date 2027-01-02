@@ -1,7 +1,7 @@
 {
   "name": "cogumelo_luminoso",
-  "mesh": "builtin:cross",
-  "texture": "plants/cogumelo_luminoso",
+  "mesh": "meshes/cogumelo.json",
+  "texture": "foliage/cogumelo_luminoso",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -63,5 +63,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 1800.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": false
+  }
 }

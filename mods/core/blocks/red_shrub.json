@@ -1,11 +1,15 @@
 {
   "name": "red_shrub",
-  "mesh": "builtin:cross",
-  "texture": "red_shrub",
+  "mesh": "meshes/arbusto_baixo.json",
+  "texture": "foliage/red_shrub",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "wind": {
     "style": "blade"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

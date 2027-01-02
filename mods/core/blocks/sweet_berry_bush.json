@@ -1,7 +1,7 @@
 {
   "name": "sweet_berry_bush",
-  "mesh": "builtin:cross",
-  "texture": "sweet_berry_bush_stage0",
+  "mesh": "meshes/arbusto_baixo.json",
+  "texture": "foliage/sweet_berry_bush",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -10,5 +10,9 @@
   ],
   "wind": {
     "style": "blade"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

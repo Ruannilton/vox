@@ -89,8 +89,12 @@ static const uint BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES   = 32;
 static const uint BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK      = 64;
 static const uint BLOCK_DEFINITION_FLAG_TRANSLUCENT          = 128;
 static const uint BLOCK_DEFINITION_FLAG_SUBVOXEL             = 512u;
+static const uint BLOCK_DEFINITION_FLAG_FOLIAGE_TUFTS        = 1024u;
+static const uint BLOCK_DEFINITION_FLAG_FOLIAGE_SCATTER      = 2048u;
+static const uint BLOCK_DEFINITION_FLAG_FOLIAGE_SOFT_LIGHT   = 4096u;
 static const uint TRANSITION_FACE_SHIFT              = 16u;
 static const uint TRANSITION_COARSE_MESH_BIT         = 1u << 19u;
+static const uint TRANSITION_FOLIAGE_SHADE_SHIFT     = 20u;
 static const uint NO_TEMPLATE_UV_OFFSET              = 0xFFFFFFFFu;
 
 static const uint SUBVOXEL_GRID_DIMENSION              = 16u;

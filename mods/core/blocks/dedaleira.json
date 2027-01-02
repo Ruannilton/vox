@@ -1,7 +1,7 @@
 {
   "name": "dedaleira",
-  "mesh": "builtin:cross",
-  "texture": "plants/dedaleira",
+  "mesh": "meshes/touceira_alta.json",
+  "texture": "foliage/dedaleira",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -40,5 +40,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

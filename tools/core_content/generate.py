@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from biomes import write_biomes
 from blocks import append_block_order, retag_existing_blocks, write_building_blocks
 from check import find_problems
+from foliage import write_foliage
 from meshes import write_meshes
 from mobs import write_mobs
 from ores import write_ores
@@ -25,6 +26,7 @@ def main() -> int:
     write_plants(blocks)
     write_trees(blocks)
     retag_existing_blocks()
+    write_foliage()
     write_mobs()
     write_biomes(write_structures())
     write_ores()

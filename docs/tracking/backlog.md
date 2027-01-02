@@ -75,6 +75,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | --- | --- | --- |
 | BLK-126 | **Clarão de granulação na luz global** | No Ultra, `full` e `reduced`, a imagem inteira fica granulada por um instante, cerca de uma vez a cada 2 s, perto da origem do mundo; a 1000 blocos não ocorre (visto na 0.1.279 e com os shaders da 0.1.278). Causa desconhecida; conferir quem chama `invalidate_history` |
 | BLK-127 | **Travamento ao redimensionar a janela na abertura** | Visto uma vez na 0.1.279, com um roteiro que redimensiona a janela logo ao abrir; não se repetiu redimensionando mais tarde |
+| BLK-128 | **Cena escurece por um instante ao se aproximar de uma floresta** | Visto em 2027-01-01 na 0.1.278 e na 0.1.284, perto de 70 blocos da floresta: 2 quadros gravados mais escuros, logo após uma pausa de 0,6 a 0,9 s. A câmera andava por teleportes seguidos na build de debug; não se sabe se ocorre andando normalmente |
 
 ### Feature
 

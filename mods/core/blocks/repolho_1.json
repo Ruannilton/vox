@@ -1,7 +1,7 @@
 {
   "name": "repolho_1",
-  "mesh": "meshes/cultivo.json",
-  "texture": "plants/repolho_1",
+  "mesh": "meshes/touceira_baixa.json",
+  "texture": "foliage/repolho_1",
   "solid": false,
   "transparent": true,
   "cast_shadows": false,
@@ -46,5 +46,9 @@
       "tag": "soil"
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
   }
 }
