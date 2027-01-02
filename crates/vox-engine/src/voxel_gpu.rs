@@ -1343,6 +1343,7 @@ impl VoxelGpu {
             vegetation.wait_pipeline();
         }
         info!("Destruindo recursos GPU do voxel engine");
+        gpu.geometry.destroy(gpu);
         unsafe {
             if self.descriptor_pool != vk::DescriptorPool::null() {
                 gpu.device

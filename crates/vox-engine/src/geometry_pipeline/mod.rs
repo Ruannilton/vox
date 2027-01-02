@@ -1,3 +1,4 @@
+mod compute_terrain;
 mod mesh_shader;
 
 use std::ffi::CStr;
@@ -12,7 +13,10 @@ use crate::voxel_gpu_pipelines::{
 };
 use crate::vulkan::GpuContext;
 
+pub(crate) use compute_terrain::ComputeTerrainGeometry;
 pub(crate) use mesh_shader::MeshShaderGeometry;
+
+pub(crate) type AssemblyRecorder = Box<dyn Fn(&ash::Device, vk::CommandBuffer, AssemblyDispatch)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GeometryFamily {
@@ -44,6 +48,48 @@ pub(crate) enum GeometryDraw {
         buffer: vk::Buffer,
         offset: vk::DeviceSize,
     },
+    Expanded {
+        buffer: vk::Buffer,
+        address: vk::DeviceAddress,
+        phase: GeometryPhase,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GeometryPhase {
+    First,
+    Second,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerrainFaceDraw {
+    Indexed,
+    Unindexed,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum AssemblyGroups {
+    Direct(u32),
+    Indirect {
+        buffer: vk::Buffer,
+        offset: vk::DeviceSize,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AssemblyDispatch {
+    pub(crate) pipeline: vk::Pipeline,
+    pub(crate) address: vk::DeviceAddress,
+    pub(crate) groups: AssemblyGroups,
+}
+
+pub(crate) struct PhasedAssembly {
+    pub(crate) family: GeometryFamily,
+    pub(crate) phase: GeometryPhase,
+    pub(crate) sources: GeometrySources,
+    pub(crate) world: Vec<ResourceHandle>,
+    pub(crate) telemetry_tag: u32,
+    pub(crate) record: AssemblyRecorder,
 }
 
 #[derive(Clone, Copy)]
@@ -61,6 +107,7 @@ pub(crate) struct GeometryPipelineDescription<'a> {
 pub(crate) struct GeometrySources {
     pub(crate) storage: Vec<ResourceHandle>,
     pub(crate) indirect: Vec<ResourceHandle>,
+    pub(crate) expanded: Option<ResourceHandle>,
 }
 
 pub(crate) trait GeometryPipeline: Send + Sync {
@@ -80,12 +127,32 @@ pub(crate) trait GeometryPipeline: Send + Sync {
         sources: GeometrySources,
     ) -> GeometrySources;
 
+    fn declare_phased_assembly(
+        &self,
+        graph: &mut FrameGraph,
+        assembly: PhasedAssembly,
+    ) -> GeometrySources {
+        self.declare_assembly(graph, assembly.family, assembly.sources)
+    }
+
+    fn destroy(&self, _gpu: &GpuContext) {}
+
     fn record_draw(
         &self,
         command_buffer: vk::CommandBuffer,
         family: GeometryFamily,
         draw: GeometryDraw,
     );
+}
+
+impl TerrainFaceDraw {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "indexed" => Some(Self::Indexed),
+            "unindexed" => Some(Self::Unindexed),
+            _ => None,
+        }
+    }
 }
 
 impl GeometrySources {
@@ -156,6 +223,9 @@ fn create_geometry_pipeline(
     let viewport_state = vk::PipelineViewportStateCreateInfo::default()
         .viewport_count(1)
         .scissor_count(1);
+    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
+    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
     let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(vk::PolygonMode::FILL)
         .cull_mode(description.cull_mode)
@@ -172,6 +242,8 @@ fn create_geometry_pipeline(
         .push_next(&mut rendering_info)
         .stages(&stages)
         .viewport_state(&viewport_state)
+        .vertex_input_state(&vertex_input)
+        .input_assembly_state(&input_assembly)
         .rasterization_state(&rasterization)
         .multisample_state(&multisample)
         .depth_stencil_state(&depth_stencil)
@@ -279,6 +351,7 @@ mod tests {
             let sources = GeometrySources {
                 storage: vec![queue],
                 indirect: vec![queue],
+                expanded: None,
             };
             sources.read_by(&mut graph, pass);
             let usages: Vec<ResourceUsage> = graph.passes[pass.0 as usize]

@@ -431,11 +431,13 @@ void build_coarse_region_mesh(
     uint chunk_transition = chunk_transition_bits(chunk.transition_flags, chunk.transition_param) | TRANSITION_COARSE_MESH_BIT;
     int axis_u = (plane_axis + 1) % 3;
     int axis_v = (plane_axis + 2) % 3;
+    float plane_world = coarse_plane_position(
+        chunk.chunk_world_origin, plane_axis, plane_cell_base[plane_axis], plane_positive);
 
     for (uint q = 0u; q < plane_quad_count; q++) {
         int3 cell = plane_cell_base;
         uint material = plane_merged_material;
-        uint cell_span = plane_merged ? 2u : 1u;
+        float quad_size = float(COARSE_VOXEL_SCALE) * 2.0;
         if (plane_merged) {
             cell[axis_u] = region_base[axis_u];
             cell[axis_v] = region_base[axis_v];
@@ -451,15 +453,31 @@ void build_coarse_region_mesh(
                 }
                 seen++;
             }
+            quad_size = float(COARSE_VOXEL_SCALE);
         }
 
-        [unroll]
-        for (uint corner = 0u; corner < COARSE_QUAD_VERTEX_COUNT; corner++) {
-            verts[vertex_cursor + corner] = coarse_quad_vertex(
-                chunk.chunk_world_origin, plane_direction, cell, cell_span, corner, material, chunk_transition);
+        float u0 = coarse_cell_position(chunk.chunk_world_origin, axis_u, cell[axis_u]);
+        float v0 = coarse_cell_position(chunk.chunk_world_origin, axis_v, cell[axis_v]);
+        float u1 = u0 + quad_size;
+        float v1 = v0 + quad_size;
+
+        float3 c00 = coarse_quad_corner(plane_axis, axis_u, axis_v, plane_world, u0, v0);
+        float3 c10 = coarse_quad_corner(plane_axis, axis_u, axis_v, plane_world, u1, v0);
+        float3 c11 = coarse_quad_corner(plane_axis, axis_u, axis_v, plane_world, u1, v1);
+        float3 c01 = coarse_quad_corner(plane_axis, axis_u, axis_v, plane_world, u0, v1);
+
+        verts[vertex_cursor + 0u] = coarse_vertex(c00, material, chunk_transition);
+        verts[vertex_cursor + 1u] = coarse_vertex(c10, material, chunk_transition);
+        verts[vertex_cursor + 2u] = coarse_vertex(c11, material, chunk_transition);
+        verts[vertex_cursor + 3u] = coarse_vertex(c01, material, chunk_transition);
+
+        if (plane_positive) {
+            tris[triangle_cursor + 0u] = uint3(vertex_cursor + 0u, vertex_cursor + 1u, vertex_cursor + 2u);
+            tris[triangle_cursor + 1u] = uint3(vertex_cursor + 0u, vertex_cursor + 2u, vertex_cursor + 3u);
+        } else {
+            tris[triangle_cursor + 0u] = uint3(vertex_cursor + 0u, vertex_cursor + 2u, vertex_cursor + 1u);
+            tris[triangle_cursor + 1u] = uint3(vertex_cursor + 0u, vertex_cursor + 3u, vertex_cursor + 2u);
         }
-        tris[triangle_cursor + 0u] = coarse_quad_triangle(plane_direction, 0u) + vertex_cursor;
-        tris[triangle_cursor + 1u] = coarse_quad_triangle(plane_direction, 1u) + vertex_cursor;
         vertex_cursor += 4u;
         triangle_cursor += 2u;
     }

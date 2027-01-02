@@ -5,10 +5,15 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 ## Estado
 
 - **Responsável**: Claude
-- **Branch**: `claude/project-thread-jz1pp9` (PR 71, Fase 1)
+- **Branch**: `claude/project-thread-5aojen` (Fase 2)
 - **Atualizado em**: 2027-01-02
-- **Próximo passo**: `GEO-06`, em branch nova; a placa mínima só precisa ser decidida antes de `GEO-17`
-- **Bloqueios e achados**: Fase 1 concluída. RTX 3050 Laptop, replay padrão, 6 capturas por lado: GPU do quadro +0,4%, CPU +0,3%, 0 VUIDs, `untracked_frees=0`, sem diferença visível em 7 vistas (o único mob fotografado foi uma abelha). `DrawMeshP1` ficou 0,04 ms mais lento durante edições, por causa dos shaders (`BLK-134`). Com várias entradas de mesh no mesmo `.spv` o `spirv-val` falha, por isso cada entrada tem módulo próprio (`<entrada>.mesh.spv`). A seleção aceita Vulkan 1.3 com aviso e só avisa quando `maxMeshWorkGroupCount[0]` fica abaixo de 116 mil itens; dividir o despacho continua pendente. `GeometryPipeline` (`geometry_pipeline/`) declara a montagem no grafo antes do passe de desenho; formas de tamanho fixo ainda não passam por `declare_assembly`. A água soma vértices só dentro do subgrupo. Falta uma placa sem mesh shader para o teste final.
+- **Próximo passo**: medir no PC (`GEO-07`, 0 VUIDs; `GEO-08`, critério 4). Não iniciar a Fase 3 antes do resultado
+- **Bloqueios e achados**:
+  - Flag de teste `--compute-terrain indexed|unindexed`: só o terreno próximo opaco é montado em compute; o resto segue por mesh shader (`GeometryPipelineKind::ComputeTerrain`, a remover em `GEO-13`).
+  - `BLK-134`: as fórmulas compartilhadas voltaram a gerar quase o mesmo SPIR-V de antes da Fase 1 em `heavy` e `lod`; `build_brick_mesh` também passou a usar `lib/brick_geometry.slang`. Falta confirmar o tempo no PC.
+  - A lista de faces é um buffer transitório de 32 MiB para 4.194.304 faces, comum às duas fases. O endereço dela vai em `batch_job_offset` e `edit_job_offset` das push constants, que o terreno não usa.
+  - Tolerância de imagem: `python tools/sim/geometry_expansion_sim.py compare <mesh.png> <compute.png> [<mesh_2.png>]`; diferença média até 1/255 e até 0,5% dos pixels com diferença acima de 32/255, ou 1,5 vez o ruído entre duas imagens do mesmo pipeline.
+  - Achados da Fase 1 que continuam valendo: cada entrada de mesh tem módulo próprio; a água soma vértices só dentro do subgrupo; formas de tamanho fixo ainda não passam por `declare_assembly`; falta uma placa sem mesh shader para o teste final.
 
 ## Regras de Execução
 
@@ -47,7 +52,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Protótipo do terreno
 
-- [ ] **GEO-06 — Simular registros e fixar a tolerância**
+- [x] **GEO-06 — Simular registros e fixar a tolerância**
   - **Depende de**: `GEO-05`
   - **Escopo**: `tools/sim/geometry_expansion_sim.py`: empacotamento, capacidade, duas fases, divisão do despacho, igualdade de vértices e métrica de comparação de imagem.
   - **Validação**: `python tools/sim/geometry_expansion_sim.py`.

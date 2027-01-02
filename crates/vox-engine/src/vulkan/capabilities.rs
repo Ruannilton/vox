@@ -51,6 +51,8 @@ pub(crate) struct DeviceFeatureSupport {
     pub(crate) synchronization2: bool,
     pub(crate) shader_demote_to_helper_invocation: bool,
     pub(crate) mesh_shader: bool,
+    pub(crate) multi_draw_indirect: bool,
+    pub(crate) draw_indirect_count: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -182,7 +184,7 @@ impl DeviceCapabilities {
             ));
         }
         let (limit_name, group_limit) = match kind {
-            GeometryPipelineKind::MeshShader => (
+            GeometryPipelineKind::MeshShader | GeometryPipelineKind::ComputeTerrain => (
                 "maxMeshWorkGroupCount",
                 self.limits
                     .max_mesh_work_group_count
@@ -264,8 +266,12 @@ impl DeviceCapabilities {
                 "shaderDemoteToHelperInvocation",
             ),
         ];
-        if kind == GeometryPipelineKind::MeshShader {
+        if kind.requires_mesh_shader() {
             required.push((features.mesh_shader, "meshShader"));
+        }
+        if kind != GeometryPipelineKind::MeshShader {
+            required.push((features.multi_draw_indirect, "multiDrawIndirect"));
+            required.push((features.draw_indirect_count, "drawIndirectCount"));
         }
         required
     }
@@ -326,7 +332,9 @@ impl DeviceCapabilities {
 
 pub(crate) fn required_device_extensions(kind: GeometryPipelineKind) -> &'static [&'static CStr] {
     match kind {
-        GeometryPipelineKind::MeshShader => &MESH_SHADER_DEVICE_EXTENSIONS,
+        GeometryPipelineKind::MeshShader | GeometryPipelineKind::ComputeTerrain => {
+            &MESH_SHADER_DEVICE_EXTENSIONS
+        }
         GeometryPipelineKind::ComputeExpansion => &COMMON_DEVICE_EXTENSIONS,
     }
 }
@@ -398,6 +406,8 @@ fn query_features(
         synchronization2: vulkan13.synchronization2 == vk::TRUE,
         shader_demote_to_helper_invocation: vulkan13.shader_demote_to_helper_invocation == vk::TRUE,
         mesh_shader: mesh_shader.mesh_shader == vk::TRUE,
+        multi_draw_indirect: base.multi_draw_indirect == vk::TRUE,
+        draw_indirect_count: vulkan12.draw_indirect_count == vk::TRUE,
     }
 }
 
@@ -488,6 +498,8 @@ mod tests {
                 synchronization2: true,
                 shader_demote_to_helper_invocation: true,
                 mesh_shader: true,
+                multi_draw_indirect: true,
+                draw_indirect_count: true,
             },
             limits: DeviceLimitSupport {
                 max_compute_work_group_count: [PEAK_GEOMETRY_GROUPS, 65_535, 65_535],

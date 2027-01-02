@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::geometry_pipeline::TerrainFaceDraw;
+
 pub const DEFAULT_TRACY_SAVE_INTERVAL_SECS: u64 = 30;
 pub const MIN_TRACY_SAVE_INTERVAL_SECS: u64 = 1;
 pub const MAX_TRACY_SAVE_INTERVAL_SECS: u64 = 3600;
@@ -21,6 +23,7 @@ pub struct CliOptions {
     pub disable_async_compute: bool,
     pub validate_surface_readback: bool,
     pub validation: bool,
+    pub terrain_faces: Option<TerrainFaceDraw>,
     pub config_path: Option<PathBuf>,
     pub pack_path_override: Option<PathBuf>,
     pub conflicting_record_flags: bool,
@@ -61,6 +64,7 @@ impl Default for CliOptions {
             disable_async_compute: false,
             validate_surface_readback: false,
             validation: false,
+            terrain_faces: None,
             config_path: None,
             pack_path_override: None,
             conflicting_record_flags: false,
@@ -112,6 +116,8 @@ pub enum CliError {
     InvalidTracySaveInterval,
     #[error("Flag {flag} exige um número inteiro não negativo")]
     InvalidBenchNumber { flag: &'static str },
+    #[error("Flag --compute-terrain exige indexed ou unindexed")]
+    InvalidTerrainFaceDraw,
     #[error("Flag --fixed-dt exige um número positivo finito em segundos")]
     InvalidFixedDt,
 }
@@ -161,6 +167,15 @@ impl CliOptions {
                 }
                 "--validation" => {
                     options.validation = true;
+                }
+                "--compute-terrain" => {
+                    index += 1;
+                    options.terrain_faces = Some(
+                        arguments
+                            .get(index)
+                            .and_then(|value| TerrainFaceDraw::from_name(value))
+                            .ok_or(CliError::InvalidTerrainFaceDraw)?,
+                    );
                 }
                 "--validate-surface-readback" => {
                     options.validate_surface_readback = true;
@@ -360,6 +375,7 @@ impl CliOptions {
         let alters_frame_time = self.replay_path.is_some()
             || self.validation
             || self.validate_surface_readback
+            || self.terrain_faces.is_some()
             || self.disable_async_compute;
         self.measurements_path
             .as_deref()
@@ -406,6 +422,25 @@ mod tests {
         assert_eq!(
             parsed.pack_path_override,
             Some(PathBuf::from("custom.vpack"))
+        );
+    }
+
+    #[test]
+    fn compute_terrain_flag_selects_the_face_draw() {
+        let parse = |arguments: &[&str]| {
+            CliOptions::parse_from_args(arguments.iter().map(|argument| argument.to_string()))
+        };
+        assert_eq!(parse(&[]).expect("sem flags").terrain_faces, None);
+        for (name, expected) in [
+            ("indexed", TerrainFaceDraw::Indexed),
+            ("unindexed", TerrainFaceDraw::Unindexed),
+        ] {
+            let options = parse(&["--compute-terrain", name]).expect("valor conhecido");
+            assert_eq!(options.terrain_faces, Some(expected));
+        }
+        assert_eq!(
+            parse(&["--compute-terrain", "outro"]),
+            Err(CliError::InvalidTerrainFaceDraw)
         );
     }
 

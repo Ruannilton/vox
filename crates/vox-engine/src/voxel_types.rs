@@ -119,6 +119,14 @@ pub const WORK_QUEUE_APPEND_COUNT_WORD: usize = 0;
 pub const WORK_QUEUE_OVERFLOW_WORD: usize = 1;
 pub const WORK_QUEUE_INDIRECT_X_WORD: usize = 2;
 
+pub(crate) const TERRAIN_FACE_CAPACITY: usize = 4_194_304;
+pub(crate) const TERRAIN_FACES_PER_DRAW: usize = 16_384;
+pub(crate) const TERRAIN_FACE_DRAW_MAXIMUM: usize = TERRAIN_FACE_CAPACITY / TERRAIN_FACES_PER_DRAW;
+pub(crate) const TERRAIN_FACE_COMMAND_WORDS: usize = 5;
+pub(crate) const TERRAIN_FACE_DISPATCH_WORD: usize = 3;
+pub(crate) const TERRAIN_FACE_DRAW_COUNT_WORD: usize = 6;
+pub(crate) const TERRAIN_FACE_STATE_WORDS: usize = 8;
+
 pub const NEIGHBOR_OFFSETS: [ChunkCoordinate; 6] = [
     [1, 0, 0],
     [-1, 0, 0],
@@ -810,6 +818,18 @@ pub struct VoxelPushConstants {
     pub edit_job_offset: u32,
     pub visible_chunk_capacity: u32,
     pub stamp_job_count: u32,
+}
+
+impl VoxelPushConstants {
+    // endereço da geometria expandida: palavra baixa em batch_job_offset, palavra alta em edit_job_offset
+    pub(crate) const GEOMETRY_ADDRESS_OFFSET: u32 =
+        std::mem::offset_of!(VoxelPushConstants, batch_job_offset) as u32;
+
+    pub(crate) fn with_geometry_address(mut self, address: u64) -> Self {
+        self.batch_job_offset = address as u32;
+        self.edit_job_offset = (address >> 32) as u32;
+        self
+    }
 }
 
 // bits 0..15 = voxel_index (x|z<<5|y<<10) | bits 16..32 = block_id

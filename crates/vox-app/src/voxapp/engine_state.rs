@@ -296,6 +296,7 @@ impl EngineState {
             config.frames_in_flight,
             cli.disable_async_compute,
             cli.validation,
+            cli.terrain_faces,
         ) {
             Ok(context) => Arc::new(context),
             Err(err) => {

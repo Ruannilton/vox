@@ -59,6 +59,18 @@ static const uint COARSE_ITEM_TRANSITION_MASK  = 0x3u;
 static const uint MESH_VERTEX_MAXIMUM   = 256;
 static const uint MESH_TRIANGLE_MAXIMUM = 192;
 
+static const uint TERRAIN_FACE_CAPACITY            = 4194304u;
+static const uint TERRAIN_FACES_PER_DRAW           = 16384u;
+static const uint TERRAIN_FACE_DRAW_MAXIMUM        = TERRAIN_FACE_CAPACITY / TERRAIN_FACES_PER_DRAW;
+static const uint TERRAIN_FACE_COMMAND_WORDS       = 5u;
+static const uint TERRAIN_FACE_COUNT_WORD          = 0u;
+static const uint TERRAIN_FACE_OVERFLOW_WORD       = 1u;
+static const uint TERRAIN_FACE_FIRST_PHASE_WORD    = 2u;
+static const uint TERRAIN_FACE_DISPATCH_WORD       = 3u;
+static const uint TERRAIN_FACE_DRAW_COUNT_WORD     = 6u;
+static const uint TERRAIN_FACE_STATE_WORDS         = 8u;
+static const uint TERRAIN_FACE_GROUPS_PER_ROW      = 256u;
+
 static const uint MAX_TEMPLATE_VERTICES         = 32;
 static const uint MAX_TEMPLATE_TRIANGLES        = 24;
 static const uint TEMPLATE_FLAG_HAS_FLUSH_FACES = 1;

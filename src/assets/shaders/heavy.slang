@@ -337,10 +337,10 @@ void build_heavy_meshlet(
     uint triangle_count = min(meshlet.triangle_count, HEAVY_MESHLET_MAX_TRIANGLES);
     SetMeshOutputCounts(vertex_count, triangle_count);
 
-    int3 world_voxel = chunk.chunk_world_origin + coordinate;
+    float3 voxel_min_world = float3(chunk.chunk_world_origin + coordinate);
     for (uint vertex_index = local_id.x; vertex_index < vertex_count; vertex_index += 32u) {
         verts[vertex_index] = meshlet_vertex(
-            definition, item.block_id, world_voxel, meshlet.vertex_offset + vertex_index, chunk_transition);
+            definition, item.block_id, voxel_min_world, meshlet.vertex_offset + vertex_index, chunk_transition);
     }
     for (uint triangle_index = local_id.x; triangle_index < triangle_count; triangle_index += 32u) {
         tris[triangle_index] = unpack_triangle_indices(template_triangles[meshlet.triangle_offset + triangle_index]);
