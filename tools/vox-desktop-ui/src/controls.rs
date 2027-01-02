@@ -305,6 +305,17 @@ pub fn render_segmented<V: 'static>(
     on_select: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + Clone + 'static,
     cx: &mut Context<V>,
 ) -> impl IntoElement {
+    render_segmented_with_disabled(id_prefix, options, active_index, &[], on_select, cx)
+}
+
+pub fn render_segmented_with_disabled<V: 'static>(
+    id_prefix: &str,
+    options: &[(&str, &str)],
+    active_index: usize,
+    disabled_indices: &[usize],
+    on_select: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + Clone + 'static,
+    cx: &mut Context<V>,
+) -> impl IntoElement {
     let mut group = div()
         .id(SharedString::from(format!("{}-segmented", id_prefix)))
         .flex()
@@ -319,6 +330,7 @@ pub fn render_segmented<V: 'static>(
 
     for (idx, (suffix, label)) in options.iter().enumerate() {
         let is_active = idx == active_index;
+        let is_disabled = disabled_indices.contains(&idx);
         let handler = on_select.clone();
         let item_id = format!("{}-seg-{}", id_prefix, suffix);
         let mut item = div()
@@ -330,12 +342,15 @@ pub fn render_segmented<V: 'static>(
             .px(px(10.0))
             .text_sm()
             .whitespace_nowrap()
-            .cursor_pointer()
-            .child(label.to_string())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                handler(this, idx, window, cx);
-            }));
+            .child(label.to_string());
 
+        if !is_disabled {
+            item = item
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    handler(this, idx, window, cx);
+                }));
+        }
         if idx > 0 {
             item = item.border_l_1().border_color(studio_control_border());
         }
@@ -344,6 +359,8 @@ pub fn render_segmented<V: 'static>(
                 .bg(studio_accent())
                 .text_color(studio_on_accent())
                 .font_weight(FontWeight::SEMIBOLD);
+        } else if is_disabled {
+            item = item.bg(studio_raised()).text_color(studio_muted());
         } else {
             item = item
                 .bg(studio_raised())

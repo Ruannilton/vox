@@ -1,6 +1,7 @@
 mod app;
 mod consumption;
 mod dialogs;
+mod geometry_options;
 mod launch_screen;
 mod mods_screen;
 mod profile_mods;

@@ -8993,6 +8993,7 @@ dependencies = [
  "vox-audio",
  "vox-config",
  "vox-framegraph",
+ "vox-gpu-support",
  "vox-journal",
  "vox-launcher-core",
  "vox-mod-abi",
@@ -9017,6 +9018,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vox-gpu-support"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "tracing",
+ "vox-config",
+ "vox-framegraph",
+]
+
+[[package]]
 name = "vox-journal"
 version = "0.1.0"
 dependencies = [
@@ -9037,6 +9048,7 @@ dependencies = [
  "tracing-subscriber",
  "vox-config",
  "vox-desktop-ui",
+ "vox-gpu-support",
  "vox-launcher-core",
  "vox-vpack",
  "windows 0.62.2",

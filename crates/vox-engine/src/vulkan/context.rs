@@ -6,7 +6,9 @@ use parking_lot::Mutex;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use thiserror::Error;
 use tracing::{error, info, warn};
+use vox_config::GeometryPipelinePreference;
 use vox_framegraph::GeometryPipelineKind;
+use vox_gpu_support::{DeviceCapabilities, choose_device, required_device_extensions};
 use winit::window::Window;
 
 use crate::config::GraphicsDeviceKind;
@@ -21,9 +23,6 @@ use crate::voxel_types::{
     FRAME_PUSH_BINDING_PREV_DEPTH,
     FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_RT_GLOBALS,
     FRAME_PUSH_DESCRIPTOR_BINDING_COUNT, HiZPushConstants, PUSH_CONSTANTS_SIZE,
-};
-use crate::vulkan::capabilities::{
-    DeviceCapabilities, choose_device, required_device_extensions,
 };
 use crate::vulkan::pipeline_cache::PipelineCache;
 use crate::vulkan::queues::GpuQueues;
@@ -75,6 +74,7 @@ pub struct GpuContext {
     pub async_frame_timeline: vk::Semaphore,
     pub frames: Vec<FrameResource>,
     pub validation_layers_enabled: bool,
+    pub mesh_shader_supported: bool,
     pub device_sampler_anisotropy_supported: bool,
     pub device_sampler_filter_minmax_supported: bool,
     pub device_buffer_device_address_supported: bool,
@@ -97,13 +97,21 @@ pub struct GpuContext {
     destroyed: bool,
 }
 
+struct SelectedDevice {
+    physical_device: vk::PhysicalDevice,
+    graphics_family: u32,
+    compute_family: u32,
+    geometry_kind: GeometryPipelineKind,
+    mesh_shader_supported: bool,
+}
+
 impl GpuContext {
     pub fn create(
         window: &Window,
         frames_in_flight: u32,
         disable_async_compute: bool,
         validation: bool,
-        geometry_kind: GeometryPipelineKind,
+        geometry_preference: GeometryPipelinePreference,
     ) -> Result<Self, VulkanError> {
         let entry = unsafe { ash::Entry::load()? };
 
@@ -225,9 +233,14 @@ impl GpuContext {
             )?
         };
 
+        let SelectedDevice {
+            physical_device,
+            graphics_family,
+            compute_family,
+            geometry_kind,
+            mesh_shader_supported,
+        } = select_physical_device(&instance, &surface_loader, surface, geometry_preference)?;
         let draws_expanded_geometry = !geometry_kind.requires_mesh_shader();
-        let (physical_device, graphics_family, compute_family) =
-            select_physical_device(&instance, &surface_loader, surface, geometry_kind)?;
 
         let properties = unsafe { instance.get_physical_device_properties(physical_device) };
         let (supported_base, supported_v12) = query_optional_features(&instance, physical_device);
@@ -477,6 +490,7 @@ impl GpuContext {
             async_frame_timeline,
             frames,
             validation_layers_enabled: validation_enabled,
+            mesh_shader_supported,
             device_sampler_anisotropy_supported,
             device_sampler_filter_minmax_supported,
             device_buffer_device_address_supported,
@@ -924,27 +938,40 @@ fn select_physical_device(
     instance: &ash::Instance,
     surface_loader: &ash::khr::surface::Instance,
     surface: vk::SurfaceKHR,
-    geometry_kind: GeometryPipelineKind,
-) -> Result<(vk::PhysicalDevice, u32, u32), VulkanError> {
+    geometry_preference: GeometryPipelinePreference,
+) -> Result<SelectedDevice, VulkanError> {
     let physical_devices = unsafe { instance.enumerate_physical_devices()? };
     let capabilities: Vec<DeviceCapabilities> = physical_devices
         .iter()
         .map(|&physical_device| {
-            DeviceCapabilities::query(instance, physical_device, surface_loader, surface)
+            DeviceCapabilities::query(instance, physical_device, Some((surface_loader, surface)))
         })
         .collect();
-    let index =
-        choose_device(&capabilities, geometry_kind).ok_or(VulkanError::NoSuitablePhysicalDevice)?;
-    let selected = &capabilities[index];
+    let selection = choose_device(&capabilities, geometry_preference)
+        .ok_or(VulkanError::NoSuitablePhysicalDevice)?;
+    let selected = &capabilities[selection.index];
     let graphics_family = selected
         .graphics_family
         .ok_or(VulkanError::NoSuitablePhysicalDevice)?;
-    selected.log(geometry_kind);
-    Ok((
-        physical_devices[index],
+    selected.log(selection.kind);
+    if !selection.preference_missing.is_empty() {
+        warn!(
+            "Pipeline de geometria '{}' indisponivel em {} (falta: {}); usando {:?}",
+            geometry_preference.name(),
+            selected.name,
+            selection.preference_missing.join(", "),
+            selection.kind
+        );
+    }
+    Ok(SelectedDevice {
+        physical_device: physical_devices[selection.index],
         graphics_family,
-        selected.dedicated_compute_family.unwrap_or(graphics_family),
-    ))
+        compute_family: selected.dedicated_compute_family.unwrap_or(graphics_family),
+        geometry_kind: selection.kind,
+        mesh_shader_supported: selected
+            .missing_requirements(GeometryPipelineKind::MeshShader)
+            .is_empty(),
+    })
 }
 
 fn query_optional_features(

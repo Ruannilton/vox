@@ -90,6 +90,9 @@ impl EngineState {
 
         let gpu = Self::init_gpu(&window, &vox_app.config, &vox_app.cli, event_loop)?;
 
+        vox_app.config = vox_app
+            .config
+            .with_mesh_shader_available(gpu.mesh_shader_supported)?;
         vox_app.config = Self::choose_first_launch_quality(
             &gpu,
             &vox_app.config,
@@ -209,7 +212,7 @@ impl EngineState {
             event_loop,
             &vox_app.config,
             &vox_app.ui_spirv,
-            &vox_app.ui_geometry_spirv,
+            [&vox_app.ui_mesh_spirv, &vox_app.ui_vertex_spirv],
             voxel_gpu.albedo_palette.view,
         )?;
         match ui_system.load_ui_bundle(&voxel_assets.ui_bundle) {
@@ -296,7 +299,7 @@ impl EngineState {
             config.frames_in_flight,
             cli.disable_async_compute,
             cli.validation,
-            cli.geometry_pipeline,
+            config.geometry_pipeline,
         ) {
             Ok(context) => Arc::new(context),
             Err(err) => {
@@ -615,7 +618,7 @@ impl EngineState {
         event_loop: &ActiveEventLoop,
         config: &Config,
         ui_spirv: &[u8],
-        ui_geometry_spirv: &[u8],
+        [ui_mesh_spirv, ui_vertex_spirv]: [&[u8]; 2],
         icon_array_view: vk::ImageView,
     ) -> Result<UiSystem, EngineInitError> {
         let ui_system = {
@@ -628,10 +631,10 @@ impl EngineState {
                 geometry: match gpu.mesh_shader_loader.as_ref() {
                     Some(loader) => UiGeometry::MeshShader {
                         loader: loader.clone(),
-                        spirv: ui_geometry_spirv.to_vec(),
+                        spirv: ui_mesh_spirv.to_vec(),
                     },
                     None => UiGeometry::VertexShader {
-                        spirv: ui_geometry_spirv.to_vec(),
+                        spirv: ui_vertex_spirv.to_vec(),
                     },
                 },
                 queue: *gpu.queues.graphics.queue.lock(),

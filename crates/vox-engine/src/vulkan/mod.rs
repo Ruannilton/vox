@@ -1,5 +1,4 @@
 pub mod buffer;
-mod capabilities;
 pub mod context;
 mod pipeline_cache;
 pub mod queues;

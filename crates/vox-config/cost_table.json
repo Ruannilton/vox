@@ -21,6 +21,8 @@
       { "section": "lighting", "key": "shadows", "value": "full", "milliseconds": 2.0 },
       { "section": "lighting", "key": "direct_mode", "value": "grid_direct", "milliseconds": 0.0 },
       { "section": "lighting", "key": "direct_mode", "value": "restir_di", "milliseconds": 2.2 },
+      { "section": "graphics", "key": "geometry_pipeline", "value": "mesh_shader", "milliseconds": 0.0 },
+      { "section": "graphics", "key": "geometry_pipeline", "value": "compute", "milliseconds": 0.0 },
       { "section": "lighting", "key": "gi_mode", "value": "surface_cache", "milliseconds": 1.9 },
       { "section": "lighting", "key": "gi_mode", "value": "wavefront_pt", "milliseconds": 3.5 },
       {

@@ -16,6 +16,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 vox-config.workspace = true
 vox-desktop-ui.workspace = true
+vox-gpu-support.workspace = true
 vox-launcher-core.workspace = true
 vox-vpack.workspace = true
 

@@ -46,6 +46,7 @@ Atualizar quando a estrutura mudar.
 | `crates/vox-engine/src` (cont.) | Som: `audio_runtime.rs`, `audio_events.rs`, `audio_zones.rs`, `audio_acoustics.rs`, `audio_ambience.rs`, `audio_loader.rs` |
 | `crates/vox-audio` | Mixer, síntese, `.ogg`, eco e saída de som |
 | `crates/vox-framegraph` | Frame graph e barreiras |
+| `crates/vox-gpu-support` | Capacidades da placa e escolha do pipeline de geometria, comum à engine e ao launcher |
 | `crates/vox-ui` | UI do jogo (`egui` + backend Vulkan), desacoplada da engine |
 | `crates/vox-vpack` | Formatos `.vpack`, `.vmod`, `.vmesh`, `bbmodel`, WFC e worldgen em Rust |
 | `crates/vox-config`, `vox-save` | Catálogo de configurações; formato dos mundos salvos |

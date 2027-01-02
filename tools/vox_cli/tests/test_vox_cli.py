@@ -409,6 +409,17 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(extract_tracy_data.parse_finite_float("inf"), 0.0)
         self.assertAlmostEqual(extract_tracy_data.parse_finite_float("12.5"), 12.5)
 
+        draws = [{"name": "DrawMeshP1", "total_ms": 30.0}, {"name": "UiPass", "total_ms": 5.0}]
+        self.assertIsNone(extract_tracy_data.summarize_geometry([], 0))
+        mesh = extract_tracy_data.summarize_geometry(draws, 100)
+        self.assertEqual(mesh["pipeline"], "mesh_shader")
+        self.assertAlmostEqual(mesh["total_ms_per_frame"], 0.3)
+        expansion = {"name": "ExpandGeometryP1", "total_ms": 10.0}
+        compute = extract_tracy_data.summarize_geometry([*draws, expansion], 100)
+        self.assertEqual(compute["pipeline"], "compute")
+        self.assertAlmostEqual(compute["assembly_ms_per_frame"], 0.1)
+        self.assertAlmostEqual(compute["total_ms_per_frame"], 0.4)
+
         baseline = {
             "global_frames": {"median": 8.0, "p95": 12.0},
             "phases": {"look_around": {"frames": {"median": 8.0}}},

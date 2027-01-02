@@ -18,7 +18,8 @@ use vox_config::{
 use vox_desktop_ui::consumption::{render_consumption_bar, render_consumption_meter};
 use vox_desktop_ui::controls::{
     NumericSliderConfig, NumericSliderField, SearchableOption, create_searchable_select,
-    render_inspector_section, render_number_field, render_segmented, sync_searchable_select,
+    render_inspector_section, render_number_field, render_segmented_with_disabled,
+    sync_searchable_select,
 };
 use vox_desktop_ui::theme::{
     CONTROL_HEIGHT, SPACE_2, SPACE_3, SPACE_4, studio_accent, studio_border, studio_danger,
@@ -30,6 +31,9 @@ use crate::consumption::{
     RatioClass, cost_label, estimate_origin_text, frame_time_difference, frame_time_ratio,
     frame_time_text, level_class, level_segments, ratio_class, usable_video_memory,
     video_memory_difference, video_memory_ratio, video_memory_text,
+};
+use crate::geometry_options::{
+    disabled_options, geometry_notes, is_geometry_setting, mesh_shader_available,
 };
 
 const CUSTOM_PRESET_VALUE: &str = "custom";
@@ -183,13 +187,12 @@ impl LauncherApp {
             return;
         };
         self.load_machine_profile(&slug);
-        match read_configuration(&self.paths.profile_config(&slug)) {
+        let mesh_shader = mesh_shader_available(self.geometry_support.as_ref());
+        match read_configuration(&self.paths.profile_config(&slug), mesh_shader) {
             Ok((disk_text, saved)) => {
-                let unchanged = self
-                    .settings
-                    .loaded
-                    .as_ref()
-                    .is_some_and(|loaded| loaded.slug == slug && loaded.disk_text == disk_text);
+                let unchanged = self.settings.loaded.as_ref().is_some_and(|loaded| {
+                    loaded.slug == slug && loaded.disk_text == disk_text && loaded.saved == saved
+                });
                 if unchanged {
                     self.recompute_costs();
                     return;
@@ -521,11 +524,17 @@ impl LauncherApp {
                     .iter()
                     .position(|choice| value == SettingValue::Choice(choice.value.to_string()))
                     .unwrap_or(0);
+                let disabled = if is_geometry_setting(setting) {
+                    disabled_options(self.geometry_support.as_ref())
+                } else {
+                    Vec::new()
+                };
                 labelled(
-                    render_segmented(
+                    render_segmented_with_disabled(
                         &identifier,
                         &options,
                         active,
+                        &disabled,
                         move |this: &mut Self, index, window, cx| {
                             if let Some(choice) = choices.get(index) {
                                 this.commit_setting(
@@ -559,6 +568,14 @@ impl LauncherApp {
             .min_w_0()
             .max_w(px(CONTROL_COLUMN_WIDTH))
             .child(control);
+        if is_geometry_setting(setting) {
+            for note in geometry_notes(
+                self.geometry_support.as_ref(),
+                configuration.geometry_pipeline,
+            ) {
+                column = column.child(render_note(note, studio_muted()));
+            }
+        }
         if let Some(error) = self.settings.errors.get(&setting) {
             column = column.child(render_note(error.clone(), studio_danger()));
         }
@@ -643,7 +660,9 @@ impl LauncherApp {
         let path = self.paths.profile_config(&slug);
         let written = write_settings(&path, values)
             .map_err(|error| error.to_string())
-            .and_then(|()| read_configuration(&path));
+            .and_then(|()| {
+                read_configuration(&path, mesh_shader_available(self.geometry_support.as_ref()))
+            });
         match written {
             Ok((disk_text, saved)) => {
                 self.settings.errors.clear();
@@ -703,7 +722,10 @@ impl LauncherApp {
         let value = number_value(descriptor, number);
         let values = dependent_values(&loaded.saved, descriptor, &value);
         let text = update_settings_text(&loaded.disk_text, &values);
-        match Config::parse_from_str(&text, "prévia") {
+        let mesh_shader = mesh_shader_available(self.geometry_support.as_ref());
+        let parsed = Config::parse_from_str(&text, "prévia")
+            .and_then(|configuration| configuration.with_mesh_shader_available(mesh_shader));
+        match parsed {
             Ok(configuration) => {
                 loaded.preview = Some(configuration);
                 self.settings.errors.remove(&setting);
@@ -888,13 +910,14 @@ fn find_descriptor(setting: (&str, &str)) -> Option<&'static SettingDescriptor> 
         .find(|descriptor| (descriptor.section, descriptor.key) == setting)
 }
 
-fn read_configuration(path: &Path) -> Result<(String, Config), String> {
+fn read_configuration(path: &Path, mesh_shader: bool) -> Result<(String, Config), String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(format!("falha ao ler '{}': {error}", path.display())),
     };
     let configuration = Config::parse_from_str(&text, &path.display().to_string())
+        .and_then(|configuration| configuration.with_mesh_shader_available(mesh_shader))
         .map_err(|error| error.to_string())?;
     Ok((text, configuration))
 }

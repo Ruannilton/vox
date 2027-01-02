@@ -19,6 +19,7 @@ crc32fast.workspace = true
 vox-vpack.workspace = true
 vox-tracy.workspace = true
 vox-framegraph.workspace = true
+vox-gpu-support.workspace = true
 vox-ui.workspace = true
 vox-journal.workspace = true
 winit.workspace = true

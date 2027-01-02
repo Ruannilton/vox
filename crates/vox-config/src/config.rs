@@ -115,8 +115,9 @@ const DISCRETE_HIGH_MINIMUM_BUDGET_BYTES: u64 = 3072 * MEBIBYTE;
 const DISCRETE_HIGH_GI_MINIMUM_BUDGET_BYTES: u64 = 7168 * MEBIBYTE;
 const DISCRETE_ULTRA_MINIMUM_BUDGET_BYTES: u64 = 11264 * MEBIBYTE;
 const SHARED_MEMORY_LOW_MINIMUM_BUDGET_BYTES: u64 = 1536 * MEBIBYTE;
-pub(crate) const RENDER_QUALITY_PRESETS: [RenderQualityPreset; 6] = [
+pub(crate) const RENDER_QUALITY_PRESETS: [RenderQualityPreset; 7] = [
     RenderQualityPreset::Unlit,
+    RenderQualityPreset::Light,
     RenderQualityPreset::Low,
     RenderQualityPreset::Medium,
     RenderQualityPreset::High,
@@ -203,9 +204,18 @@ pub enum ParticleMode {
     Full,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GeometryPipelinePreference {
+    #[default]
+    Auto,
+    MeshShader,
+    Compute,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderQualityPreset {
     Unlit,
+    Light,
     Low,
     Medium,
     High,
@@ -323,6 +333,7 @@ impl RenderQualityProfile {
     pub fn from_preset(preset: RenderQualityPreset) -> Self {
         let (render_scale_percent, shadow_distance, vision_limit) = match preset {
             RenderQualityPreset::Unlit => (75, 4, 10),
+            RenderQualityPreset::Light => (75, 4, 8),
             RenderQualityPreset::Low => (100, 4, 10),
             RenderQualityPreset::Medium => (100, 4, 12),
             RenderQualityPreset::High
@@ -334,6 +345,24 @@ impl RenderQualityProfile {
             render_scale_percent,
             shadow_distance,
             vision_limit,
+        }
+    }
+}
+
+impl GeometryPipelinePreference {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::MeshShader, Self::Compute];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|preference| preference.name() == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::MeshShader => "mesh_shader",
+            Self::Compute => "compute",
         }
     }
 }
@@ -474,6 +503,11 @@ impl RenderFeatureSettings {
                 ground_fog: false,
                 particles: ParticleMode::Off,
             },
+            RenderQualityPreset::Light => Self {
+                clouds: CloudMode::Off,
+                particles: ParticleMode::Off,
+                ..Self::from_preset(RenderQualityPreset::Low)
+            },
             RenderQualityPreset::Low => Self {
                 lighting_mode: LightingMode::Lit,
                 shadow_mode: ShadowMode::Off,
@@ -561,6 +595,8 @@ pub struct Config {
     pub lighting_direct_restir: bool,
     pub legacy_block_light: bool,
     pub render_features: RenderFeatureSettings,
+    pub geometry_pipeline: GeometryPipelinePreference,
+    pub(crate) mesh_shader_available: bool,
     pub render_scale_percent: u32,
     pub vision_limit: u32,
     pub auto_fit_memory: bool,
@@ -760,6 +796,8 @@ impl Default for Config {
             lighting_direct_restir: true,
             legacy_block_light: false,
             render_features: RenderFeatureSettings::default(),
+            geometry_pipeline: GeometryPipelinePreference::default(),
+            mesh_shader_available: true,
             render_scale_percent: RENDER_SCALE_PERCENT_MAX,
             vision_limit: 0,
             auto_fit_memory: true,
@@ -897,13 +935,29 @@ impl Config {
         if self.quality_selected_by_player || replaying || budget_bytes == 0 {
             return Ok(None);
         }
-        let preset = recommend_quality_preset(device_kind, budget_bytes);
+        let preset = if self.mesh_shader_available {
+            recommend_quality_preset(device_kind, budget_bytes)
+        } else {
+            recommend_preset_without_mesh_shader(device_kind, budget_bytes)
+        };
         let mut chosen = self.clone();
         chosen.apply_quality_preset(preset);
         chosen.restore_requested_distances();
         derive_and_validate(&mut chosen)?;
         chosen.quality_selected_by_player = true;
         Ok(Some((chosen, preset)))
+    }
+
+    pub fn with_mesh_shader_available(&self, available: bool) -> Result<Config, ConfigError> {
+        let mut adjusted = self.clone();
+        adjusted.mesh_shader_available = available;
+        adjusted.restore_requested_distances();
+        derive_and_validate(&mut adjusted)?;
+        Ok(adjusted)
+    }
+
+    pub fn expands_geometry_in_compute(&self) -> bool {
+        self.geometry_pipeline == GeometryPipelinePreference::Compute || !self.mesh_shader_available
     }
 
     pub fn shadow_distance_setting(&self) -> u32 {
@@ -1385,6 +1439,18 @@ pub fn recommend_quality_preset(
     }
 }
 
+pub fn recommend_preset_without_mesh_shader(
+    device_kind: GraphicsDeviceKind,
+    budget_bytes: u64,
+) -> RenderQualityPreset {
+    let preset = recommend_quality_preset(device_kind, budget_bytes);
+    if preset == RenderQualityPreset::Unlit {
+        preset
+    } else {
+        RenderQualityPreset::Light
+    }
+}
+
 pub fn texture_mip_chain_level_count(
     width: u32,
     height: u32,
@@ -1679,6 +1745,10 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
                     configuration.render_features.particles =
                         parse_particle_mode(value_raw, path, line_index)?;
                     explicit_graphics = true;
+                }
+                "geometry_pipeline" => {
+                    configuration.geometry_pipeline =
+                        parse_geometry_pipeline(value_raw, path, line_index)?;
                 }
                 _ => {
                     warn!(
@@ -2391,6 +2461,12 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
     let subvoxel_hash_bytes = SUBVOXEL_HASH_CAPACITY * 16;
     let subvoxel_bytes = subvoxel_pool_bytes + subvoxel_instances_and_queues_bytes + subvoxel_hash_bytes;
 
+    let geometry_list_bytes = if configuration.expands_geometry_in_compute() {
+        crate::GEOMETRY_LIST_BYTES
+    } else {
+        0
+    };
+
     configuration.provisioned_device_bytes = scratch_bytes
         + full_pool_bytes
         + work_queue_bytes
@@ -2407,7 +2483,8 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         + cloud_bytes
         + particle_bytes
         + fluid_bytes
-        + subvoxel_bytes;
+        + subvoxel_bytes
+        + geometry_list_bytes;
 
     Ok(())
 }
@@ -2695,6 +2772,7 @@ pub(crate) fn particle_mode_name(mode: ParticleMode) -> &'static str {
 fn adopt_matching_preset_graphics(features: &mut RenderFeatureSettings) {
     let matching = RENDER_QUALITY_PRESETS
         .into_iter()
+        .filter(|preset| *preset != RenderQualityPreset::Light)
         .map(RenderFeatureSettings::from_preset)
         .find(|candidate| {
             *candidate
@@ -2708,6 +2786,15 @@ fn adopt_matching_preset_graphics(features: &mut RenderFeatureSettings) {
     if let Some(preset_features) = matching {
         *features = preset_features;
     }
+}
+
+fn parse_geometry_pipeline(
+    value_raw: &str,
+    path: &str,
+    line_index: usize,
+) -> Result<GeometryPipelinePreference, ConfigError> {
+    GeometryPipelinePreference::from_name(value_raw)
+        .ok_or_else(|| malformed_value(path, line_index, value_raw, "[graphics] geometry_pipeline"))
 }
 
 fn parse_cloud_mode(
@@ -3419,6 +3506,76 @@ mod tests {
             cfg.choose_first_launch_quality(kind, 0, false).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn geometry_pipeline_preference_is_read_and_counted_in_memory() {
+        let automatic = Config::parse_from_str("", "automatico").unwrap();
+        assert_eq!(
+            automatic.geometry_pipeline,
+            GeometryPipelinePreference::Auto
+        );
+        assert!(!automatic.expands_geometry_in_compute());
+        for preference in GeometryPipelinePreference::ALL {
+            let text = format!("[graphics]\ngeometry_pipeline={}\n", preference.name());
+            let chosen = Config::parse_from_str(&text, "escolha").unwrap();
+            assert_eq!(chosen.geometry_pipeline, preference);
+            assert_eq!(
+                chosen.detect_quality_preset(),
+                automatic.detect_quality_preset()
+            );
+            let without_mesh_shader = chosen.with_mesh_shader_available(false).unwrap();
+            assert!(without_mesh_shader.expands_geometry_in_compute());
+            assert_eq!(
+                without_mesh_shader.provisioned_device_bytes,
+                automatic.provisioned_device_bytes + crate::GEOMETRY_LIST_BYTES
+            );
+            assert_eq!(without_mesh_shader.geometry_pipeline, preference);
+        }
+        assert!(Config::parse_from_str("[graphics]\ngeometry_pipeline=outro\n", "x").is_err());
+    }
+
+    #[test]
+    fn device_without_mesh_shader_starts_on_the_light_preset() {
+        let base = Config::parse_from_str("", "primeira_abertura").unwrap();
+        let limited = base.with_mesh_shader_available(false).unwrap();
+        let preset_for = |config: &Config, kind, mebibytes| {
+            let (chosen, preset) = config
+                .choose_first_launch_quality(kind, mebibytes * MEBIBYTE, false)
+                .unwrap()
+                .unwrap();
+            assert_eq!(chosen.detect_quality_preset(), Some(preset));
+            preset
+        };
+        use GraphicsDeviceKind::{Discrete, Integrated};
+        for (kind, mebibytes, expected) in [
+            (Discrete, 1024, RenderQualityPreset::Unlit),
+            (Discrete, 3584, RenderQualityPreset::Light),
+            (Discrete, 10240, RenderQualityPreset::Light),
+            (Integrated, 4096, RenderQualityPreset::Light),
+        ] {
+            assert_eq!(preset_for(&limited, kind, mebibytes), expected);
+        }
+        assert_eq!(preset_for(&base, Discrete, 3584), RenderQualityPreset::High);
+    }
+
+    #[test]
+    fn light_preset_costs_less_memory_than_low_and_keeps_its_lighting() {
+        let base = Config::parse_from_str("[streaming]\nvision=16\ngeneration=22\nunload=23\n[lod]\nradius_full=14\nradius_coarse=24\nradius_coarse_unload=26\n", "leve").unwrap();
+        let with_preset = |preset| {
+            let values = crate::preset_values(&base, preset);
+            crate::apply_values(&base, &values).unwrap()
+        };
+        let light = with_preset(RenderQualityPreset::Light);
+        let low = with_preset(RenderQualityPreset::Low);
+        assert_eq!(
+            light.detect_quality_preset(),
+            Some(RenderQualityPreset::Light)
+        );
+        assert!(light.provisioned_device_bytes < low.provisioned_device_bytes);
+        assert!(light.render_features.is_lit());
+        assert!(!light.render_features.sun_shadows_active());
+        assert!(!light.render_features.gi_active());
     }
 
     #[test]

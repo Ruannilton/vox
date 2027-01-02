@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
-use vox_framegraph::GeometryPipelineKind;
+use vox_config::GeometryPipelinePreference;
 
 pub const DEFAULT_TRACY_SAVE_INTERVAL_SECS: u64 = 30;
 pub const MIN_TRACY_SAVE_INTERVAL_SECS: u64 = 1;
@@ -22,7 +22,7 @@ pub struct CliOptions {
     pub disable_async_compute: bool,
     pub validate_surface_readback: bool,
     pub validation: bool,
-    pub geometry_pipeline: GeometryPipelineKind,
+    pub geometry_pipeline: Option<GeometryPipelinePreference>,
     pub config_path: Option<PathBuf>,
     pub pack_path_override: Option<PathBuf>,
     pub conflicting_record_flags: bool,
@@ -63,7 +63,7 @@ impl Default for CliOptions {
             disable_async_compute: false,
             validate_surface_readback: false,
             validation: false,
-            geometry_pipeline: GeometryPipelineKind::default(),
+            geometry_pipeline: None,
             config_path: None,
             pack_path_override: None,
             conflicting_record_flags: false,
@@ -115,7 +115,7 @@ pub enum CliError {
     InvalidTracySaveInterval,
     #[error("Flag {flag} exige um número inteiro não negativo")]
     InvalidBenchNumber { flag: &'static str },
-    #[error("Flag --geometry-pipeline exige mesh_shader ou compute")]
+    #[error("Flag --geometry-pipeline exige auto, mesh_shader ou compute")]
     InvalidGeometryPipeline,
     #[error("Flag --fixed-dt exige um número positivo finito em segundos")]
     InvalidFixedDt,
@@ -169,10 +169,11 @@ impl CliOptions {
                 }
                 "--geometry-pipeline" => {
                     index += 1;
-                    options.geometry_pipeline = arguments
+                    let preference = arguments
                         .get(index)
-                        .and_then(|value| geometry_pipeline_from_name(value))
+                        .and_then(|value| GeometryPipelinePreference::from_name(value))
                         .ok_or(CliError::InvalidGeometryPipeline)?;
+                    options.geometry_pipeline = Some(preference);
                 }
                 "--validate-surface-readback" => {
                     options.validate_surface_readback = true;
@@ -372,19 +373,10 @@ impl CliOptions {
         let alters_frame_time = self.replay_path.is_some()
             || self.validation
             || self.validate_surface_readback
-            || self.geometry_pipeline != GeometryPipelineKind::default()
             || self.disable_async_compute;
         self.measurements_path
             .as_deref()
             .filter(|_| !alters_frame_time)
-    }
-}
-
-fn geometry_pipeline_from_name(name: &str) -> Option<GeometryPipelineKind> {
-    match name {
-        "mesh_shader" => Some(GeometryPipelineKind::MeshShader),
-        "compute" => Some(GeometryPipelineKind::ComputeExpansion),
-        _ => None,
     }
 }
 
@@ -435,16 +427,11 @@ mod tests {
         let parse = |arguments: &[&str]| {
             CliOptions::parse_from_args(arguments.iter().map(|argument| argument.to_string()))
         };
-        assert_eq!(
-            parse(&[]).expect("sem flags").geometry_pipeline,
-            GeometryPipelineKind::MeshShader
-        );
-        for (name, expected) in [
-            ("mesh_shader", GeometryPipelineKind::MeshShader),
-            ("compute", GeometryPipelineKind::ComputeExpansion),
-        ] {
-            let options = parse(&["--geometry-pipeline", name]).expect("valor conhecido");
-            assert_eq!(options.geometry_pipeline, expected);
+        assert_eq!(parse(&[]).expect("sem flags").geometry_pipeline, None);
+        for preference in GeometryPipelinePreference::ALL {
+            let options =
+                parse(&["--geometry-pipeline", preference.name()]).expect("valor conhecido");
+            assert_eq!(options.geometry_pipeline, Some(preference));
         }
         assert_eq!(
             parse(&["--geometry-pipeline", "outro"]),

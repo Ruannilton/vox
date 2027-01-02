@@ -26,6 +26,9 @@ UNTRACKED_FREES_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+GEOMETRY_ASSEMBLY_PREFIXES = ("Expand",)
+GEOMETRY_DRAW_PREFIXES = ("DrawMesh", "DrawFluid", "DrawTranslucent")
+
 
 def parse_finite_float(raw_value, default=0.0):
     if raw_value is None:
@@ -334,6 +337,25 @@ def summarize_gpu_events(gpu_events):
     return summary
 
 
+def summarize_geometry(gpu_summary, frame_count):
+    def milliseconds_per_frame(prefixes):
+        total = sum(item["total_ms"] for item in gpu_summary if item["name"].startswith(prefixes))
+        return total / frame_count if frame_count else 0.0
+
+    assembled = any(item["name"].startswith(GEOMETRY_ASSEMBLY_PREFIXES) for item in gpu_summary)
+    drawn = any(item["name"].startswith(GEOMETRY_DRAW_PREFIXES) for item in gpu_summary)
+    if not assembled and not drawn:
+        return None
+    assembly = milliseconds_per_frame(GEOMETRY_ASSEMBLY_PREFIXES)
+    draw = milliseconds_per_frame(GEOMETRY_DRAW_PREFIXES)
+    return {
+        "pipeline": "compute" if assembled else "mesh_shader",
+        "assembly_ms_per_frame": assembly,
+        "draw_ms_per_frame": draw,
+        "total_ms_per_frame": assembly + draw,
+    }
+
+
 def format_phase_gpu_top(gpu_summary, limit=4):
     if not gpu_summary:
         return "-"
@@ -408,6 +430,7 @@ def build_metrics_payload(
         "top_cpu_self": self_zones[:top_count],
         "top_cpu_inclusive": inclusive_zones[:top_count],
         "gpu_zones": global_gpu_summary,
+        "geometry": summarize_geometry(global_gpu_summary, len(frame_events)),
         "plots": plots_summary,
         "vram_by_stage": vram_by_stage,
         "untracked_frees": untracked_frees,
@@ -534,6 +557,13 @@ def build_markdown_summary(
     else:
         lines.append("Nenhuma zone GPU exportada.")
     lines.append("")
+    geometry = metrics_payload.get("geometry")
+    if geometry:
+        lines.append(
+            f"- **Geometria** (`{geometry['pipeline']}`): montagem {geometry['assembly_ms_per_frame']:.3f} ms, "
+            f"desenho {geometry['draw_ms_per_frame']:.3f} ms, soma {geometry['total_ms_per_frame']:.3f} ms por quadro."
+        )
+        lines.append("")
 
     lines.append("## 6. Plots Tracy")
     lines.append("")

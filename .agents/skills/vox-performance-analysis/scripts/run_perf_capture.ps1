@@ -11,6 +11,8 @@ param(
     [switch]$KillExisting,
     [switch]$ShaderDebug,
     [switch]$Journal,
+    [ValidateSet("", "auto", "mesh_shader", "compute")]
+    [string]$GeometryPipeline = "",
     [int]$TimeoutSeconds = 90
 )
 
@@ -51,6 +53,9 @@ if ($ShaderDebug) {
 }
 if ($Journal) {
     $arguments += "--journal"
+}
+if ($GeometryPipeline -ne "") {
+    $arguments += @("--geometry-pipeline", $GeometryPipeline)
 }
 if ($TimeoutSeconds -gt 0) {
     $arguments += @("--timeout-seconds", "$TimeoutSeconds")

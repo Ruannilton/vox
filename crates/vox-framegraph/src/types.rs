@@ -166,6 +166,13 @@ pub struct ResourceAccess {
 impl GeometryPipelineKind {
     pub const ALL: [Self; 2] = [Self::MeshShader, Self::ComputeExpansion];
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MeshShader => "mesh_shader",
+            Self::ComputeExpansion => "compute",
+        }
+    }
+
     pub fn geometry_shader_stage(self) -> vk::ShaderStageFlags {
         match self {
             Self::MeshShader => vk::ShaderStageFlags::MESH_EXT,
