@@ -49,6 +49,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-CPU-POST | **Pós-processamento 3D pós-voxels na CPU** | Etapa opcional `CpuPostProcessing` para regras que precisem inspecionar o volume 3D gerado antes da exposição ao render/física |
+| BLK-135 | **Cenários limitados para mods e testes** | [bounded-scenarios](../especificacoes/bounded-scenarios/plan.md): mapas fechados, como um castelo, sem geração infinita. Planejado em 2027-01-02; aguarda revisão do plano e da `ADR-W2` pelo Ruan |
 
 ## Assets, Mods e Ferramentas
 
