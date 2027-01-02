@@ -50,7 +50,7 @@ Desde a ADR-B10 não há estágio task: frustum, oclusão B2, Hi-Z em duas fases
 
 ## Decisão
 
-Opção A, escolhida pelo Ruan: a malha é montada a cada quadro no terreno, nos modelos e nos mobs. Opção B só para a água; Opção D só para formas de tamanho fixo (UI, partículas, proxies e subvoxels). `auto` prefere mesh shader. A Opção C fica para depois, no `BLK-132`.
+Opção A, escolhida pelo Ruan: a malha é montada a cada quadro no terreno, nos modelos e nos mobs. Opção B só para a água (na Fase 3 ela também ficou com registros compactos, como na A, por gastar menos memória); Opção D só para formas de tamanho fixo (UI, partículas, proxies e subvoxels). `auto` prefere mesh shader. A Opção C fica para depois, no `BLK-132`.
 
 ## Consequências
 

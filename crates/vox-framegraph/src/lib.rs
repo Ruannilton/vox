@@ -531,10 +531,6 @@ mod tests {
                 GeometryPipelineKind::ComputeExpansion,
                 vk::PipelineStageFlags2::VERTEX_SHADER,
             ),
-            (
-                GeometryPipelineKind::ComputeTerrain,
-                vk::PipelineStageFlags2::MESH_SHADER_EXT | vk::PipelineStageFlags2::VERTEX_SHADER,
-            ),
         ] {
             let mut graph = FrameGraph::begin_frame(false);
             graph.set_geometry_pipeline(kind);

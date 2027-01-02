@@ -17,10 +17,38 @@ MEAN_DIFFERENCE_LIMIT = 1.0
 VISIBLE_PIXEL_LIMIT = 0.005
 NOISE_FACTOR = 1.5
 MEMORY_LIMIT_BYTES = 64 * 1024 * 1024
+RIVER_FALL_BLOCK_LIMIT = 4096
+HEAVY_ITEM_LIMIT = 131072
+HEAVY_MESHLET_TRIANGLES = 126
+MOB_MESHLET_LIMIT = 16384
+MOB_MESHLET_TRIANGLES = 126
+RECORD_BYTES = {
+    "TERRAIN_FACE": 8,
+    "COARSE_FACE": 4,
+    "HEAVY_TRIANGLE": 4,
+    "MOB_TRIANGLE": 4,
+    "FLUID_FACE": 16,
+    "MACRO_WATER_QUAD": 16,
+    "RIVER_FALL_QUAD": 4,
+}
+LIST_GROUPS = (
+    ("TERRAIN_FACE", "COARSE_FACE", "HEAVY_TRIANGLE"),
+    ("MOB_TRIANGLE",),
+    ("TERRAIN_FACE", "HEAVY_TRIANGLE"),
+    ("FLUID_FACE", "MACRO_WATER_QUAD", "RIVER_FALL_QUAD"),
+)
 
 
 def read_shader(name: str) -> str:
     return (SHADER_LIBRARY / name).read_text(encoding="utf-8")
+
+
+def read_entry(name: str) -> str:
+    return (SHADER_LIBRARY.parent / name).read_text(encoding="utf-8")
+
+
+def shader_value(text: str, name: str) -> int:
+    return int(re.search(rf"static const uint\s+{name}\s*=\s*(0x[0-9A-Fa-f]+|\d+)u?;", text)[1], 0)
 
 
 def shader_constants() -> dict[str, int]:
@@ -90,7 +118,7 @@ def template_triangle_is_kept() -> bool:
 
 
 def dispatch_visits_every_item(constants: dict[str, int]) -> bool:
-    row = constants["TERRAIN_FACE_GROUPS_PER_ROW"]
+    row = constants["GEOMETRY_LIST_GROUPS_PER_ROW"]
     for item_count in ITEM_COUNTS:
         groups_x, groups_y = min(item_count, row), (item_count + row - 1) // row
         if max(groups_x, groups_y) > GROUP_COUNT_LIMIT:
@@ -124,7 +152,7 @@ def drawn_faces(commands: list[tuple[int, int]], faces_per_draw: int) -> np.ndar
 
 
 def phases_draw_their_own_faces(constants: dict[str, int], first_faces: int, second_faces: int) -> bool:
-    capacity, faces_per_draw = constants["TERRAIN_FACE_CAPACITY"], constants["TERRAIN_FACES_PER_DRAW"]
+    capacity, faces_per_draw = constants["TERRAIN_FACE_CAPACITY"], constants["GEOMETRY_LIST_QUADS_PER_DRAW"]
     counter, expected_overflow = 0, first_faces + second_faces > capacity
     drawn, overflowed = [], False
     for faces in (first_faces, second_faces):
@@ -133,7 +161,7 @@ def phases_draw_their_own_faces(constants: dict[str, int], first_faces: int, sec
         counter, written, wave_overflow = allocate(counter, waves, capacity)
         overflowed |= wave_overflow
         commands = draw_commands(base, min(counter, capacity) - base, faces_per_draw)
-        if len(commands) > capacity // faces_per_draw:
+        if len(commands) > constants["GEOMETRY_LIST_DRAW_MAXIMUM"]:
             return False
         phase_faces = drawn_faces(commands, faces_per_draw)
         if not np.array_equal(phase_faces, np.array(written, int)):
@@ -143,10 +171,114 @@ def phases_draw_their_own_faces(constants: dict[str, int], first_faces: int, sec
     return overflowed == expected_overflow and np.array_equal(total, np.arange(min(counter, capacity)))
 
 
-def buffer_bytes(constants: dict[str, int]) -> int:
-    draws = constants["TERRAIN_FACE_CAPACITY"] // constants["TERRAIN_FACES_PER_DRAW"]
-    command_words = 2 * draws * constants["TERRAIN_FACE_COMMAND_WORDS"]
-    return 4 * (constants["TERRAIN_FACE_STATE_WORDS"] + command_words) + 8 * constants["TERRAIN_FACE_CAPACITY"]
+def triangle_commands_cover_both_phases(first_triangles: int, second_triangles: int, capacity: int) -> bool:
+    covered, counter = [], 0
+    for triangles in (first_triangles, second_triangles):
+        base = min(counter, capacity)
+        counter += triangles
+        count = min(counter, capacity) - base
+        vertices = np.arange(base * 3, (base + count) * 3)
+        covered.append(vertices // 3)
+    drawn = np.concatenate(covered)
+    return np.array_equal(drawn[::3], np.arange(min(counter, capacity)))
+
+
+def fields_fit(fields: list[tuple[int, int, int]], bits: int = 32) -> bool:
+    used = 0
+    for shift, width, maximum in fields:
+        mask = ((1 << width) - 1) << shift
+        if maximum >= 1 << width or used & mask or mask >> bits:
+            return False
+        used |= mask
+    return True
+
+
+def coarse_record_fits() -> bool:
+    lod = read_entry("lod.slang")
+    plane, cell = shader_value(lod, "COARSE_FACE_PLANE_SHIFT"), shader_value(lod, "COARSE_FACE_CELL_SHIFT")
+    return shader_value(lod, "COARSE_FACE_ITEM_MASK") == (1 << plane) - 1 and fields_fit(
+        [(0, 16, 65535), (16, 6, 63), (plane, 4, 11), (cell, 2, 3), (28, 1, 1)]
+    )
+
+
+def triangle_record_fits(shader: str, prefix: str, item_maximum: int, triangles_maximum: int) -> bool:
+    text = read_entry(shader)
+    shift = shader_value(text, f"{prefix}_SHIFT")
+    return shader_value(text, f"{prefix}_ITEM_MASK") == (1 << shift) - 1 and fields_fit(
+        [(0, shift, item_maximum), (shift, 32 - shift, triangles_maximum - 1)]
+    )
+
+
+def river_fall_record_fits() -> bool:
+    fluid = read_entry("fluid_render.slang")
+    column, drop, quad = (shader_value(fluid, f"RIVER_FALL_{name}_SHIFT") for name in ("COLUMN", "DROP", "QUAD"))
+    return fields_fit([(0, column, RIVER_FALL_BLOCK_LIMIT - 1), (column, 4, 15), (drop, 4, 15), (quad, 32 - quad, 4)])
+
+
+def macro_quads_survive_packing() -> bool:
+    generator = random.Random(2)
+    for _ in range(SAMPLES):
+        origin = tuple(generator.randrange(-2**20, 2**20) * 32 for _ in range(2))
+        corners = [(origin[0] + generator.randrange(33), origin[1] + generator.randrange(33)) for _ in range(4)]
+        level = generator.randrange(65536)
+        words = [(level & 0xFF) << 24, (level >> 8) << 24]
+        for index, corner in enumerate(corners):
+            packed = corner[0] - origin[0] | corner[1] - origin[1] << 6
+            words[index >> 1] |= packed << (index & 1) * 12
+        unpacked = []
+        for index in range(4):
+            packed = words[index >> 1] >> (index & 1) * 12
+            unpacked.append((origin[0] + (packed & 63), origin[1] + (packed >> 6 & 63)))
+        if unpacked != corners or words[0] >> 24 | words[1] >> 24 << 8 != level or max(words) >= 2**32:
+            return False
+    return True
+
+
+def water_heights_keep_subpixel_precision() -> bool:
+    heights = np.linspace(0.0, 1.0, SAMPLES)
+    restored = np.round(heights * 65535.0) / 65535.0
+    return float(np.abs(heights - restored).max()) < 1.0 / 65535.0 and restored[0] == 0.0 and restored[-1] == 1.0
+
+
+def same_triangles(first: list[tuple[int, ...]], second: list[tuple[int, ...]], keeps_winding: bool) -> bool:
+    normalize = rotated if keeps_winding else lambda triangle: tuple(sorted(triangle))
+    return {normalize(triangle) for triangle in first} == {normalize(triangle) for triangle in second}
+
+
+def remapped_quads_match() -> bool:
+    def built(corner_of) -> list[tuple[int, ...]]:
+        corners = [corner_of(index) for index in QUAD_INDICES]
+        return [tuple(corners[:3]), tuple(corners[3:])]
+
+    return (
+        same_triangles(built(lambda corner: corner), [(0, 1, 2), (0, 2, 3)], True)
+        and same_triangles(built(lambda corner: (4 - corner) & 3), [(0, 2, 1), (0, 3, 2)], True)
+        and same_triangles(built(lambda corner: corner ^ corner >> 1), [(0, 3, 1), (0, 2, 3)], False)
+    )
+
+
+def list_bytes(constants: dict[str, int]) -> dict[str, int]:
+    command_words = (
+        constants["GEOMETRY_LIST_PHASES"]
+        * constants["GEOMETRY_LIST_DRAW_MAXIMUM"]
+        * constants["GEOMETRY_LIST_COMMAND_WORDS"]
+    )
+    header = 4 * (constants["GEOMETRY_LIST_STATE_WORDS"] + command_words)
+    return {name: header + constants[f"{name}_CAPACITY"] * size for name, size in RECORD_BYTES.items()}
+
+
+def aliased_peak_bytes(constants: dict[str, int]) -> int:
+    sizes = list_bytes(constants)
+    blocks: list[int] = []
+    for group in LIST_GROUPS:
+        free = list(range(len(blocks)))
+        for size in sorted((sizes[name] for name in group), reverse=True):
+            chosen = next((index for index in free if blocks[index] >= size), None)
+            if chosen is None:
+                blocks.append(size)
+            else:
+                free.remove(chosen)
+    return sum(blocks)
 
 
 def image_difference(first: np.ndarray, second: np.ndarray) -> tuple[float, float]:
@@ -198,12 +330,27 @@ def main(arguments: list[str]) -> int:
         "fases sem sobreposicao": phases_draw_their_own_faces(constants, 700001, 41234),
         "fase 1 vazia": phases_draw_their_own_faces(constants, 0, 20000),
         "lista cheia na fase 2": phases_draw_their_own_faces(constants, capacity - 96 * 3, 96 * 10),
-        "memoria abaixo de 64 MiB": buffer_bytes(constants) <= MEMORY_LIMIT_BYTES,
+        "triangulos nas duas fases": triangle_commands_cover_both_phases(5000, 300, 2**21)
+        and triangle_commands_cover_both_phases(2**21 - 10, 300, 2**21),
+        "registro do terreno distante": coarse_record_fits(),
+        "registro dos modelos pesados": triangle_record_fits(
+            "heavy.slang", "HEAVY_TRIANGLE", HEAVY_ITEM_LIMIT - 1, HEAVY_MESHLET_TRIANGLES
+        ),
+        "registro dos mobs": triangle_record_fits(
+            "mob_render.slang", "MOB_TRIANGLE", MOB_MESHLET_LIMIT - 1, MOB_MESHLET_TRIANGLES
+        ),
+        "registro das quedas de rio": river_fall_record_fits(),
+        "registro da agua macro": macro_quads_survive_packing(),
+        "altura da agua em 16 bits": water_heights_keep_subpixel_precision(),
+        "cantos remapeados": remapped_quads_match(),
+        "memoria abaixo de 64 MiB": aliased_peak_bytes(constants) <= MEMORY_LIMIT_BYTES,
         "tolerancia de imagem": tolerance_finds_missing_geometry(),
     }
     for name, passed in checks.items():
         print(f"{'OK' if passed else 'FALHA'}: {name}")
-    print(f"lista de faces: {buffer_bytes(constants) / 2**20:.1f} MiB para {capacity} faces")
+    for name, size in list_bytes(constants).items():
+        print(f"{name}: {size / 2**20:.1f} MiB para {constants[f'{name}_CAPACITY']} registros")
+    print(f"pico com reaproveitamento: {aliased_peak_bytes(constants) / 2**20:.1f} MiB")
     return 0 if all(checks.values()) else 1
 
 

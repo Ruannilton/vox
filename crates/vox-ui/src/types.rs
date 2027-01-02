@@ -58,6 +58,9 @@ pub enum UiGeometry {
         loader: ash::ext::mesh_shader::Device,
         spirv: Vec<u8>,
     },
+    VertexShader {
+        spirv: Vec<u8>,
+    },
 }
 
 pub struct UiSetup {

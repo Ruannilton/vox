@@ -11,6 +11,8 @@ use crate::types::{
 
 const ELEMENTS_PER_GROUP: u32 = 32;
 const MESH_ENTRY: &CStr = c"build_ui_mesh";
+const VERTEX_ENTRY: &CStr = c"ui_shape_vertex";
+const VERTICES_PER_ELEMENT: u32 = 6;
 const FRAGMENT_ENTRY: &CStr = c"frag_main";
 const DEFAULT_MEMORY_PRIORITY: f32 = 0.5;
 pub const UI_ATLAS_SIZE: u32 = 1024;
@@ -19,6 +21,7 @@ const ATLAS_STAGING_CAPACITY_BYTES: usize = 8 * 1024 * 1024;
 
 enum UiGeometryDraw {
     MeshShader(ash::ext::mesh_shader::Device),
+    VertexShader(ash::Device),
 }
 
 pub struct UiBackend {
@@ -65,14 +68,21 @@ impl UiGeometryDraw {
     fn shader_stage(&self) -> vk::ShaderStageFlags {
         match self {
             Self::MeshShader(_) => vk::ShaderStageFlags::MESH_EXT,
+            Self::VertexShader(_) => vk::ShaderStageFlags::VERTEX,
         }
     }
 
-    fn record_draw(&self, command_buffer: vk::CommandBuffer, group_count: u32) {
+    fn record_draw(&self, command_buffer: vk::CommandBuffer, element_count: u32) {
         match self {
             // SAFETY: o chamador grava dentro de um passe com o pipeline da interface ligado.
             Self::MeshShader(loader) => unsafe {
+                let group_count = element_count.div_ceil(ELEMENTS_PER_GROUP);
                 loader.cmd_draw_mesh_tasks(command_buffer, group_count, 1, 1);
+            },
+            // SAFETY: o chamador grava dentro de um passe com o pipeline da interface ligado.
+            Self::VertexShader(device) => unsafe {
+                let vertex_count = element_count * VERTICES_PER_ELEMENT;
+                device.cmd_draw(command_buffer, vertex_count, 1, 0, 0);
             },
         }
     }
@@ -232,6 +242,11 @@ impl UiBackend {
             UiGeometry::MeshShader { loader, spirv } => {
                 (UiGeometryDraw::MeshShader(loader), spirv, MESH_ENTRY)
             }
+            UiGeometry::VertexShader { spirv } => (
+                UiGeometryDraw::VertexShader(setup.device.clone()),
+                spirv,
+                VERTEX_ENTRY,
+            ),
         };
         let geometry_stage = geometry.shader_stage();
         let bindings = [
@@ -664,8 +679,7 @@ impl UiBackend {
                 bytemuck::bytes_of(&push_constants),
             );
 
-            let group_count = (count as u32).div_ceil(ELEMENTS_PER_GROUP);
-            self.geometry.record_draw(command_buffer, group_count);
+            self.geometry.record_draw(command_buffer, count as u32);
         }
     }
 

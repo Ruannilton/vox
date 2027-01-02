@@ -7,18 +7,22 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dvhl91` (Fase 3)
 - **Atualizado em**: 2027-01-02
-- **Próximo passo**: implementar `GEO-09` a `GEO-13` nesta branch; depois medir no PC contra o mesh shader
+- **Próximo passo**: CI, depois comparar imagem, tempo e VRAM no PC contra o mesh shader; marcar `GEO-09` a `GEO-13` só com essas medidas
 - **Bloqueios e achados**:
-  - Flag de teste `--compute-terrain indexed|unindexed`: só o terreno próximo opaco é montado em compute; o resto segue por mesh shader (`GeometryPipelineKind::ComputeTerrain`, a remover em `GEO-13`).
+  - Flag de teste `--geometry-pipeline mesh_shader|compute` no lugar de `--compute-terrain`; só o índice fixo ficou (empate em `GEO-08`). O modo compute cria o dispositivo sem a extensão nem o recurso de mesh shader.
+  - Água com registros compactos em vez de vértices prontos: 16 bytes por face de água em movimento (alturas em 16 bits), 16 por quad de água parada e 4 por quad de queda. O vertex shader reconstrói o resto.
+  - Terreno distante, modelos e mobs usam 4 bytes por registro. Somadas as listas vivas ao mesmo tempo, o simulador prevê 44 MiB com o reaproveitamento de memória do frame graph.
+  - Os mesh shaders da água, das gotas e dos mobs passaram a somar vértices no grupo inteiro; antes somavam só no subgrupo, o que daria contagem errada em placas com subgrupo menor que 32.
+  - `build_coarse_fluid_mesh` (água distante) nunca é desenhado em nenhum pipeline; no compute, o pipeline dele não é criado.
   - `BLK-134` encerrada: em 6 capturas intercaladas de cada lado, `DrawMeshP1` na edição ficou em 0,359 ms contra 0,375 ms do executável anterior à Fase 1. Esse mesmo executável varia de 0,299 a 0,375 ms entre séries; comparar só capturas da mesma série.
   - `GEO-07` (RTX 3050 Laptop, 0.1.296, release): 0 VUIDs com sincronização e `untracked_frees` 0 nos três modos. Nas 7 vistas, nenhum defeito de terreno; `mob perto` e o seletor passam da tolerância, com a diferença visível em borboletas e bordas da folhagem. Mobs e vento mudam entre execuções e escondem diferenças pequenas: para `GEO-19`, parar os dois antes de comparar.
   - `GEO-08`, critério 4 atendido. Replay padrão, 4 capturas intercaladas por modo (mesh / indexed / unindexed): GPU do quadro 8,975 / 8,857 / 8,884 ms; p95 12,728 / 12,757 / 12,746 ms; `DrawMeshP1` 0,533 / 0,350 / 0,360 ms; soma de desenho e montagem 0,539 / 0,414 / 0,423 ms. Replay de terra, 2 capturas: GPU 10,801 / 10,768 / 10,731 ms. VRAM: +32,2 MiB.
   - Onde o compute perde: com cerca de 130 itens na tela (parado e edição no replay de terra), a soma sobe 0,03 a 0,04 ms, o custo fixo dos dois passes de montagem.
   - Índice fixo e 6 vértices empatam (0,027 ms no quadro, dentro da variação). Faces por item: 2,6 no padrão e 3,3 no de terra. Pico de 241.099 faces, 5,7% da lista: há folga para as outras geometrias ou para reduzir o buffer.
   - O resultado vale para a RTX 3050 e o terreno próximo opaco; não diz como o compute se sai em placa sem mesh shader.
-  - A lista de faces é um buffer transitório de 32 MiB para 4.194.304 faces, comum às duas fases. O endereço dela vai em `batch_job_offset` e `edit_job_offset` das push constants, que o terreno não usa.
+  - A lista de faces é um buffer transitório de 32 MiB para 4.194.304 faces, comum às duas fases. O endereço das listas vai em `geometry_address`, no fim das push constants (104 bytes; mobs, 120).
   - Tolerância de imagem: `python tools/sim/geometry_expansion_sim.py compare <mesh.png> <compute.png> [<mesh_2.png>]`; diferença média até 1/255 e até 0,5% dos pixels com diferença acima de 32/255, ou 1,5 vez o ruído entre duas imagens do mesmo pipeline.
-  - Achados da Fase 1 que continuam valendo: cada entrada de mesh tem módulo próprio; a água soma vértices só dentro do subgrupo; formas de tamanho fixo ainda não passam por `declare_assembly`; falta uma placa sem mesh shader para o teste final.
+  - Achados da Fase 1 que continuam valendo: cada entrada de mesh tem módulo próprio; falta uma placa sem mesh shader para o teste final.
 
 ## Regras de Execução
 
@@ -86,7 +90,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - [ ] **GEO-11 — Converter a água**
   - **Depende de**: `GEO-08`
-  - **Escopo**: quatro shaders de `fluid_render.slang`, com vértices em buffer; corrigir a soma por subgrupo.
+  - **Escopo**: quatro shaders de `fluid_render.slang`, com registros compactos; corrigir a soma por subgrupo.
   - **Validação**: comparação de imagem em rio, lago, mar e queda.
 
 - [ ] **GEO-12 — Converter as formas de tamanho fixo**

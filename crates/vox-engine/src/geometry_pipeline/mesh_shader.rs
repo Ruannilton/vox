@@ -2,10 +2,10 @@ use std::ffi::CStr;
 use std::path::Path;
 
 use ash::vk;
-use vox_framegraph::{FrameGraph, GeometryPipelineKind};
+use vox_framegraph::GeometryPipelineKind;
 
 use super::{
-    GeometryDraw, GeometryFamily, GeometryPipeline, GeometryPipelineDescription, GeometrySources,
+    GeometryDraw, GeometryFamily, GeometryPipeline, GeometryPipelineDescription,
     create_geometry_pipeline,
 };
 use crate::voxel_gpu_pipelines::load_shader_module;
@@ -49,15 +49,6 @@ impl GeometryPipeline for MeshShaderGeometry {
         pipeline
     }
 
-    fn declare_assembly(
-        &self,
-        _graph: &mut FrameGraph,
-        _family: GeometryFamily,
-        sources: GeometrySources,
-    ) -> GeometrySources {
-        sources
-    }
-
     fn record_draw(
         &self,
         command_buffer: vk::CommandBuffer,
@@ -71,11 +62,15 @@ impl GeometryPipeline for MeshShaderGeometry {
                     self.loader
                         .cmd_draw_mesh_tasks(command_buffer, group_count, 1, 1);
                 }
-                GeometryDraw::Indirect { buffer, offset } => {
+                GeometryDraw::Indirect {
+                    buffer,
+                    groups_offset,
+                    ..
+                } => {
                     self.loader.cmd_draw_mesh_tasks_indirect(
                         command_buffer,
                         buffer,
-                        offset,
+                        groups_offset,
                         1,
                         MESH_TASKS_COMMAND_BYTES,
                     );
@@ -115,25 +110,10 @@ mod tests {
 
     use super::*;
 
-    const FAMILIES: [GeometryFamily; 12] = [
-        GeometryFamily::Terrain,
-        GeometryFamily::DistantTerrain,
-        GeometryFamily::HeavyMeshlets,
-        GeometryFamily::MobMeshlets,
-        GeometryFamily::MobProxies,
-        GeometryFamily::Subvoxels,
-        GeometryFamily::FluidSurface,
-        GeometryFamily::FluidMacro,
-        GeometryFamily::DistantFluid,
-        GeometryFamily::RiverFalls,
-        GeometryFamily::FluidDroplets,
-        GeometryFamily::Particles,
-    ];
-
     #[test]
     fn every_family_has_its_own_mesh_module() {
         let shader_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin");
-        for family in FAMILIES {
+        for family in GeometryFamily::ALL {
             let entry_point = mesh_entry_point(family);
             let path = shader_directory.join(mesh_module_name(entry_point));
             let bytes = std::fs::read(&path)

@@ -1271,6 +1271,7 @@ fn worker_try_submit_full_batch(
             edit_job_offset: job_offset as u32,
             visible_chunk_capacity: state.config.visible_capacity,
             stamp_job_count,
+            geometry_address: 0,
         };
         handles.gpu.device.cmd_push_constants(
             command_buffer,

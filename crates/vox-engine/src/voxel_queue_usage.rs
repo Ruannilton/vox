@@ -8,15 +8,23 @@ use crate::voxel_types::{
 };
 use crate::vulkan::{GpuBuffer, GpuContext};
 
-const DRAW_QUEUE_COUNT: usize = 4;
+const DRAW_QUEUE_COUNT: usize = 12;
 const QUEUE_STATE_BYTES: usize = WORK_QUEUE_STATE_WORDS * size_of::<u32>();
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum DrawQueue {
     Full,
     Coarse,
     Heavy,
     TerrainFaces,
+    CoarseFaces,
+    HeavyTriangles,
+    MobTriangles,
+    TranslucentFaces,
+    TranslucentTriangles,
+    FluidFaces,
+    MacroWaterQuads,
+    RiverFallQuads,
 }
 
 pub struct QueueUsageReadback {
@@ -25,15 +33,35 @@ pub struct QueueUsageReadback {
 }
 
 impl DrawQueue {
-    const ALL: [Self; DRAW_QUEUE_COUNT] =
-        [Self::Full, Self::Coarse, Self::Heavy, Self::TerrainFaces];
+    const ALL: [Self; DRAW_QUEUE_COUNT] = [
+        Self::Full,
+        Self::Coarse,
+        Self::Heavy,
+        Self::TerrainFaces,
+        Self::CoarseFaces,
+        Self::HeavyTriangles,
+        Self::MobTriangles,
+        Self::TranslucentFaces,
+        Self::TranslucentTriangles,
+        Self::FluidFaces,
+        Self::MacroWaterQuads,
+        Self::RiverFallQuads,
+    ];
 
-    fn plot_name(self) -> &'static str {
+    pub(crate) fn plot_name(self) -> &'static str {
         match self {
             Self::Full => "work_items_full",
             Self::Coarse => "work_items_coarse",
             Self::Heavy => "work_items_heavy",
             Self::TerrainFaces => "terrain_faces",
+            Self::CoarseFaces => "coarse_faces",
+            Self::HeavyTriangles => "heavy_triangles",
+            Self::MobTriangles => "mob_triangles",
+            Self::TranslucentFaces => "translucent_faces",
+            Self::TranslucentTriangles => "translucent_triangles",
+            Self::FluidFaces => "fluid_faces",
+            Self::MacroWaterQuads => "macro_water_quads",
+            Self::RiverFallQuads => "river_fall_quads",
         }
     }
 }
@@ -74,6 +102,27 @@ impl QueueUsageReadback {
         unsafe { device.cmd_copy_buffer(command_buffer, source, self.buffer.handle, &region) };
     }
 
+    pub(crate) fn record_geometry_lists(
+        &self,
+        device: &ash::Device,
+        command_buffer: vk::CommandBuffer,
+        frame_slot: u32,
+        lists: &[(DrawQueue, vk::Buffer)],
+    ) {
+        let barrier = [vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)];
+        let dependency = vk::DependencyInfo::default().memory_barriers(&barrier);
+        // SAFETY: gravado fora de renderização, depois do último despacho que escreve nas listas.
+        unsafe { device.cmd_pipeline_barrier2(command_buffer, &dependency) };
+        for &(queue, list) in lists {
+            self.record_copy(device, command_buffer, frame_slot, queue, list, 0);
+        }
+        self.record_host_barrier(device, command_buffer);
+    }
+
     pub(crate) fn record_host_barrier(
         &self,
         device: &ash::Device,
@@ -82,7 +131,7 @@ impl QueueUsageReadback {
         let barrier = [vk::MemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
             .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-            .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+            .dst_stage_mask(vk::PipelineStageFlags2::HOST | vk::PipelineStageFlags2::COMPUTE_SHADER)
             .dst_access_mask(vk::AccessFlags2::HOST_READ)];
         let dependency = vk::DependencyInfo::default().memory_barriers(&barrier);
         unsafe { device.cmd_pipeline_barrier2(command_buffer, &dependency) };
@@ -109,7 +158,7 @@ impl QueueUsageReadback {
                 && !self.overflow_reported[queue as usize].swap(true, Ordering::Relaxed)
             {
                 warn!(
-                    "Fila de desenho {} passou do teto com {} itens: parte do terreno some neste quadro",
+                    "Fila de desenho {} passou do teto com {} itens: parte da geometria some neste quadro",
                     queue.plot_name(),
                     item_count
                 );

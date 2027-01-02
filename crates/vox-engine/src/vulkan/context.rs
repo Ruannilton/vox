@@ -11,7 +11,7 @@ use winit::window::Window;
 
 use crate::config::GraphicsDeviceKind;
 use crate::geometry_pipeline::{
-    ComputeTerrainGeometry, GeometryPipeline, MeshShaderGeometry, TerrainFaceDraw,
+    ComputeExpansionGeometry, GeometryPipeline, MeshShaderGeometry,
 };
 use crate::voxel_types::{
     DESCRIPTOR_SET_BINDING_COUNT, FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS,
@@ -63,7 +63,7 @@ pub struct GpuContext {
     pub physical_device: vk::PhysicalDevice,
     pub device: ash::Device,
     pub swapchain_loader: ash::khr::swapchain::Device,
-    pub mesh_shader_loader: ash::ext::mesh_shader::Device,
+    pub mesh_shader_loader: Option<ash::ext::mesh_shader::Device>,
     pub(crate) geometry: Box<dyn GeometryPipeline>,
     pub push_descriptor_loader: Option<ash::khr::push_descriptor::Device>,
     pub diagnostic_checkpoints_loader: Option<ash::nv::device_diagnostic_checkpoints::Device>,
@@ -103,7 +103,7 @@ impl GpuContext {
         frames_in_flight: u32,
         disable_async_compute: bool,
         validation: bool,
-        terrain_faces: Option<TerrainFaceDraw>,
+        geometry_kind: GeometryPipelineKind,
     ) -> Result<Self, VulkanError> {
         let entry = unsafe { ash::Entry::load()? };
 
@@ -225,11 +225,7 @@ impl GpuContext {
             )?
         };
 
-        let geometry_kind = match terrain_faces {
-            Some(_) => GeometryPipelineKind::ComputeTerrain,
-            None => GeometryPipelineKind::MeshShader,
-        };
-        let draws_expanded_geometry = geometry_kind != GeometryPipelineKind::MeshShader;
+        let draws_expanded_geometry = !geometry_kind.requires_mesh_shader();
         let (physical_device, graphics_family, compute_family) =
             select_physical_device(&instance, &surface_loader, surface, geometry_kind)?;
 
@@ -357,8 +353,10 @@ impl GpuContext {
             .enabled_features(&enabled_base)
             .push_next(&mut enabled_v11)
             .push_next(&mut enabled_v12)
-            .push_next(&mut enabled_v13)
-            .push_next(&mut enabled_mesh_shader);
+            .push_next(&mut enabled_v13);
+        if geometry_kind.requires_mesh_shader() {
+            device_create_info = device_create_info.push_next(&mut enabled_mesh_shader);
+        }
         if device_performance_query_supported {
             device_create_info = device_create_info.push_next(&mut enabled_perf_query);
         }
@@ -386,7 +384,9 @@ impl GpuContext {
         );
 
         let swapchain_loader = ash::khr::swapchain::Device::new(&instance, &device);
-        let mesh_shader_loader = ash::ext::mesh_shader::Device::new(&instance, &device);
+        let mesh_shader_loader = geometry_kind
+            .requires_mesh_shader()
+            .then(|| ash::ext::mesh_shader::Device::new(&instance, &device));
         let debug_utils_device = debug_utils_supported
             .then(|| ash::ext::debug_utils::Device::new(&instance, &device));
         let push_descriptor_loader =
@@ -449,15 +449,9 @@ impl GpuContext {
         ) = create_voxel_layouts(&device, geometry_kind)?;
 
         let pipeline_cache = Arc::new(PipelineCache::load(&device)?);
-        let mesh_geometry = MeshShaderGeometry::new(mesh_shader_loader.clone());
-        let geometry: Box<dyn GeometryPipeline> = match terrain_faces {
-            Some(face_draw) => Box::new(ComputeTerrainGeometry::new(
-                device.clone(),
-                graphics_pipeline_layout,
-                mesh_geometry,
-                face_draw,
-            )),
-            None => Box::new(mesh_geometry),
+        let geometry: Box<dyn GeometryPipeline> = match mesh_shader_loader.as_ref() {
+            Some(loader) => Box::new(MeshShaderGeometry::new(loader.clone())),
+            None => Box::new(ComputeExpansionGeometry::new(device.clone())),
         };
 
         Ok(Self {

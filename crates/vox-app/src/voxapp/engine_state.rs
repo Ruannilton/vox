@@ -296,7 +296,7 @@ impl EngineState {
             config.frames_in_flight,
             cli.disable_async_compute,
             cli.validation,
-            cli.terrain_faces,
+            cli.geometry_pipeline,
         ) {
             Ok(context) => Arc::new(context),
             Err(err) => {
@@ -625,9 +625,14 @@ impl EngineState {
                 instance: gpu.instance.clone(),
                 device: gpu.device.clone(),
                 physical_device: gpu.physical_device,
-                geometry: UiGeometry::MeshShader {
-                    loader: gpu.mesh_shader_loader.clone(),
-                    spirv: ui_mesh_spirv.to_vec(),
+                geometry: match gpu.mesh_shader_loader.as_ref() {
+                    Some(loader) => UiGeometry::MeshShader {
+                        loader: loader.clone(),
+                        spirv: ui_mesh_spirv.to_vec(),
+                    },
+                    None => UiGeometry::VertexShader {
+                        spirv: ui_spirv.to_vec(),
+                    },
                 },
                 queue: *gpu.queues.graphics.queue.lock(),
                 queue_family: gpu.queues.graphics.family_index,

@@ -171,61 +171,6 @@ pub(super) fn dispatch_world_compute_indirect(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn record_geometry_assembly(
-    device: &ash::Device,
-    command_buffer: vk::CommandBuffer,
-    gpu: &GpuContext,
-    voxel_gpu: &VoxelGpu,
-    voxel_hiz: &VoxelHiZ,
-    dynamic_offsets: [u32; 2],
-    hiz_globals_offset: vk::DeviceSize,
-    push_constants: &VoxelPushConstants,
-    dispatch: AssemblyDispatch,
-) {
-    let push_constants = push_constants.with_geometry_address(dispatch.address);
-    match dispatch.groups {
-        AssemblyGroups::Direct(group_count) => dispatch_world_compute(
-            device,
-            command_buffer,
-            gpu,
-            voxel_gpu,
-            voxel_hiz,
-            dynamic_offsets,
-            hiz_globals_offset,
-            &push_constants,
-            dispatch.pipeline,
-            group_count,
-        ),
-        AssemblyGroups::Indirect { buffer, offset } => dispatch_world_compute_indirect(
-            device,
-            command_buffer,
-            gpu,
-            voxel_gpu,
-            voxel_hiz,
-            dynamic_offsets,
-            hiz_globals_offset,
-            &push_constants,
-            dispatch.pipeline,
-            buffer,
-            offset,
-        ),
-    }
-}
-
-pub(super) fn expanded_draw(
-    device: &ash::Device,
-    frame_graph: &FrameGraph,
-    faces: Option<ResourceHandle>,
-    phase: GeometryPhase,
-) -> Option<GeometryDraw> {
-    faces.map(|handle| GeometryDraw::Expanded {
-        buffer: frame_graph.vk_buffer(handle),
-        address: buffer_address(device, frame_graph, handle),
-        phase,
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_light_direct_screen(
     device: &ash::Device,
     command_buffer: vk::CommandBuffer,
@@ -582,13 +527,7 @@ pub(super) fn record_mesh_draw_commands(
     hiz_globals_offset: vk::DeviceSize,
     push_constants: &VoxelPushConstants,
     coarse_push_constants: &VoxelPushConstants,
-    visible_count: u32,
-    coarse_visible_count: u32,
-    state_offset: vk::DeviceSize,
-    heavy_state_offset: vk::DeviceSize,
-    coarse_state_offset: vk::DeviceSize,
-    indirect_word_offset: vk::DeviceSize,
-    expanded_terrain: Option<GeometryDraw>,
+    draws: OpaqueDraws,
     full_pipeline: vk::Pipeline,
     heavy_pipeline: vk::Pipeline,
     coarse_pipeline: vk::Pipeline,
@@ -621,7 +560,7 @@ pub(super) fn record_mesh_draw_commands(
         hiz_globals_offset,
     );
     unsafe {
-        if visible_count > 0 {
+        if let Some((terrain, heavy)) = draws.full {
             device.cmd_push_constants(
                 command_buffer,
                 gpu.graphics_pipeline_layout,
@@ -637,10 +576,7 @@ pub(super) fn record_mesh_draw_commands(
             gpu.geometry.record_draw(
                 command_buffer,
                 GeometryFamily::Terrain,
-                expanded_terrain.unwrap_or(GeometryDraw::Indirect {
-                    buffer: voxel_gpu.work_queue.handle,
-                    offset: state_offset + indirect_word_offset,
-                }),
+                terrain,
             );
             device.cmd_bind_pipeline(
                 command_buffer,
@@ -650,13 +586,10 @@ pub(super) fn record_mesh_draw_commands(
             gpu.geometry.record_draw(
                 command_buffer,
                 GeometryFamily::HeavyMeshlets,
-                GeometryDraw::Indirect {
-                    buffer: voxel_gpu.heavy_queue_state.handle,
-                    offset: heavy_state_offset + indirect_word_offset,
-                },
+                heavy,
             );
         }
-        if coarse_visible_count > 0 {
+        if let Some(coarse) = draws.coarse {
             device.cmd_push_constants(
                 command_buffer,
                 gpu.graphics_pipeline_layout,
@@ -672,10 +605,7 @@ pub(super) fn record_mesh_draw_commands(
             gpu.geometry.record_draw(
                 command_buffer,
                 GeometryFamily::DistantTerrain,
-                GeometryDraw::Indirect {
-                    buffer: voxel_gpu.coarse_work_queue.handle,
-                    offset: coarse_state_offset + indirect_word_offset,
-                },
+                coarse,
             );
         }
     }
@@ -1043,7 +973,8 @@ pub(super) fn record_particles_draw(
             GeometryFamily::Particles,
             GeometryDraw::Indirect {
                 buffer: particles.indirect.0,
-                offset: 0,
+                groups_offset: 0,
+                vertices_offset: (PARTICLE_DRAW_WORD * size_of::<u32>()) as vk::DeviceSize,
             },
         );
     }
@@ -1060,10 +991,7 @@ pub(super) fn record_fluid_pass(
     dynamic_offsets: [u32; 2],
     rt_globals_offset: vk::DeviceSize,
     push_constants: &VoxelPushConstants,
-    _visible_count: u32,
-    macro_tile_count: u32,
-    active_meso_slots: u32,
-    fluid_wq_offset: vk::DeviceSize,
+    draws: FluidDraws,
 ) {
     let Some(fluid_gpu) = voxel_gpu.fluid_gpu.as_ref() else {
         return;
@@ -1080,23 +1008,19 @@ pub(super) fn record_fluid_pass(
         push_constants,
     );
     unsafe {
-        if macro_tile_count > 0 && voxel_gpu.fluid_macro_mesh_pipeline != vk::Pipeline::null() {
+        if voxel_gpu.fluid_macro_mesh_pipeline != vk::Pipeline::null() {
             device.cmd_bind_pipeline(
                 command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
                 voxel_gpu.fluid_macro_mesh_pipeline,
             );
-            let fine_group_count = FLUID_MACRO_FINE_GRID_SIDE
-                * FLUID_MACRO_FINE_GRID_SIDE
-                * FLUID_MACRO_GROUPS_PER_CHUNK;
             gpu.geometry.record_draw(
                 command_buffer,
                 GeometryFamily::FluidMacro,
-                GeometryDraw::Groups(macro_tile_count + fine_group_count),
+                draws.macro_water,
             );
         }
-        let river_fall_blocks = fluid_gpu.river_fall_block_count();
-        if river_fall_blocks > 0 && voxel_gpu.fluid_river_fall_pipeline != vk::Pipeline::null() {
+        if let Some(river_falls) = draws.river_falls {
             device.cmd_bind_pipeline(
                 command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
@@ -1105,10 +1029,10 @@ pub(super) fn record_fluid_pass(
             gpu.geometry.record_draw(
                 command_buffer,
                 GeometryFamily::RiverFalls,
-                GeometryDraw::Groups(river_fall_blocks),
+                river_falls,
             );
         }
-        if active_meso_slots > 0 && voxel_gpu.fluid_meso_mesh_pipeline != vk::Pipeline::null() {
+        if let Some(surface) = draws.surface {
             device.cmd_bind_pipeline(
                 command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
@@ -1117,10 +1041,7 @@ pub(super) fn record_fluid_pass(
             gpu.geometry.record_draw(
                 command_buffer,
                 GeometryFamily::FluidSurface,
-                GeometryDraw::Indirect {
-                    buffer: fluid_gpu.fluid_work_queue.handle,
-                    offset: fluid_wq_offset + 8,
-                },
+                surface,
             );
         }
         if voxel_gpu.fluid_micro_mesh_pipeline != vk::Pipeline::null() {
@@ -1134,7 +1055,9 @@ pub(super) fn record_fluid_pass(
                 GeometryFamily::FluidDroplets,
                 GeometryDraw::Indirect {
                     buffer: fluid_gpu.micro_particle_state.handle,
-                    offset: 4,
+                    groups_offset: 4,
+                    vertices_offset: (FLUID_DROPLET_DRAW_WORD * size_of::<u32>())
+                        as vk::DeviceSize,
                 },
             );
         }
@@ -1151,13 +1074,9 @@ pub(super) fn record_translucent_pass(
     dynamic_offsets: [u32; 2],
     rt_globals_offset: vk::DeviceSize,
     push_constants: &VoxelPushConstants,
-    visible_count: u32,
-    state_offset: vk::DeviceSize,
-    heavy_state_offset: vk::DeviceSize,
+    terrain: GeometryDraw,
+    heavy: GeometryDraw,
 ) {
-    if visible_count == 0 {
-        return;
-    }
     let viewport = [vk::Viewport::default()
         .width(extent.width as f32)
         .height(extent.height as f32)
@@ -1194,7 +1113,6 @@ pub(super) fn record_translucent_pass(
             &writes,
         );
     }
-    let indirect_offset = (WORK_QUEUE_INDIRECT_X_WORD * 4) as vk::DeviceSize;
     unsafe {
         device.cmd_push_constants(
             command_buffer,
@@ -1211,10 +1129,7 @@ pub(super) fn record_translucent_pass(
         gpu.geometry.record_draw(
             command_buffer,
             GeometryFamily::Terrain,
-            GeometryDraw::Indirect {
-                buffer: voxel_gpu.work_queue.handle,
-                offset: state_offset + indirect_offset,
-            },
+            terrain,
         );
         device.cmd_bind_pipeline(
             command_buffer,
@@ -1224,10 +1139,7 @@ pub(super) fn record_translucent_pass(
         gpu.geometry.record_draw(
             command_buffer,
             GeometryFamily::HeavyMeshlets,
-            GeometryDraw::Indirect {
-                buffer: voxel_gpu.heavy_queue_state.handle,
-                offset: heavy_state_offset + indirect_offset,
-            },
+            heavy,
         );
     }
 }

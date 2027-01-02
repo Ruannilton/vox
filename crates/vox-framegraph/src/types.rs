@@ -39,7 +39,6 @@ pub enum GeometryPipelineKind {
     #[default]
     MeshShader,
     ComputeExpansion,
-    ComputeTerrain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,17 +164,12 @@ pub struct ResourceAccess {
 }
 
 impl GeometryPipelineKind {
-    pub const ALL: [Self; 3] = [
-        Self::MeshShader,
-        Self::ComputeExpansion,
-        Self::ComputeTerrain,
-    ];
+    pub const ALL: [Self; 2] = [Self::MeshShader, Self::ComputeExpansion];
 
     pub fn geometry_shader_stage(self) -> vk::ShaderStageFlags {
         match self {
             Self::MeshShader => vk::ShaderStageFlags::MESH_EXT,
             Self::ComputeExpansion => vk::ShaderStageFlags::VERTEX,
-            Self::ComputeTerrain => vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::VERTEX,
         }
     }
 
@@ -187,14 +181,11 @@ impl GeometryPipelineKind {
         match self {
             Self::MeshShader => vk::PipelineStageFlags2::MESH_SHADER_EXT,
             Self::ComputeExpansion => vk::PipelineStageFlags2::VERTEX_SHADER,
-            Self::ComputeTerrain => {
-                vk::PipelineStageFlags2::MESH_SHADER_EXT | vk::PipelineStageFlags2::VERTEX_SHADER
-            }
         }
     }
 
     pub fn requires_mesh_shader(self) -> bool {
-        self != Self::ComputeExpansion
+        self == Self::MeshShader
     }
 
     pub fn world_read_stages(self) -> vk::PipelineStageFlags2 {
