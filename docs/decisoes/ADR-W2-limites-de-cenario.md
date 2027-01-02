@@ -1,13 +1,13 @@
 ---
 id: ADR-W2
-titulo: Cenários finitos pela mesma worker
+titulo: Limites de cenário, primeiro com parede invisível
 tipo: decisao
-status: pendente
+status: aceita
 specs_afetadas: [bounded-scenarios]
 ultima_atualizacao: 2027-01-02
 ---
 
-# ADR-W2 — Cenários finitos pela mesma worker
+# ADR-W2 — Limites de cenário, primeiro com parede invisível
 
 ## Contexto
 
@@ -15,7 +15,7 @@ Modders e testes de desempenho precisam de mapas fechados. O mundo atual é infi
 
 ## Requisitos relacionados
 
-- `bounded-scenarios`, `SCN-01` a `SCN-17`.
+- `bounded-scenarios`, `SCN-01` a `SCN-07`; `BLK-136` para o mundo finito.
 
 ## O que o finito ganha de fato
 
@@ -38,7 +38,7 @@ Ou seja, o ganho está em memória, carga, travadas e repetibilidade. O quadro m
 - Só impede o jogador de sair. Muda pouco código.
 - Em uma área pequena, o streaming também para depois da carga.
 - Continua gerando, guardando e iluminando o terreno em volta, com a mesma VRAM e a mesma carga. Cada troca de chunk pode pedir chunks novos na borda do raio.
-- Não resolve o conteúdo: ainda falta um formato para entregar o castelo e apagar o terreno.
+- O castelo pode ser entregue como blocos alterados sobre o terreno, com o mecanismo dos mundos salvos. O terreno em volta continua visível.
 
 ### Opção B — Mundo finito na mesma worker
 
@@ -55,15 +55,16 @@ Ou seja, o ganho está em memória, carga, travadas e repetibilidade. O quadro m
 
 ## Decisão
 
-Pendente. Recomendação: opção B.
+Opção A na primeira evolução, por escolha do Ruan. A opção B fica no backlog (`BLK-136`) e é o caminho se for preciso reduzir memória e carga. A opção C continua não recomendada.
 
 ## Consequências
 
-- Um cenário pequeno usa dezenas de MiB em vez de centenas, e testes começam com a cena comprovadamente carregada.
-- Testes em cenário não medem geração nem streaming; o replay do mundo infinito continua necessário para isso.
-- Todo sistema novo que dependa do terreno gerado precisa dizer o que faz em um cenário.
-- O formato de cenário passa a ser um contrato com modders e precisa de versão.
+- Entrega rápida e pouco risco: streaming, render e geração não mudam.
+- Memória, carga e quadro médio ficam iguais aos do mundo infinito. Os ganhos da tabela só vêm com a opção B.
+- O conteúdo é uma diferença sobre o terreno: depende da semente e da versão dos mods que geram o mundo.
+- O JSON do cenário é um contrato com modders. Início, limites e regras devem continuar valendo se o mundo finito vier depois; o conteúdo ganharia um modo sem terreno.
 
 ## Histórico
 
 - 2027-01-02 — Decisão registrada como pendente, com recomendação da opção B.
+- 2027-01-02 — Ruan escolheu a opção A para a primeira evolução; status `aceita`.
