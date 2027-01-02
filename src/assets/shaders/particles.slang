@@ -94,14 +94,17 @@ float next_random(inout uint state) {
 
 float3 particle_velocity(Particle particle) {
     return float3(
-        f16tof32(particle.velocity_xy & 0xFFFFu),
-        f16tof32(particle.velocity_xy >> 16u),
-        f16tof32(particle.velocity_z_and_size & 0xFFFFu));
+        unpackHalf2x16ToFloat(particle.velocity_xy),
+        unpackHalf2x16ToFloat(particle.velocity_z_and_size).x);
 }
 
 void store_particle_motion(inout Particle particle, float3 velocity, float size) {
-    particle.velocity_xy = f32tof16(velocity.x) | (f32tof16(velocity.y) << 16u);
-    particle.velocity_z_and_size = f32tof16(velocity.z) | (f32tof16(size) << 16u);
+    particle.velocity_xy = packHalf2x16(velocity.xy);
+    particle.velocity_z_and_size = packHalf2x16(float2(velocity.z, size));
+}
+
+float particle_size(Particle particle) {
+    return unpackHalf2x16ToFloat(particle.velocity_z_and_size).y;
 }
 
 bool particle_position_is_solid(float3 position) {
@@ -164,7 +167,7 @@ bool move_particle(inout Particle particle, bool is_ambient) {
     float delta_seconds = globals.delta_seconds;
     float3 velocity = particle_velocity(particle);
     velocity.y -= effect.gravity_wind_sway_growth.x * delta_seconds;
-    store_particle_motion(particle, velocity, f16tof32(particle.velocity_z_and_size >> 16u));
+    store_particle_motion(particle, velocity, particle_size(particle));
     float phase = particle.age * 1.7 + float(particle.effect_and_seed >> 8u) * 0.0013;
     float3 sway = float3(sin(phase), 0.35 * sin(phase * 1.9), cos(phase * 0.83)) * effect.gravity_wind_sway_growth.z;
     float3 wind = wind_velocity_at(particle.position)
@@ -218,7 +221,7 @@ void update_particles(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     if (!is_alive) return;
 
     float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
-    float3 half_size = float3(f16tof32(particle.velocity_z_and_size >> 16u) * 4.0);
+    float3 half_size = float3(particle_size(particle) * 4.0);
     if (aabb_outside_frustum(particle.position - half_size, particle.position + half_size, frustum_planes)) return;
     uint* indirect = (uint*)globals.indirect_address;
     uint visible_index;
@@ -274,7 +277,7 @@ ParticleQuad resolve_particle_quad(uint visible_index) {
     Particle particle = ((Particle*)globals.particles_address)[particle_index];
     ParticleEffect effect = particle_effect(particle.effect_and_seed & 0xFFu);
     float progress = particle.age / max(particle.lifetime, 1e-3);
-    float size = f16tof32(particle.velocity_z_and_size >> 16u)
+    float size = particle_size(particle)
         * max(1.0 + effect.gravity_wind_sway_growth.w * progress, 0.0);
 
     float3 forward = normalize(particle.position - push_constants.camera_position);

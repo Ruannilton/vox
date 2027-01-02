@@ -15,6 +15,7 @@ use vox_launcher_core::{
 };
 
 use crate::dialogs::{Modal, ProfileMenu};
+use crate::geometry_options::device_problems;
 use crate::launch_screen::LaunchState;
 use crate::mods_screen::ModsState;
 use crate::profile_mods::VersionSelect;
@@ -98,6 +99,7 @@ pub(crate) struct LauncherApp {
     pub(crate) drag_mode: DragMode,
     pub(crate) video_memory: Option<u64>,
     pub(crate) geometry_support: Option<GeometrySupport>,
+    pub(crate) device_problems: Vec<String>,
     status: Option<StatusMessage>,
     pub(crate) focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -183,6 +185,7 @@ impl LauncherApp {
             drag_mode: DragMode::None,
             video_memory: crate::video_memory::dedicated_video_memory(),
             geometry_support: None,
+            device_problems: Vec::new(),
             status: None,
             focus_handle,
             _subscriptions: subscriptions,
@@ -199,6 +202,7 @@ impl LauncherApp {
         cx.spawn_in(window, async move |this, cx| {
             let support = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                this.device_problems = device_problems(support.as_ref(), this.video_memory);
                 this.geometry_support = support;
                 this.load_profile_settings(window, cx);
                 cx.notify();

@@ -29,6 +29,7 @@ use winit::window::Window;
 
 use crate::ENGINE_VERSION;
 use crate::voxapp::VoxApp;
+use crate::voxapp::startup_dialog::show_startup_failure;
 use crate::voxapp::utils::effective_pack_path;
 
 #[derive(Debug, thiserror::Error)]
@@ -303,7 +304,8 @@ impl EngineState {
         ) {
             Ok(context) => Arc::new(context),
             Err(err) => {
-                error!("Falha ao inicializar Vulkan 1.4: {}", err);
+                error!("Falha ao inicializar Vulkan: {}", err);
+                show_startup_failure(cli, &err.player_message());
                 event_loop.exit();
                 return Err(err.into());
             }

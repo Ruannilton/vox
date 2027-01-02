@@ -5,10 +5,15 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 ## Estado
 
 - **Responsável**: Claude
-- **Branch**: `claude/project-thread-dvhl91` (Fase 4)
+- **Branch**: `claude/project-thread-dvhl91` (Fase 5)
 - **Atualizado em**: 2027-01-02
-- **Próximo passo**: Fase 5 (`GEO-17`), em thread e branch novas
+- **Próximo passo**: conferir a Fase 5 no PC: 0 VUIDs, replay padrão sem mudança de tempo e, se a camada `VK_LAYER_KHRONOS_profiles` existir, uma placa 1.3 simulada
 - **Bloqueios e achados**:
+  - Fase 5: nada no código exigia o 1.4. A instância, o alocador e a validação passam a usar 1.3 em todas as placas, então a validação no PC já confere a versão mínima.
+  - `particles.slang` exigia `shaderFloat16`, que a GTX 10 não tem, sem conferir a placa. Passou a usar `packHalf2x16`, com os mesmos bits. Um teste de `vox-framegraph` recusa `.spv` com recurso fora da lista obrigatória.
+  - Requisitos que eram usados sem conferir e agora são conferidos: `independentBlend` e imagem de armazenamento `R16G16B16A16_SFLOAT` sem formato declarado. O formato HDR compacto também confere isso antes de ser escolhido.
+  - Menos de 4 GB só avisa (o pico medido é de 0,95 GB, e placas integradas informam memória compartilhada). O corte é 3,5 GiB, porque placas de 4 GB informam um pouco menos.
+  - Shaders de mods com `half` ainda exigem `shaderFloat16` da placa.
   - Fase 4: a preferência nunca troca a placa escolhida, só o pipeline dentro dela. A leitura das capacidades saiu da engine para o crate `vox-gpu-support`, para o launcher fazer a mesma conta.
   - Predefinição `Leve`: igual à `Baixo`, sem nuvens e partículas, resolução interna 75%, sombras em 4 chunks e visão limitada a 8. Não é adotada sozinha em perfis antigos.
   - Fase 4 no PC (RTX 3050 Laptop, 0.1.304, release, 1600x900, 2 capturas intercaladas por caso), GPU do quadro mediana / p95: `Leve` em mesh 1,55 / 2,34 ms; `Leve` em compute 1,32 / 1,81 ms (−15% / −22%); `Baixo` em mesh 2,06 / 3,27 ms. Geometria por quadro na `Leve`: 0,57 ms em mesh, 0,29 em compute. VRAM de pico: 485, 530 e 657 MiB. A relação `Leve`/`Baixo` (0,75) confere com a prevista (0,73).

@@ -474,12 +474,12 @@ def t1_fa4_01_slangc_compiles_all_10_shaders() -> tuple[bool, str]:
     return True, "all 10 shaders compiled with slangc"
 
 
-def t1_fa4_02_spirv_val_vulkan14_all_10() -> tuple[bool, str]:
+def t1_fa4_02_spirv_val_vulkan13_all_10() -> tuple[bool, str]:
     with tempfile.TemporaryDirectory(prefix="vox_e2e_spirv_") as tmp:
         ok, errors, _ = compile_and_validate_all_shaders(Path(tmp))
         if not ok:
             return False, "; ".join(errors[:4])
-    return True, "all 10 compiled .spv files passed spirv-val --target-env vulkan1.4"
+    return True, "all 10 compiled .spv files passed spirv-val --target-env vulkan1.3"
 
 
 def t1_fa4_03_voxel_spv_exposes_stamp_chunk_voxels() -> tuple[bool, str]:
@@ -782,7 +782,7 @@ def get_tests() -> list[TestCase]:
         TestCase("T1_FA3_05_vox_pack_mods_json_with_structures", 1, "FA3", "vox-pack --mods compiles multi-mod pack with static structure", t1_fa3_05_vox_pack_mods_json_with_structures),
         TestCase("T1_FA3_06_vox_pack_previous_idmap_and_procedural_structure", 1, "FA3", "vox-pack packs procedural structure and preserves --previous-idmap", t1_fa3_06_vox_pack_previous_idmap_and_procedural_structure),
         TestCase("T1_FA4_01_slangc_compiles_all_10_shaders", 1, "FA4", "slangc compiles all 10 .slang shaders to .spv", t1_fa4_01_slangc_compiles_all_10_shaders),
-        TestCase("T1_FA4_02_spirv_val_vulkan14_all_10", 1, "FA4", "spirv-val --target-env vulkan1.4 passes on all 10 .spv", t1_fa4_02_spirv_val_vulkan14_all_10),
+        TestCase("T1_FA4_02_spirv_val_vulkan13_all_10", 1, "FA4", "spirv-val --target-env vulkan1.3 passes on all 10 .spv", t1_fa4_02_spirv_val_vulkan13_all_10),
         TestCase("T1_FA4_03_voxel_spv_exposes_stamp_chunk_voxels", 1, "FA4", "voxel.spv exposes stamp_chunk_voxels entry point", t1_fa4_03_voxel_spv_exposes_stamp_chunk_voxels),
         TestCase("T1_FA4_04_lod_spv_exposes_lod_stamp_cells", 1, "FA4", "lod.spv exposes lod_stamp_cells entry point", t1_fa4_04_lod_spv_exposes_lod_stamp_cells),
         TestCase("T1_FA4_05_shader_abi_bindings_and_push_constants", 1, "FA4", "Shader ABI bindings 46..49, StampChunkJob, CoarseStampJob, PushConstants", t1_fa4_05_shader_abi_bindings_and_push_constants),

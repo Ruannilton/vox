@@ -8,7 +8,10 @@ use thiserror::Error;
 use tracing::{error, info, warn};
 use vox_config::GeometryPipelinePreference;
 use vox_framegraph::GeometryPipelineKind;
-use vox_gpu_support::{DeviceCapabilities, choose_device, required_device_extensions};
+use vox_gpu_support::{
+    DeviceCapabilities, VULKAN_API_VERSION, choose_device, rejected_devices,
+    required_device_extensions, unsupported_message,
+};
 use winit::window::Window;
 
 use crate::config::GraphicsDeviceKind;
@@ -39,8 +42,8 @@ pub enum VulkanError {
     Vk(#[from] vk::Result),
     #[error("Falha ao obter handle de janela/display: {0}")]
     WindowHandle(String),
-    #[error("Nenhum dispositivo Vulkan atende aos requisitos obrigatorios")]
-    NoSuitablePhysicalDevice,
+    #[error("{0}")]
+    UnsupportedDevices(String),
 }
 
 pub struct FrameResource {
@@ -103,6 +106,21 @@ struct SelectedDevice {
     compute_family: u32,
     geometry_kind: GeometryPipelineKind,
     mesh_shader_supported: bool,
+}
+
+impl VulkanError {
+    pub fn player_message(&self) -> String {
+        match self {
+            Self::UnsupportedDevices(message) => message.clone(),
+            Self::LoadFailed(_)
+            | Self::Vk(
+                vk::Result::ERROR_INCOMPATIBLE_DRIVER | vk::Result::ERROR_INITIALIZATION_FAILED,
+            ) => unsupported_message(&[]),
+            Self::Vk(_) | Self::WindowHandle(_) => {
+                format!("Não foi possível iniciar o Vulkan.\n\n{self}")
+            }
+        }
+    }
 }
 
 impl GpuContext {
@@ -183,7 +201,7 @@ impl GpuContext {
         let application_info = vk::ApplicationInfo::default()
             .application_name(c"Vox Engine")
             .engine_name(c"Vox Engine")
-            .api_version(vk::make_api_version(0, 1, 4, 0));
+            .api_version(VULKAN_API_VERSION);
 
         let mut debug_messenger_info = vk::DebugUtilsMessengerCreateInfoEXT::default()
             .message_severity(
@@ -417,7 +435,7 @@ impl GpuContext {
         let mut allocator_info =
             vk_mem::AllocatorCreateInfo::new(&instance, &device, physical_device);
         allocator_info.flags = allocator_flags;
-        allocator_info.vulkan_api_version = vk::make_api_version(0, 1, 4, 0);
+        allocator_info.vulkan_api_version = VULKAN_API_VERSION;
         let allocator = unsafe { vk_mem::Allocator::new(allocator_info)? };
 
         let graphics_timeline = create_timeline_semaphore(&device, 0)?;
@@ -948,11 +966,13 @@ fn select_physical_device(
         })
         .collect();
     let selection = choose_device(&capabilities, geometry_preference)
-        .ok_or(VulkanError::NoSuitablePhysicalDevice)?;
+        .ok_or_else(|| {
+            VulkanError::UnsupportedDevices(unsupported_message(&rejected_devices(&capabilities)))
+        })?;
     let selected = &capabilities[selection.index];
     let graphics_family = selected
         .graphics_family
-        .ok_or(VulkanError::NoSuitablePhysicalDevice)?;
+        .ok_or_else(|| VulkanError::UnsupportedDevices(unsupported_message(&[])))?;
     selected.log(selection.kind);
     if !selection.preference_missing.is_empty() {
         warn!(

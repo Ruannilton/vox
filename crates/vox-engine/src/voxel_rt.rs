@@ -3,6 +3,7 @@ use std::path::Path;
 
 use ash::vk;
 use glam::Mat4;
+use vox_gpu_support::supports_unformatted_storage;
 
 use crate::config::{Config, GiQuality, RenderFeatureSettings};
 use crate::voxel_gpu::VoxelGpu;
@@ -13,6 +14,7 @@ use crate::vulkan::{GpuBuffer, GpuContext, submit_one_time_graphics};
 pub const RT_HDR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 pub const RT_CAMERA_CUT_DISTANCE_SQUARED: f32 = 16.0 * 16.0;
 
+const COMPACT_HDR_FORMAT: vk::Format = vk::Format::B10G11R11_UFLOAT_PACK32;
 const RT_ACCUMULATION_ALPHA: f32 = 0.08;
 const RT_SECONDARY_T_MAX: f32 = 48.0;
 const RT_FLAG_GI_ENABLED: u32 = 1 << 0;
@@ -48,17 +50,8 @@ pub struct VoxelRt {
 }
 
 pub fn select_compact_hdr_format(gpu: &GpuContext) -> vk::Format {
-    let properties = unsafe {
-        gpu.instance.get_physical_device_format_properties(
-            gpu.physical_device,
-            vk::Format::B10G11R11_UFLOAT_PACK32,
-        )
-    };
-    if properties
-        .optimal_tiling_features
-        .contains(vk::FormatFeatureFlags::STORAGE_IMAGE)
-    {
-        vk::Format::B10G11R11_UFLOAT_PACK32
+    if supports_unformatted_storage(&gpu.instance, gpu.physical_device, COMPACT_HDR_FORMAT) {
+        COMPACT_HDR_FORMAT
     } else {
         RT_HDR_FORMAT
     }

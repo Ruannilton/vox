@@ -615,7 +615,7 @@ mod tests {
         fs::write(&temp_file, spirv_bytes).expect("write temp spv");
         let output = Command::new("spirv-val")
             .arg("--target-env")
-            .arg("vulkan1.4")
+            .arg("vulkan1.3")
             .arg(&temp_file)
             .output()
             .expect("executar spirv-val");
