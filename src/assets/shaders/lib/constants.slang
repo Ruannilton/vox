@@ -158,6 +158,16 @@ static const uint SURFACE_CACHE_MAX_DIRTY_SPHERES = 32u;
 static const uint SURFACE_CACHE_TILE_INVALID      = 0xFFFFFFFFu;
 static const uint SURFACE_CACHE_COUNTERS_WORDS    = 32u;
 
+// bits 0..11 = camada | bits 12..17 = quadros - 1 | bits 18..28 = duracao em 10 ms | bit 29 = vai e volta | bit 30 = mistura
+static const uint  TEXTURE_FACE_LAYER_MASK            = 0xFFFu;
+static const uint  TEXTURE_FACE_FRAME_COUNT_SHIFT     = 12u;
+static const uint  TEXTURE_FACE_FRAME_COUNT_MASK      = 0x3Fu;
+static const uint  TEXTURE_FACE_DURATION_SHIFT        = 18u;
+static const uint  TEXTURE_FACE_DURATION_MASK         = 0x7FFu;
+static const uint  TEXTURE_FACE_PING_PONG_BIT         = 0x20000000u;
+static const uint  TEXTURE_FACE_BLEND_BIT             = 0x40000000u;
+static const float TEXTURE_ANIMATION_UNITS_PER_SECOND = 100.0;
+
 static const int   BIOME_MAP_SIZE             = 512;
 static const int   BIOME_MAP_TILE_SHIFT       = 4;
 static const int   BIOME_MAP_TILES_PER_AXIS   = 32;

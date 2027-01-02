@@ -172,7 +172,7 @@ Obrigatório em **toda** coleção (blocos, biomas, estruturas, scripts, grafos)
 
 | Aba | Navegação (esquerda) | Workspace (centro) | Dock inferior | Inspetor (direita) |
 |---|---|---|---|---|
-| **Blocos** | `ListPanel` de blocos | Preview 3D do bloco + `Reset câmera` | Texturas (modos `Todas` / `Topo/Lados/Base` / `6 faces`, filtro, `Importar PNG…`) | Nome, Malha (`Select`), `Importar .vox…`, `Propriedades`, `Física`, `Luz`, `Combustível` |
+| **Blocos** | `ListPanel` de blocos | Preview 3D do bloco + `Reset câmera` | Texturas (modos `Todas` / `Topo/Lados/Base` / `6 faces`, filtro, `Importar PNG…`) | Nome, Malha (`Select`), `Importar .vox…`, `Textura animada`, `Propriedades`, `Física`, `Luz`, `Combustível` |
 | **Biomas** | `ListPanel` de biomas | Preview 2D/3D do ruído (`Segmented` "Escopo" + `Select` "Cores") | Camadas de ruído / estatísticas | Clima, altura, blocos (`Select` com busca), spawns |
 | **Estruturas** | `ListPanel` de estruturas | Viewport 3D + trilho vertical de ferramentas + barra de transporte abaixo | Paleta de blocos / logs de simulação | Dimensões, `anchor_offset`, `random_yaw`, eventos |
 | **Vegetação** | `ListPanel` de espécies com presets no `+` | Mapa visto de cima (`Select` "Local", `Segmented` "Lado", seed) + linha com os dados da coluna sob o mouse | Plantas no mapa, motivos de recusa e observações | `O que nasce`, `Onde nasce`, `Distribuição`, `Convivência`; faixas geradas de `VEGETATION_RANGE_FIELDS` |

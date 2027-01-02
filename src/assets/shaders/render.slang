@@ -6,6 +6,7 @@ import lib.sky;
 import lib.distance_fog;
 import lib.atmospheric_fog;
 import lib.biome_tint;
+import lib.texture_animation;
 import lib.wind;
 import lib.foliage;
 import lib.clouds_common;
@@ -128,6 +129,16 @@ float4 fetch_texture_layer(MeshVertex input, uint texture_layer, float3 normal, 
         : sample_triplanar_albedo(input.world_position, normal, texture_layer, gradients);
 }
 
+float4 fetch_texture_face(MeshVertex input, uint packed_face, float3 normal, AlbedoGradients gradients) {
+    if (!texture_face_is_animated(packed_face)) {
+        return fetch_texture_layer(input, packed_face, normal, gradients);
+    }
+    TextureFaceFrame frame = texture_face_frame(packed_face, light_globals.wind_and_time.w);
+    float4 albedo = fetch_texture_layer(input, frame.layer, normal, gradients);
+    if (frame.blend <= 0.0) return albedo;
+    return lerp(albedo, fetch_texture_layer(input, frame.next_layer, normal, gradients), frame.blend);
+}
+
 float4 unpack_rgba8(uint packed_color) {
     return float4(
         float(packed_color & 0xFFu),
@@ -174,7 +185,7 @@ float4 resolve_albedo(MeshVertex input, BlockDefinition block_definition, float3
     uint face_index = mesh_face_index(input, normal);
     float4 albedo = (input.color != 0u)
         ? unpack_rgba8(input.color)
-        : fetch_texture_layer(input, block_definition.albedo_faces[face_index], normal, gradients);
+        : fetch_texture_face(input, block_definition.albedo_faces[face_index], normal, gradients);
     uint tint_kind = biome_tint_kind(block_definition, face_index);
     if (tint_kind == 0u) return albedo;
     bool is_side_face = ((BIOME_TINT_SIDE_FACES >> face_index) & 1u) != 0u;

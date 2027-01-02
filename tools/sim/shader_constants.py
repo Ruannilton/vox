@@ -12,7 +12,7 @@ def read_constant(path, name):
     if match is None:
         raise SystemExit(f"constante {name} ausente em {path}")
     text = re.sub(r"float[234]\(", "[", match.group(1)).replace(")", "]") if "float" in match.group(1) else match.group(1)
-    text = re.sub(r"(?<=[\d.])[uf]\b", "", text)
+    text = re.sub(r"(?<=[\dA-Fa-f.])u\b|(?<=[\d.])f\b", "", text)
     return eval(text, {"__builtins__": {}})
 
 

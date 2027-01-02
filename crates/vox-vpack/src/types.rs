@@ -1,5 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 
+use crate::texture_animation::texture_face_layer;
+
 pub const MAX_BLOCK_ID: usize = 65535;
 pub const MAX_ASSET_TEXTURE_DIM: u32 = 256;
 
@@ -237,6 +239,7 @@ pub struct BlockDefinition {
     pub mesh_template_index: u32,
     pub pbr_texture_index: u32,
     pub flags: u32,
+    // bits 0..11 = camada | bits 12..17 = quadros - 1 | bits 18..28 = duracao em 10 ms | bit 29 = vai e volta | bit 30 = mistura
     pub albedo_faces: [u32; 6],
     pub rotation: u32,
     pub emitter_def_index: u32,
@@ -252,6 +255,10 @@ pub struct BlockDefinition {
 }
 
 impl BlockDefinition {
+    pub fn face_texture_layer(&self, face_index: usize) -> u32 {
+        texture_face_layer(self.albedo_faces[face_index])
+    }
+
     pub fn moves_with_wind(&self) -> bool {
         (self.biome_tint >> BLOCK_WIND_STYLE_SHIFT) & BLOCK_WIND_STYLE_MASK != 0
     }

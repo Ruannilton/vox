@@ -4,7 +4,12 @@
   "texture": {
     "top": "lareira_lado",
     "bottom": "lareira_lado",
-    "front": "lareira_frente",
+    "front": {
+      "sheet": "lareira_frente",
+      "columns": 4,
+      "rows": 2,
+      "frame_ms": 110
+    },
     "back": "lareira_lado",
     "left": "lareira_lado",
     "right": "lareira_lado"

@@ -48,10 +48,12 @@ use crate::ecs_modules::{component_module_name, system_module_name};
 use crate::slang_validator::{
     slang_biome_generator_template, slang_world_pipeline_template, validate_worldgen_slang,
 };
+use crate::texture_frames::texture_frame_at;
 use crate::ui::app_shell_audio::{AudioChoiceTarget, AudioEditorState};
 use crate::ui::app_shell_ecs::replaced_on_disk_note;
 use crate::ui::app_shell_mob_spawn::{MobSpawnEditorState, MobSpawnNumber};
 use crate::ui::app_shell_ores::OreEditorState;
+use crate::ui::app_shell_texture_animation::{TextureAnimationEditorState, TextureAnimationNumber};
 use crate::ui::app_shell_vegetation::{VegetationEditorState, VegetationNumber};
 use crate::ui::app_shell_wfc::WfcEditorState;
 use crate::ui::audio_form::render_audio_choice_popover;
@@ -171,6 +173,7 @@ pub enum NumberFieldTarget {
     GraphParam(usize),
     Vegetation(VegetationNumber),
     MobSpawn(MobSpawnNumber),
+    TextureAnimation(TextureAnimationNumber),
     Audio(usize),
 }
 
@@ -313,6 +316,7 @@ pub struct VoxModStudioApp {
     pub(crate) ore_editor: OreEditorState,
     pub(crate) audio_editor: AudioEditorState,
     pub(crate) mob_spawn_editor: MobSpawnEditorState,
+    pub(crate) texture_animation_editor: TextureAnimationEditorState,
     pub saved_mob_rigs: BTreeMap<String, String>,
     pub saved_blockbench_models: BTreeMap<String, String>,
     pub saved_ecs_components: Vec<crate::model::ComponentSchemaAsset>,
@@ -2481,6 +2485,7 @@ impl VoxModStudioApp {
         let ore_editor = OreEditorState::new(&project, window, cx);
         let audio_editor = AudioEditorState::new(&project, window, cx);
         let mob_spawn_editor = MobSpawnEditorState::new(window, cx);
+        let texture_animation_editor = TextureAnimationEditorState::new(window, cx);
         let mut app = Self {
             project,
             saved_blocks,
@@ -2502,6 +2507,7 @@ impl VoxModStudioApp {
             ore_editor,
             audio_editor,
             mob_spawn_editor,
+            texture_animation_editor,
             active_tab: StudioTab::Blocks,
             selected_block_index: 0,
             selected_biome_index: 0,
@@ -4772,11 +4778,12 @@ impl VoxModStudioApp {
             });
             self.emission_color_picker
                 .update(cx, |p, cx| p.set_value(emiss, window, cx));
-            let slot_count = blk.texture.slot_names().len();
+            let slot_count = blk.texture.slots().len();
             if self.active_texture_slot >= slot_count {
                 self.active_texture_slot = 0;
             }
         }
+        self.sync_texture_animation_controls(window, cx);
         self.sync_block_choice_selects(window, cx);
     }
 
@@ -5415,13 +5422,16 @@ impl VoxModStudioApp {
                 self.gl_renderer
                     .as_mut()
                     .and_then(|r| {
-                        r.render_block_preview(block, &self.project, &icon_cam, 48, 48)
+                        r.render_block_preview(block, &self.project, &icon_cam, 0.0, 48, 48)
                             .ok()
                     })
                     .and_then(|bgra| bgra_to_render_image(48, 48, bgra))
+            } else if block.texture.primary().animation.is_some() {
+                texture_frame_at(&self.project, block.texture.primary(), 0.0)
+                    .and_then(|frame| rgba_to_render_image(frame.width, frame.height, &frame.rgba_pixels))
             } else {
                 self.texture_thumbnails
-                    .get(block.texture.primary_name())
+                    .get(&block.texture.primary().name)
                     .cloned()
             };
             if let Some(img) = icon {
@@ -5513,7 +5523,14 @@ impl VoxModStudioApp {
                 self.gl_renderer.as_mut(),
                 self.project.blocks.get(self.selected_block_index),
             ) && let Ok(pixels) =
-                renderer.render_block_preview(block, &self.project, &self.block_camera, 480, 360)
+                renderer.render_block_preview(
+                    block,
+                    &self.project,
+                    &self.block_camera,
+                    self.texture_animation_editor.preview_seconds(),
+                    480,
+                    360,
+                )
             {
                 self.block_viewport_cache
                     .update_bgra(window, 480, 360, pixels);
@@ -6599,6 +6616,9 @@ impl VoxModStudioApp {
             NumberFieldTarget::MobSpawn(number) => {
                 self.mob_spawn_editor.number_mut(number).sync_range_inputs(window, cx);
             }
+            NumberFieldTarget::TextureAnimation(number) => {
+                self.texture_animation_editor.number_mut(number).sync_range_inputs(window, cx);
+            }
             NumberFieldTarget::Audio(number) => {
                 self.audio_editor.number_mut(number).sync_range_inputs(window, cx);
             }
@@ -6618,6 +6638,9 @@ impl VoxModStudioApp {
             NumberFieldTarget::GraphParam(_) => &self.graph_node_param3_slider,
             NumberFieldTarget::Vegetation(number) => self.vegetation_editor.number(number),
             NumberFieldTarget::MobSpawn(number) => self.mob_spawn_editor.number(number),
+            NumberFieldTarget::TextureAnimation(number) => {
+                self.texture_animation_editor.number(number)
+            }
             NumberFieldTarget::Audio(number) => self.audio_editor.number(number),
         }
     }
@@ -6639,6 +6662,10 @@ impl VoxModStudioApp {
             }
             NumberFieldTarget::MobSpawn(number) => {
                 self.apply_mob_spawn_number(number, value, window, cx);
+                return;
+            }
+            NumberFieldTarget::TextureAnimation(number) => {
+                self.apply_texture_animation_number(number, value, window, cx);
                 return;
             }
             NumberFieldTarget::Audio(number) => {

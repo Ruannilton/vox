@@ -579,4 +579,140 @@ mod tests {
         assert_eq!(ores.rules[0].priority, 25);
         assert!((ores.rules[0].veins_per_chunk - 12.0).abs() < 1e-5);
     }
+
+    #[test]
+    fn texture_sheets_become_consecutive_layers_of_the_pack() {
+        use vox_vpack::texture_animation::{TextureAnimation, TextureAnimationMode};
+
+        let first_frame = image::Rgba([250, 10, 10, 255]);
+        let second_frame = image::Rgba([10, 250, 10, 255]);
+        let third_frame = image::Rgba([10, 10, 250, 255]);
+        let frames = [first_frame, second_frame, third_frame];
+        let sheet = image::RgbaImage::from_fn(16, 48, |_, row| frames[(row / 16) as usize]);
+        let still = image::RgbaImage::from_pixel(16, 16, image::Rgba([128, 128, 128, 255]));
+        let blocks = [
+            r#"{"name":"stone","mesh":"builtin:cube","texture":"still"}"#,
+            r#"{"name":"lamp","mesh":"builtin:cube","texture":{"sheet":"sheet","frame_ms":200}}"#,
+            r#"{"name":"portal","mesh":"builtin:cube","texture":{"all":"still","front":{"sheet":"sheet","mode":"ping_pong","blend":true}}}"#,
+        ];
+        let data = pack_textured_blocks("valid", &sheet, &still, &blocks).expect("empacotar");
+
+        let faces_of = |name: &str| {
+            let index = data
+                .block_names
+                .iter()
+                .position(|block_name| block_name == name)
+                .expect("bloco no pacote");
+            data.block_registry[index].albedo_faces
+        };
+        let still_layer = faces_of("fire:stone")[0];
+        let lamp = TextureAnimation {
+            frame_ms: 200,
+            ..TextureAnimation::default()
+        };
+        let portal = TextureAnimation {
+            mode: TextureAnimationMode::PingPong,
+            blend: true,
+            ..TextureAnimation::default()
+        };
+        let base_layer = vox_vpack::texture_animation::texture_face_layer(faces_of("fire:lamp")[0]);
+        assert_eq!(data.texture_mip_chain.layers, 4);
+        assert_eq!(faces_of("fire:stone"), [still_layer; 6]);
+        assert_eq!(faces_of("fire:lamp"), [lamp.pack_face(base_layer, 3); 6]);
+        let portal_faces = faces_of("fire:portal");
+        assert_eq!(portal_faces[4], portal.pack_face(base_layer, 3));
+        assert_eq!(portal_faces[5], still_layer);
+
+        let layer_bytes = 16 * 16 * 4;
+        for (frame, color) in frames.iter().enumerate() {
+            let start = (base_layer as usize + frame) * layer_bytes;
+            let pixels = &data.texture_mip_chain.pixels[start..start + layer_bytes];
+            assert!(pixels.chunks_exact(4).all(|pixel| pixel == color.0));
+        }
+    }
+
+    #[test]
+    fn texture_sheet_with_an_uneven_grid_is_refused() {
+        let sheet = image::RgbaImage::from_pixel(16, 48, image::Rgba([1, 2, 3, 255]));
+        let still = image::RgbaImage::from_pixel(16, 16, image::Rgba([1, 2, 3, 255]));
+        let blocks = [
+            r#"{"name":"stone","mesh":"builtin:cube","texture":"still"}"#,
+            r#"{"name":"lamp","mesh":"builtin:cube","texture":{"sheet":"sheet","rows":5}}"#,
+        ];
+        let Err(message) = pack_textured_blocks("uneven", &sheet, &still, &blocks) else {
+            panic!("a grade inválida deveria ser recusada");
+        };
+        assert!(message.contains("não se divide"), "{message}");
+    }
+
+    fn pack_textured_blocks(
+        label: &str,
+        sheet: &image::RgbaImage,
+        still: &image::RgbaImage,
+        blocks: &[&str],
+    ) -> Result<vox_vpack::VpackData, String> {
+        use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_encode};
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "vox_pack_texture_sheet_{label}_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).expect("criar temp_dir");
+        let [sheet_png, still_png] = [sheet, still].map(|image| {
+            let mut png_bytes = Vec::new();
+            image
+                .write_to(
+                    &mut std::io::Cursor::new(&mut png_bytes),
+                    image::ImageFormat::Png,
+                )
+                .expect("gerar png");
+            png_bytes
+        });
+        let manifest = br#"{"id":"fire","version":"1.0.0","dependencies":[]}"#;
+        let biome = br#"{
+            "name": "plains",
+            "climate": {"temperature": 0.0, "humidity": 0.0},
+            "base_height": 64,
+            "surface_block": "stone",
+            "subsurface_block": "stone",
+            "deep_block": "stone"
+        }"#;
+        let block_paths: Vec<String> = (0..blocks.len())
+            .map(|index| format!("blocks/block_{index}.json"))
+            .collect();
+        let entry = |kind, path, data| VmodInputEntry { kind, path, data };
+        let mut entries = vec![
+            entry(VmodEntryKind::Manifest, "mod.json", manifest.as_slice()),
+            entry(VmodEntryKind::TexturePng, "textures/sheet.png", &sheet_png),
+            entry(VmodEntryKind::TexturePng, "textures/still.png", &still_png),
+            entry(
+                VmodEntryKind::BiomeJson,
+                "biomes/plains.json",
+                biome.as_slice(),
+            ),
+        ];
+        for (path, block) in block_paths.iter().zip(blocks) {
+            entries.push(entry(VmodEntryKind::BlockJson, path, block.as_bytes()));
+        }
+        let vmod_path = temp_dir.join("fire.vmod");
+        fs::write(
+            &vmod_path,
+            vmod_encode("fire", "1.0.0", &entries).expect("codificar vmod"),
+        )
+        .expect("gravar vmod");
+        let output_path = temp_dir.join("out.vpack");
+        let result = pack_vmods(&PackOptions {
+            vmod_paths: vec![vmod_path.to_string_lossy().into_owned()],
+            output_path: output_path.clone(),
+            previous_idmap: None,
+            idmap_output_path: None,
+            max_mip_levels: 0,
+        })
+        .map(|_| {
+            decode_vpack(&fs::read(&output_path).expect("ler pacote")).expect("decodificar pacote")
+        });
+        let _ = fs::remove_dir_all(&temp_dir);
+        result
+    }
 }

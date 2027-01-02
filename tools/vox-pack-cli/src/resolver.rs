@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use vox_vpack::audio::VpackAudio;
+use vox_vpack::texture_animation::is_texture_sheet;
 use vox_vpack::vmod::{VmodArchive, VmodEntry, VmodEntryKind, has_wasm_magic, vmod_decode};
 use vox_vpack::{
     BIOME_DEFAULT_CLIFF_SLOPE_THRESHOLD, BIOME_DEFAULT_DISTORTION,
@@ -1455,24 +1456,19 @@ fn qualify_block_object(mod_id: &str, source: &Map<String, Value>) -> Map<String
                 }
                 _ => value.clone(),
             },
-            "texture" => match value {
-                Value::String(tex_string) => {
-                    Value::String(canonicalize_resource_id(mod_id, tex_string))
-                }
-                Value::Object(tex_object) => {
-                    let mut qualified_tex = Map::with_capacity(tex_object.len());
-                    for (face_key, face_val) in tex_object {
-                        let mapped = match face_val.as_str() {
-                            Some(face_str) => {
-                                Value::String(canonicalize_resource_id(mod_id, face_str))
-                            }
-                            None => face_val.clone(),
-                        };
-                        qualified_tex.insert(face_key.clone(), mapped);
-                    }
-                    Value::Object(qualified_tex)
-                }
-                _ => value.clone(),
+            "texture" => match value.as_object() {
+                Some(faces) if !is_texture_sheet(faces) => Value::Object(
+                    faces
+                        .iter()
+                        .map(|(face_key, face_value)| {
+                            (
+                                face_key.clone(),
+                                qualify_texture_reference(mod_id, face_value),
+                            )
+                        })
+                        .collect(),
+                ),
+                _ => qualify_texture_reference(mod_id, value),
             },
             "particles" => qualify_particle_emitters(mod_id, value),
             "biome_tint" => match value.as_object() {
@@ -1501,6 +1497,20 @@ fn qualify_block_object(mod_id: &str, source: &Map<String, Value>) -> Map<String
         result.insert(key.clone(), new_value);
     }
     result
+}
+
+fn qualify_texture_reference(mod_id: &str, value: &Value) -> Value {
+    match value {
+        Value::String(name) => Value::String(canonicalize_resource_id(mod_id, name)),
+        Value::Object(sheet) => {
+            let mut qualified = sheet.clone();
+            if let Some(Value::String(name)) = qualified.get_mut("sheet") {
+                *name = canonicalize_resource_id(mod_id, name);
+            }
+            Value::Object(qualified)
+        }
+        _ => value.clone(),
+    }
 }
 
 fn qualify_biome_object(mod_id: &str, source: &Map<String, Value>) -> Map<String, Value> {

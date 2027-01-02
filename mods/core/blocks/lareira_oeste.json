@@ -6,7 +6,12 @@
     "bottom": "lareira_lado",
     "front": "lareira_lado",
     "back": "lareira_lado",
-    "left": "lareira_frente",
+    "left": {
+      "sheet": "lareira_frente",
+      "columns": 4,
+      "rows": 2,
+      "frame_ms": 110
+    },
     "right": "lareira_lado"
   },
   "emission": [

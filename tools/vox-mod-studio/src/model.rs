@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use vox_vpack::terrain_fit::{StructureRoadSpec, TerrainFitSpec};
+use vox_vpack::texture_animation::{TextureReference, is_texture_sheet};
 use vox_vpack::vmod::{VmodEntryKind, has_wasm_magic, is_valid_mod_id};
 use vox_vpack::{
     BIOME_DEFAULT_DISTORTION, BIOME_DEFAULT_HUMIDITY_FREQUENCY, BIOME_DEFAULT_SEED,
@@ -255,34 +256,27 @@ pub enum BlockMeshSpec {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlockTextureSpec {
-    All(String),
+    All(TextureReference),
     TopSidesBottom {
-        top: String,
-        sides: String,
-        bottom: String,
+        top: TextureReference,
+        sides: TextureReference,
+        bottom: TextureReference,
     },
     SixFaces {
-        top: String,
-        bottom: String,
-        front: String,
-        back: String,
-        left: String,
-        right: String,
+        top: TextureReference,
+        bottom: TextureReference,
+        front: TextureReference,
+        back: TextureReference,
+        left: TextureReference,
+        right: TextureReference,
     },
 }
 
 impl BlockTextureSpec {
-    pub fn face_textures(&self) -> [&str; 6] {
+    pub fn faces(&self) -> [&TextureReference; 6] {
         match self {
-            Self::All(name) => [name.as_str(); 6],
-            Self::TopSidesBottom { top, sides, bottom } => [
-                sides.as_str(),
-                sides.as_str(),
-                top.as_str(),
-                bottom.as_str(),
-                sides.as_str(),
-                sides.as_str(),
-            ],
+            Self::All(reference) => [reference; 6],
+            Self::TopSidesBottom { top, sides, bottom } => [sides, sides, top, bottom, sides, sides],
             Self::SixFaces {
                 top,
                 bottom,
@@ -290,33 +284,25 @@ impl BlockTextureSpec {
                 back,
                 left,
                 right,
-            } => [
-                right.as_str(),
-                left.as_str(),
-                top.as_str(),
-                bottom.as_str(),
-                front.as_str(),
-                back.as_str(),
-            ],
+            } => [right, left, top, bottom, front, back],
         }
     }
 
-    pub fn primary_name(&self) -> &str {
+    pub fn primary(&self) -> &TextureReference {
         match self {
-            Self::All(name) => name.as_str(),
-            Self::TopSidesBottom { top, .. } => top.as_str(),
-            Self::SixFaces { top, .. } => top.as_str(),
+            Self::All(reference) => reference,
+            Self::TopSidesBottom { top, .. } | Self::SixFaces { top, .. } => top,
         }
     }
 
-    pub fn slot_names(&self) -> Vec<(&'static str, &str)> {
+    pub fn is_animated(&self) -> bool {
+        self.faces().iter().any(|face| face.animation.is_some())
+    }
+
+    pub fn slots(&self) -> Vec<&TextureReference> {
         match self {
-            Self::All(name) => vec![("Todas", name.as_str())],
-            Self::TopSidesBottom { top, sides, bottom } => vec![
-                ("Topo (+Y)", top.as_str()),
-                ("Lados", sides.as_str()),
-                ("Base (-Y)", bottom.as_str()),
-            ],
+            Self::All(reference) => vec![reference],
+            Self::TopSidesBottom { top, sides, bottom } => vec![top, sides, bottom],
             Self::SixFaces {
                 top,
                 bottom,
@@ -324,24 +310,17 @@ impl BlockTextureSpec {
                 back,
                 left,
                 right,
-            } => vec![
-                ("Topo (+Y)", top.as_str()),
-                ("Base (-Y)", bottom.as_str()),
-                ("Frente (+Z)", front.as_str()),
-                ("Tras (-Z)", back.as_str()),
-                ("Esquerda (-X)", left.as_str()),
-                ("Direita (+X)", right.as_str()),
-            ],
+            } => vec![top, bottom, front, back, left, right],
         }
     }
 
-    pub fn set_slot(&mut self, slot: usize, tex_name: String) {
+    pub fn slot_mut(&mut self, slot: usize) -> &mut TextureReference {
         match self {
-            Self::All(all) => *all = tex_name,
+            Self::All(reference) => reference,
             Self::TopSidesBottom { top, sides, bottom } => match slot {
-                0 => *top = tex_name,
-                1 => *sides = tex_name,
-                _ => *bottom = tex_name,
+                0 => top,
+                1 => sides,
+                _ => bottom,
             },
             Self::SixFaces {
                 top,
@@ -351,14 +330,77 @@ impl BlockTextureSpec {
                 left,
                 right,
             } => match slot {
-                0 => *top = tex_name,
-                1 => *bottom = tex_name,
-                2 => *front = tex_name,
-                3 => *back = tex_name,
-                4 => *left = tex_name,
-                _ => *right = tex_name,
+                0 => top,
+                1 => bottom,
+                2 => front,
+                3 => back,
+                4 => left,
+                _ => right,
             },
         }
+    }
+
+    fn to_json_value(&self) -> Value {
+        match self {
+            Self::All(reference) => reference.to_json(),
+            Self::TopSidesBottom { top, sides, bottom } => json!({
+                "top": top.to_json(),
+                "sides": sides.to_json(),
+                "bottom": bottom.to_json(),
+            }),
+            Self::SixFaces {
+                top,
+                bottom,
+                front,
+                back,
+                left,
+                right,
+            } => json!({
+                "top": top.to_json(),
+                "bottom": bottom.to_json(),
+                "front": front.to_json(),
+                "back": back.to_json(),
+                "left": left.to_json(),
+                "right": right.to_json(),
+            }),
+        }
+    }
+
+    fn from_json_value(value: &Value) -> Result<Self, String> {
+        let Some(object) = value.as_object().filter(|object| !is_texture_sheet(object)) else {
+            return read_texture_reference("texture", value).map(Self::All);
+        };
+        let read_face = |key: &str| -> Result<Option<TextureReference>, String> {
+            object
+                .get(key)
+                .map(|face| read_texture_reference(&format!("texture.{key}"), face))
+                .transpose()
+        };
+        if let Some(all) = read_face("all")? {
+            return Ok(Self::All(all));
+        }
+        let sides = read_face("sides")?;
+        let face = |key: &str| -> Result<TextureReference, String> {
+            Ok(read_face(key)?.or_else(|| sides.clone()).unwrap_or_default())
+        };
+        let has_single_sides = ["front", "back", "left", "right"]
+            .iter()
+            .all(|key| !object.contains_key(*key));
+        if let Some(sides) = sides.clone().filter(|_| has_single_sides) {
+            return Ok(Self::TopSidesBottom {
+                top: face("top")?,
+                bottom: face("bottom")?,
+                sides,
+            });
+        }
+        Ok(Self::SixFaces {
+            top: face("top")?,
+            bottom: face("bottom")?,
+            front: face("front")?,
+            back: face("back")?,
+            left: face("left")?,
+            right: face("right")?,
+        })
     }
 }
 
@@ -581,7 +623,7 @@ impl BlockAsset {
             name,
             subvoxel: false,
             mesh: BlockMeshSpec::BuiltinCube,
-            texture: BlockTextureSpec::All(default_texture),
+            texture: BlockTextureSpec::All(TextureReference::still(default_texture)),
             solid: true,
             transparent: false,
             translucent: false,
@@ -628,30 +670,7 @@ impl BlockAsset {
             };
             object.insert("mesh".to_string(), mesh_value);
 
-            let texture_value = match &self.texture {
-                BlockTextureSpec::All(name) => json!(name),
-                BlockTextureSpec::TopSidesBottom { top, sides, bottom } => json!({
-                    "top": top,
-                    "sides": sides,
-                    "bottom": bottom,
-                }),
-                BlockTextureSpec::SixFaces {
-                    top,
-                    bottom,
-                    front,
-                    back,
-                    left,
-                    right,
-                } => json!({
-                    "top": top,
-                    "bottom": bottom,
-                    "front": front,
-                    "back": back,
-                    "left": left,
-                    "right": right,
-                }),
-            };
-            object.insert("texture".to_string(), texture_value);
+            object.insert("texture".to_string(), self.texture.to_json_value());
         }
 
         if self.transparent {
@@ -887,52 +906,9 @@ impl BlockAsset {
         };
 
         let texture = match obj.get("texture") {
-            Some(Value::String(s)) => BlockTextureSpec::All(s.clone()),
-            Some(Value::Object(tex_obj)) => {
-                if let Some(all) = tex_obj.get("all").and_then(Value::as_str) {
-                    BlockTextureSpec::All(all.to_string())
-                } else if tex_obj.contains_key("sides")
-                    && !tex_obj.contains_key("front")
-                    && !tex_obj.contains_key("back")
-                    && !tex_obj.contains_key("left")
-                    && !tex_obj.contains_key("right")
-                {
-                    let sides = tex_obj
-                        .get("sides")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let top = tex_obj
-                        .get("top")
-                        .and_then(Value::as_str)
-                        .unwrap_or(&sides)
-                        .to_string();
-                    let bottom = tex_obj
-                        .get("bottom")
-                        .and_then(Value::as_str)
-                        .unwrap_or(&sides)
-                        .to_string();
-                    BlockTextureSpec::TopSidesBottom { top, sides, bottom }
-                } else {
-                    let sides = tex_obj.get("sides").and_then(Value::as_str).unwrap_or("");
-                    let face = |key: &str| {
-                        tex_obj
-                            .get(key)
-                            .and_then(Value::as_str)
-                            .unwrap_or(sides)
-                            .to_string()
-                    };
-                    BlockTextureSpec::SixFaces {
-                        top: face("top"),
-                        bottom: face("bottom"),
-                        front: face("front"),
-                        back: face("back"),
-                        left: face("left"),
-                        right: face("right"),
-                    }
-                }
-            }
-            _ => BlockTextureSpec::All(String::new()),
+            Some(value) if !value.is_null() => BlockTextureSpec::from_json_value(value)
+                .map_err(|error| format!("bloco '{name}': {error}"))?,
+            _ => BlockTextureSpec::All(TextureReference::default()),
         };
 
         let subvoxel = obj
@@ -2774,11 +2750,10 @@ impl ModProject {
     }
 
     pub fn block_preview_color(&self, block_name: &str) -> [f32; 4] {
-        if let Some(block) = self.find_block(block_name) {
-            let tex_name = block.texture.primary_name();
-            if let Some(tex) = self.find_texture(tex_name) {
-                return tex.average_rgba;
-            }
+        if let Some(block) = self.find_block(block_name)
+            && let Some(tex) = self.find_texture(&block.texture.primary().name)
+        {
+            return tex.average_rgba;
         }
         let hash = vox_vpack::fnv1a_64(block_name.as_bytes());
         let r = 0.35 + ((hash & 0xFF) as f32 / 255.0) * 0.55;
@@ -2808,6 +2783,14 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
         });
     }
 
+    let sheet_names: BTreeSet<&str> = project
+        .blocks
+        .iter()
+        .flat_map(|block| block.texture.faces())
+        .filter(|face| face.animation.is_some())
+        .filter_map(|face| project.find_texture(&face.name))
+        .map(|sheet| sheet.logical_name.as_str())
+        .collect();
     let mut expected_tex_dims: Option<(u32, u32)> = None;
     for (name, tex) in &project.textures {
         if tex.width == 0
@@ -2823,6 +2806,9 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
                     tex.width, tex.height, MAX_ASSET_TEXTURE_DIM
                 ),
             });
+        }
+        if sheet_names.contains(tex.logical_name.as_str()) {
+            continue;
         }
         if let Some((w, h)) = expected_tex_dims {
             if w != tex.width || h != tex.height {
@@ -2860,9 +2846,25 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
         {
             issues.push(missing_resource_issue(project, block, "malha", path));
         }
-        for face_tex in block.texture.face_textures() {
-            if !face_tex.is_empty() && project.find_texture(face_tex).is_none() {
-                issues.push(missing_resource_issue(project, block, "textura", face_tex));
+        let mut checked_sheets = BTreeSet::new();
+        for face in block.texture.faces() {
+            if face.name.is_empty() {
+                continue;
+            }
+            match (project.find_texture(&face.name), &face.animation) {
+                (None, _) => {
+                    issues.push(missing_resource_issue(project, block, "textura", &face.name));
+                }
+                (Some(sheet), Some(animation)) if checked_sheets.insert(face) => {
+                    if let Err(error) = animation.layout(sheet.width, sheet.height) {
+                        issues.push(ValidationIssue {
+                            severity: ValidationSeverity::Error,
+                            scope: format!("block:{}", block.name),
+                            message: format!("textura animada '{}': {error}", face.name),
+                        });
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -3383,6 +3385,10 @@ fn default_cliff_slope_threshold() -> f32 {
     1.5
 }
 
+fn read_texture_reference(field: &str, value: &Value) -> Result<TextureReference, String> {
+    TextureReference::from_json(value).map_err(|error| format!("'{field}': {error}"))
+}
+
 fn create_solid_texture(name: &str, rgba: [u8; 4]) -> TextureAsset {
     let width = 16u32;
     let height = 16u32;
@@ -3508,6 +3514,42 @@ mod tests {
             .filter(|i| i.severity == ValidationSeverity::Error)
             .collect();
         assert!(errors.is_empty(), "erros inesperados: {:?}", errors);
+    }
+
+    #[test]
+    fn animated_block_textures_survive_the_round_trip() {
+        let sheet = json!({ "sheet": "fogo", "columns": 2, "rows": 1, "frame_ms": 80, "blend": true });
+        for texture in [
+            json!("pedra"),
+            sheet.clone(),
+            json!({ "top": sheet.clone(), "sides": "pedra", "bottom": "pedra" }),
+            json!({
+                "top": "pedra", "bottom": "pedra", "front": sheet, "back": "pedra",
+                "left": "pedra", "right": "pedra"
+            }),
+        ] {
+            let value = json!({ "name": "forno", "mesh": "builtin:cube", "texture": texture });
+            let block = BlockAsset::from_json_value(&value).expect("ler bloco");
+            assert_eq!(block.to_json_value()["texture"], texture);
+            assert_eq!(block.texture.is_animated(), texture.to_string().contains("sheet"));
+        }
+        let broken = json!({ "name": "forno", "texture": { "sheet": "fogo", "mode": "x" } });
+        assert!(BlockAsset::from_json_value(&broken).is_err());
+    }
+
+    #[test]
+    fn sheets_that_do_not_fit_the_grid_are_reported() {
+        let mut project = ModProject::new_starter();
+        project.blocks[0].texture.slot_mut(0).animation =
+            Some(vox_vpack::texture_animation::TextureAnimation {
+                columns: Some(255),
+                ..Default::default()
+            });
+        assert!(
+            validate_project(&project)
+                .iter()
+                .any(|issue| issue.message.contains("textura animada"))
+        );
     }
 
     #[test]

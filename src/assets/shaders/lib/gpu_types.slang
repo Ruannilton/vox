@@ -43,6 +43,7 @@ struct BlockDefinition {
     uint   mesh_template_index;
     uint   pbr_texture_index;
     uint   flags;
+    // ver TEXTURE_FACE_* em constants.slang
     uint   albedo_faces[6];
     uint   rotation;
     uint   emitter_def_index;
