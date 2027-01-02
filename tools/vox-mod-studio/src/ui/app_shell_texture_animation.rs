@@ -377,7 +377,7 @@ fn subscribe_slider(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{TextureAnimation, TextureAnimationNumber};
 
     #[test]
     fn changing_the_grid_uses_every_frame_again() {
