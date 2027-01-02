@@ -20,6 +20,7 @@ Item `BLK-135` do backlog. Primeira evolução escolhida pelo Ruan em 2027-01-02
 - Salvar o progresso dentro de um cenário. Cada abertura começa do estado original.
 - Exportar mobs, água e componentes de blocos. Nesta evolução vão só os blocos.
 - Limitar mobs, água, explosões ou edições de mods.
+- Cenas prontas de teste gráfico e de estresse, em [`stress-scenarios`](../stress-scenarios/plan.md).
 
 ### O que esperar do desempenho
 
