@@ -7,6 +7,7 @@ import lib.distance_fog;
 import lib.atmospheric_fog;
 import lib.biome_tint;
 import lib.wind;
+import lib.foliage;
 import lib.clouds_common;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
@@ -238,7 +239,7 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
 
     float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
     float3 chunk_min = float3(chunk.chunk_world_origin);
-    float3 chunk_sway = wind_sway_margin(chunk_min, float3(CHUNK_SIZE));
+    float3 chunk_sway = wind_sway_margin(chunk_min, float3(CHUNK_SIZE)) + FOLIAGE_OVERHANG;
     if (aabb_outside_frustum(chunk_min - chunk_sway, chunk_min + float3(CHUNK_SIZE) + chunk_sway, frustum_planes)) {
         return;
     }
@@ -284,7 +285,8 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
         uint item_count = 0u;
         int3 brick_coord = brick_coordinate_from_index(brick_index);
         float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
-        float3 brick_sway = wind_sway_margin(brick_min, float3(BRICK_SIZE));
+        float3 brick_sway = wind_sway_margin(brick_min, float3(BRICK_SIZE))
+            + foliage_brick_margin(occupancy_word, occupancy_pool[occupancy_base + OPAQUE_WORD_BASE + brick_index]);
         if (occupancy_word != 0u && !aabb_outside_frustum(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, frustum_planes)) {
             bool rejected_by_hiz = false;
             if (hiz_active && aabb_occluded_by_hiz(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, hiz_globals.prev_view_projection)) {
@@ -344,7 +346,7 @@ void build_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : SV
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
 
     float3 chunk_min = float3(chunk.chunk_world_origin);
-    float3 chunk_sway = wind_sway_margin(chunk_min, float3(CHUNK_SIZE));
+    float3 chunk_sway = wind_sway_margin(chunk_min, float3(CHUNK_SIZE)) + FOLIAGE_OVERHANG;
     if (aabb_occluded_by_hiz(chunk_min - chunk_sway, chunk_min + float3(CHUNK_SIZE) + chunk_sway, push_constants.view_projection_matrix)) {
         return;
     }
@@ -367,7 +369,8 @@ void build_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : SV
         uint item_count = 0u;
         int3 brick_coord = brick_coordinate_from_index(brick_index);
         float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
-        float3 brick_sway = wind_sway_margin(brick_min, float3(BRICK_SIZE));
+        float3 brick_sway = wind_sway_margin(brick_min, float3(BRICK_SIZE))
+            + foliage_brick_margin(occupancy_word, occupancy_pool[occupancy_base + OPAQUE_WORD_BASE + brick_index]);
         if (occupancy_word != 0u
             && !aabb_outside_frustum(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, frustum_planes)
             && !aabb_occluded_by_hiz(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, push_constants.view_projection_matrix)
@@ -401,13 +404,14 @@ void build_work_queue_p2_bricks(uint3 group_id : SV_GroupID, uint3 local_id : SV
 
     int3 brick_coord = brick_coordinate_from_index(brick_index);
     float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
-    float3 brick_sway = wind_sway_margin(brick_min, float3(BRICK_SIZE));
+    uint occupancy_base = chunk.storage_slot_index * OCCUPANCY_WORDS_PER_CHUNK;
+    uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
+    float3 brick_sway = wind_sway_margin(brick_min, float3(BRICK_SIZE))
+        + foliage_brick_margin(occupancy_word, occupancy_pool[occupancy_base + OPAQUE_WORD_BASE + brick_index]);
     if (aabb_occluded_by_hiz(brick_min - brick_sway, brick_min + float3(BRICK_SIZE) + brick_sway, push_constants.view_projection_matrix)) {
         return;
     }
 
-    uint occupancy_base = chunk.storage_slot_index * OCCUPANCY_WORDS_PER_CHUNK;
-    uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
     if (is_brick_occluded(chunk.storage_slot_index, occupancy_word, brick_coord, chunk.neighbor_slots)) {
         return;
     }
@@ -543,6 +547,7 @@ void build_brick_mesh(
     BlockDefinition block_definition = {};
     uint block_id = 0u;
     bool is_fast_cube = false;
+    float tuft_scale = 0.0;
 
     if (active && (((shared_occupancy_word >> voxel_slot) & 1u) != 0u)) {
         uint palette_index = 0u;
@@ -582,8 +587,10 @@ void build_brick_mesh(
 
             if (is_fast_cube) {
                 uint visible_faces = uint(countbits(face_mask));
-                vertex_count = visible_faces * 4u;
-                triangle_count = visible_faces * 2u;
+                if (block_has_tufts(block_definition)) tuft_scale = foliage_tuft_scale(voxel_min_world);
+                uint quads_per_face = tuft_scale > 0.0 ? 2u : 1u;
+                vertex_count = visible_faces * 4u * quads_per_face;
+                triangle_count = visible_faces * 2u * quads_per_face;
             } else {
                 for (uint triangle_index = 0u; triangle_index < mesh_template.triangle_count; triangle_index++) {
                     uint packed_triangle = template_triangles[mesh_template.triangle_offset + triangle_index];
@@ -643,7 +650,10 @@ void build_brick_mesh(
     bool encode_geometric_face = (block_definition.flags & BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES) != 0u
         || (MESH_PASS_TRANSLUCENT != 0u);
 
+    int3 world_voxel = chunk.chunk_world_origin + voxel_coord;
+
     if (is_fast_cube) {
+        uint quads_per_face = tuft_scale > 0.0 ? 2u : 1u;
         uint vertex_cursor = first_vertex;
         uint triangle_cursor = first_triangle;
         uint remaining_faces = face_mask;
@@ -651,34 +661,46 @@ void build_brick_mesh(
             uint face_index = firstbitlow(remaining_faces);
             remaining_faces &= ~(1u << face_index);
             uint corner_base = face_index * 4u;
-            uint face_transition_bits = encode_geometric_face ? ((face_index + 1u) << TRANSITION_FACE_SHIFT) : 0u;
-            [unroll]
-            for (uint c = 0u; c < 4u; c++) {
-                MeshVertex vertex;
-                vertex.world_position = voxel_min_world + FAST_CUBE_FACE_CORNERS[corner_base + c];
-                float3 sway = wind_sway(
-                    block_definition.biome_tint,
-                    vertex.world_position,
-                    FAST_CUBE_FACE_CORNERS[corner_base + c].y);
-                vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position + sway, 1.0));
-                vertex.block_id = block_id;
-                vertex.uv = has_uvs ? FAST_CUBE_FACE_UVS[corner_base + c] : float2(-1.0, -1.0);
-                vertex.color = 0u;
-                vertex.transition = chunk_transition | face_transition_bits;
-                verts[vertex_cursor + c] = vertex;
+            uint face_transition_bits = encode_geometric_face || block_has_tufts(block_definition)
+                ? ((face_index + 1u) << TRANSITION_FACE_SHIFT)
+                : 0u;
+            for (uint quad_index = 0u; quad_index < quads_per_face; quad_index++) {
+                bool is_tuft = quad_index == 1u;
+                [unroll]
+                for (uint c = 0u; c < 4u; c++) {
+                    float2 corner_uv = FAST_CUBE_FACE_UVS[corner_base + c];
+                    float3 local_position = is_tuft
+                        ? foliage_tuft_corner(world_voxel, face_index, corner_uv, tuft_scale)
+                        : FAST_CUBE_FACE_CORNERS[corner_base + c];
+                    float2 foliage_uv = is_tuft
+                        ? foliage_tuft_uv(world_voxel, face_index, corner_uv)
+                        : foliage_inner_uv(block_definition, corner_uv);
+                    MeshVertex vertex;
+                    vertex.world_position = voxel_min_world + local_position;
+                    float3 sway = wind_sway(block_definition.biome_tint, vertex.world_position, local_position.y);
+                    vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position + sway, 1.0));
+                    vertex.block_id = block_id;
+                    vertex.uv = has_uvs ? foliage_uv : float2(-1.0, -1.0);
+                    vertex.color = 0u;
+                    vertex.transition = chunk_transition | face_transition_bits
+                        | (is_tuft ? 0u : pack_foliage_shade(tuft_scale));
+                    verts[vertex_cursor + c] = vertex;
+                }
+                uint tri_base = face_index * 2u;
+                tris[triangle_cursor + 0u] = FAST_CUBE_FACE_TRIS[tri_base + 0u] + vertex_cursor;
+                tris[triangle_cursor + 1u] = FAST_CUBE_FACE_TRIS[tri_base + 1u] + vertex_cursor;
+                vertex_cursor += 4u;
+                triangle_cursor += 2u;
             }
-            uint tri_base = face_index * 2u;
-            tris[triangle_cursor + 0u] = FAST_CUBE_FACE_TRIS[tri_base + 0u] + vertex_cursor;
-            tris[triangle_cursor + 1u] = FAST_CUBE_FACE_TRIS[tri_base + 1u] + vertex_cursor;
-            vertex_cursor += 4u;
-            triangle_cursor += 2u;
         }
         return;
     }
 
+    bool is_scattered = (block_definition.flags & BLOCK_DEFINITION_FLAG_FOLIAGE_SCATTER) != 0u;
     for (uint vertex_index = 0u; vertex_index < mesh_template.vertex_count; vertex_index++) {
         float3 local_position = template_vertices[mesh_template.vertex_offset + vertex_index].xyz;
         local_position = rotate_vertex_yaw(local_position, block_definition.rotation);
+        if (is_scattered) local_position = foliage_scattered_position(local_position, world_voxel);
 
         MeshVertex vertex;
         vertex.world_position = voxel_min_world + local_position;
@@ -715,8 +737,12 @@ GBufferOutput shade_voxel(MeshVertex input) {
     }
 
     GBufferOutput output;
-    output.guide_normal_block = pack_guide_normal_block(normal, input.block_id);
-    output.albedo_roughness = float4(albedo.rgb, resolve_roughness(input, block_definition, normal, gradients));
+    bool has_soft_light = !is_coarse_mesh && (block_definition.flags & BLOCK_DEFINITION_FLAG_FOLIAGE_SOFT_LIGHT) != 0u;
+    float3 shading_normal = has_soft_light
+        ? foliage_soft_normal((input.transition >> TRANSITION_FACE_SHIFT) & 7u, normal)
+        : normal;
+    output.guide_normal_block = pack_guide_normal_block(shading_normal, input.block_id);
+    output.albedo_roughness = float4(albedo.rgb * foliage_shade(input.transition), resolve_roughness(input, block_definition, normal, gradients));
     return output;
 }
 

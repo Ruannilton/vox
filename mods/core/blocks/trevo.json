@@ -1,6 +1,6 @@
 {
   "name": "trevo",
-  "mesh": "meshes/rasteira.json",
+  "mesh": "meshes/tapete_vivo.json",
   "texture": "plants/trevo",
   "solid": false,
   "transparent": true,
@@ -43,5 +43,9 @@
   ],
   "biome_tint": {
     "kind": "grass"
+  },
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
   }
 }

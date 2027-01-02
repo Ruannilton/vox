@@ -1,7 +1,7 @@
 {
   "name": "aveia_da_praia",
-  "mesh": "builtin:cross",
-  "texture": "plants/aveia_da_praia",
+  "mesh": "meshes/touceira_alta.json",
+  "texture": "foliage/aveia_da_praia",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -39,5 +39,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

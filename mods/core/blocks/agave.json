@@ -1,7 +1,7 @@
 {
   "name": "agave",
-  "mesh": "builtin:cross",
-  "texture": "plants/agave",
+  "mesh": "meshes/touceira_baixa.json",
+  "texture": "foliage/agave",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -39,5 +39,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 14400.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

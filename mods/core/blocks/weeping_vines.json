@@ -1,11 +1,15 @@
 {
   "name": "weeping_vines",
-  "mesh": "builtin:cross",
-  "texture": "weeping_vines",
+  "mesh": "meshes/coluna.json",
+  "texture": "foliage/weeping_vines",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "tags": [
     "vine"
-  ]
+  ],
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
+  }
 }

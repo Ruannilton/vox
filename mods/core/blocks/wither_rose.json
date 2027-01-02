@@ -1,11 +1,15 @@
 {
   "name": "wither_rose",
-  "mesh": "builtin:cross",
-  "texture": "wither_rose",
+  "mesh": "meshes/flor_em_bola.json",
+  "texture": "foliage/wither_rose",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "wind": {
     "style": "blade"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

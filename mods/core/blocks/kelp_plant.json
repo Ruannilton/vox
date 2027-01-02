@@ -1,11 +1,15 @@
 {
   "name": "kelp_plant",
-  "mesh": "builtin:cross",
-  "texture": "kelp_plant",
+  "mesh": "meshes/coluna.json",
+  "texture": "foliage/kelp_plant",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "tags": [
     "aquatic_plant"
-  ]
+  ],
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
+  }
 }

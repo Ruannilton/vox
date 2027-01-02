@@ -1,11 +1,15 @@
 {
   "name": "cave_vines",
-  "mesh": "builtin:cross",
-  "texture": "cave_vines",
+  "mesh": "meshes/coluna.json",
+  "texture": "foliage/cave_vines",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "tags": [
     "vine"
-  ]
+  ],
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
+  }
 }

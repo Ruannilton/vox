@@ -1,7 +1,7 @@
 {
   "name": "cogumelo_lilas",
-  "mesh": "builtin:cross",
-  "texture": "plants/cogumelo_lilas",
+  "mesh": "meshes/cogumelo.json",
+  "texture": "foliage/cogumelo_lilas",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -39,5 +39,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 1800.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": false
+  }
 }

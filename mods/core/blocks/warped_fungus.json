@@ -1,8 +1,12 @@
 {
   "name": "warped_fungus",
-  "mesh": "builtin:cross",
-  "texture": "warped_fungus",
+  "mesh": "meshes/cogumelo.json",
+  "texture": "foliage/warped_fungus",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "foliage": {
+    "scatter": true,
+    "soft_light": false
+  }
 }

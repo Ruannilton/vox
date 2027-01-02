@@ -1,8 +1,12 @@
 {
   "name": "twisting_vines",
-  "mesh": "builtin:cross",
-  "texture": "twisting_vines",
+  "mesh": "meshes/coluna.json",
+  "texture": "foliage/twisting_vines",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
+  }
 }

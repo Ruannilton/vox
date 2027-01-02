@@ -15,6 +15,7 @@ python tools/core_content/check.py
 |---|---|
 | `palette.py`, `textures.py` | rampas de cor e desenho das texturas 16×16 |
 | `meshes.py`, `blocks.py` | malhas, blocos de construção, móveis, luzes e solos |
+| `foliage.py`, `foliage_meshes.py`, `foliage_sprites.py` | aparência das plantas e folhas: modelo, textura e campo `foliage` de cada bloco. `TEXTURE_SIZE` em `foliage_sprites.py` muda o tamanho das texturas (16 ou 32) |
 | `plants.py`, `trees.py` | plantas, cultivos, árvores, mudas e idades |
 | `biomes.py`, `flora_names.py` | biomas e seus nomes |
 | `rigs.py`, `mobs.py` | modelos animados e espécies |

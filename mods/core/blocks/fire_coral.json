@@ -1,11 +1,15 @@
 {
   "name": "fire_coral",
-  "mesh": "builtin:cross",
-  "texture": "fire_coral",
+  "mesh": "meshes/touceira.json",
+  "texture": "foliage/fire_coral",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "tags": [
     "aquatic_plant"
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

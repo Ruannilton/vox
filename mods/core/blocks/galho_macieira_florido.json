@@ -30,5 +30,10 @@
         0.9
       ]
     }
-  ]
+  ],
+  "foliage": {
+    "tufts": true,
+    "soft_light": true
+  },
+  "cull_neighbors": true
 }

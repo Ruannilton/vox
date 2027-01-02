@@ -1,7 +1,7 @@
 {
   "name": "mirtilo_com_frutos",
-  "mesh": "builtin:cross",
-  "texture": "plants/mirtilo_com_frutos",
+  "mesh": "meshes/arbusto_baixo.json",
+  "texture": "foliage/mirtilo_com_frutos",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -34,5 +34,9 @@
       "tag": "soil"
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

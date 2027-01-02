@@ -1,7 +1,7 @@
 {
   "name": "muda_azaleia",
-  "mesh": "builtin:cross",
-  "texture": "plants/muda_azaleia",
+  "mesh": "meshes/muda.json",
+  "texture": "foliage/muda_azaleia",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -53,5 +53,9 @@
       "tag": "soil"
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

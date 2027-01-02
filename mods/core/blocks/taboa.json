@@ -1,7 +1,7 @@
 {
   "name": "taboa",
-  "mesh": "builtin:cross",
-  "texture": "plants/taboa",
+  "mesh": "meshes/touceira_alta.json",
+  "texture": "foliage/taboa",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -42,5 +42,9 @@
   ],
   "wind": {
     "style": "blade"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

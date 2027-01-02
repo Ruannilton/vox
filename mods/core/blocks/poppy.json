@@ -1,7 +1,7 @@
 {
   "name": "poppy",
-  "mesh": "builtin:cross",
-  "texture": "plants/poppy",
+  "mesh": "meshes/flor_em_taca.json",
+  "texture": "foliage/poppy",
   "transparent": true,
   "solid": false,
   "tags": [
@@ -39,5 +39,10 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "cast_shadows": false,
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

@@ -1,11 +1,15 @@
 {
   "name": "golden_dandelion",
-  "mesh": "builtin:cross",
-  "texture": "golden_dandelion",
+  "mesh": "meshes/flor_em_bola.json",
+  "texture": "foliage/golden_dandelion",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "wind": {
     "style": "blade"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

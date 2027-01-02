@@ -215,6 +215,12 @@ float3 rotate_vertex_yaw(float3 local_position, uint rotation) {
     }
 }
 
+uint block_worst_case_triangles(BlockDefinition block_definition, MeshTemplate mesh_template) {
+    if ((block_definition.flags & BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES) != 0u) return mesh_template.triangle_count;
+    bool has_tufts = (block_definition.flags & BLOCK_DEFINITION_FLAG_FOLIAGE_TUFTS) != 0u;
+    return has_tufts ? mesh_template.worst_case_tris * 2u : mesh_template.worst_case_tris;
+}
+
 bool triangle_survives_culling(uint packed_triangle, uint rotation, uint face_mask) {
     uint cull_face = (packed_triangle >> 24u) & 7u;
     if (cull_face == CULL_FACE_NEVER) return true;

@@ -117,7 +117,7 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
                 if (tmpl.triangle_count > 0u) {
                     uint part = bit_idx >> 3u;
                     part_verts[part] += tmpl.vertex_count;
-                    part_tris[part]  += ((def.flags & BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES) != 0u) ? tmpl.triangle_count : tmpl.worst_case_tris;
+                    part_tris[part]  += block_worst_case_triangles(def, tmpl);
                 }
             }
         }

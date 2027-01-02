@@ -1,11 +1,15 @@
 {
   "name": "horn_coral",
-  "mesh": "builtin:cross",
-  "texture": "horn_coral",
+  "mesh": "meshes/touceira.json",
+  "texture": "foliage/horn_coral",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "tags": [
     "aquatic_plant"
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

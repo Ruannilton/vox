@@ -1,7 +1,7 @@
 {
   "name": "muda_arbusto_seco",
-  "mesh": "builtin:cross",
-  "texture": "plants/muda_arbusto_seco",
+  "mesh": "meshes/muda.json",
+  "texture": "foliage/muda_arbusto_seco",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -77,5 +77,9 @@
       ]
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

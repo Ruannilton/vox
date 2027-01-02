@@ -7,5 +7,10 @@
   "tags": [
     "leaves",
     "nectar"
-  ]
+  ],
+  "foliage": {
+    "tufts": true,
+    "soft_light": true
+  },
+  "cull_neighbors": true
 }

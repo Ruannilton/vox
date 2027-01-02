@@ -1,11 +1,15 @@
 {
   "name": "bubble_coral",
-  "mesh": "builtin:cross",
-  "texture": "bubble_coral",
+  "mesh": "meshes/touceira.json",
+  "texture": "foliage/bubble_coral",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
   "tags": [
     "aquatic_plant"
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

@@ -1,7 +1,7 @@
 {
   "name": "floco_da_neve",
-  "mesh": "builtin:cross",
-  "texture": "plants/floco_da_neve",
+  "mesh": "meshes/flor_em_taca.json",
+  "texture": "foliage/floco_da_neve",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -40,5 +40,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

@@ -1,7 +1,7 @@
 {
   "name": "muda_mangue",
-  "mesh": "builtin:cross",
-  "texture": "plants/muda_mangue",
+  "mesh": "meshes/muda.json",
+  "texture": "foliage/muda_mangue",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -53,5 +53,9 @@
       "tag": "soil"
     },
     "on_lost": "break"
+  },
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
   }
 }

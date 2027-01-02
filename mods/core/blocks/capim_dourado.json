@@ -1,7 +1,7 @@
 {
   "name": "capim_dourado",
-  "mesh": "builtin:cross",
-  "texture": "plants/capim_dourado",
+  "mesh": "meshes/touceira_alta.json",
+  "texture": "foliage/capim_dourado",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -39,5 +39,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

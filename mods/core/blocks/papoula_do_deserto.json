@@ -1,7 +1,7 @@
 {
   "name": "papoula_do_deserto",
-  "mesh": "builtin:cross",
-  "texture": "plants/papoula_do_deserto",
+  "mesh": "meshes/flor_em_taca.json",
+  "texture": "foliage/papoula_do_deserto",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -64,5 +64,9 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

@@ -570,6 +570,7 @@ pub struct BlockAsset {
     pub biome_tint: Option<BlockBiomeTintSpec>,
     pub particles: Option<Value>,
     pub wind: Option<Value>,
+    pub foliage: Option<Value>,
     pub tags: Vec<String>,
     pub custom_components: BTreeMap<String, Value>,
 }
@@ -605,6 +606,7 @@ impl BlockAsset {
             biome_tint: None,
             particles: None,
             wind: None,
+            foliage: None,
             tags: Vec::new(),
             custom_components: BTreeMap::new(),
         }
@@ -842,6 +844,9 @@ impl BlockAsset {
         }
         if let Some(wind) = &self.wind {
             object.insert("wind".to_string(), wind.clone());
+        }
+        if let Some(foliage) = &self.foliage {
+            object.insert("foliage".to_string(), foliage.clone());
         }
 
         if !self.custom_components.is_empty() {
@@ -1256,6 +1261,7 @@ impl BlockAsset {
                 .and_then(BlockBiomeTintSpec::from_json_value),
             particles: obj.get("particles").cloned(),
             wind: obj.get("wind").cloned(),
+            foliage: obj.get("foliage").cloned(),
             tags,
             custom_components,
         })

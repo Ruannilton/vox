@@ -1,7 +1,7 @@
 {
   "name": "mirtilo",
-  "mesh": "builtin:cross",
-  "texture": "plants/mirtilo",
+  "mesh": "meshes/arbusto_baixo.json",
+  "texture": "foliage/mirtilo",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -57,5 +57,9 @@
         "tag": "fertile_soil"
       }
     }
-  ]
+  ],
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

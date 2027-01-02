@@ -1,7 +1,7 @@
 {
   "name": "dandelion",
-  "mesh": "builtin:cross",
-  "texture": "plants/dandelion",
+  "mesh": "meshes/flor_em_bola.json",
+  "texture": "foliage/dandelion",
   "transparent": true,
   "solid": false,
   "tags": [
@@ -39,5 +39,10 @@
       "next_block": "core:flor_murcha",
       "mean_interval_seconds": 3900.0
     }
-  ]
+  ],
+  "cast_shadows": false,
+  "foliage": {
+    "scatter": true,
+    "soft_light": true
+  }
 }

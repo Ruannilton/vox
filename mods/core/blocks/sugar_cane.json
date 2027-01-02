@@ -1,8 +1,12 @@
 {
   "name": "sugar_cane",
-  "mesh": "builtin:cross",
-  "texture": "sugar_cane",
+  "mesh": "meshes/coluna.json",
+  "texture": "foliage/sugar_cane",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "foliage": {
+    "scatter": false,
+    "soft_light": true
+  }
 }
