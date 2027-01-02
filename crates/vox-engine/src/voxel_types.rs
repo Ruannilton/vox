@@ -911,10 +911,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn geometry_list_budget_matches_the_terrain_faces() {
+    fn geometry_list_budget_matches_the_opaque_lists() {
+        let terrain = TERRAIN_FACE_CAPACITY * size_of::<[u32; 2]>();
+        let distant_terrain = COARSE_FACE_CAPACITY * size_of::<u32>();
+        let models = HEAVY_TRIANGLE_CAPACITY * size_of::<u32>();
         assert_eq!(
             GEOMETRY_LIST_BYTES,
-            (TERRAIN_FACE_CAPACITY * size_of::<[u32; 2]>()) as u64
+            (terrain + distant_terrain + models) as u64
         );
     }
 

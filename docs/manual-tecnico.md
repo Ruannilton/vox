@@ -832,7 +832,7 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Testes**: `--geometry-pipeline <valor>` sobrescreve a opção só naquela execução; em capturas, `vox perf -GeometryPipeline <valor>`.
 - **Modo em uso**: log de abertura e campo `geometry_pipeline` de `/api/status`.
 - **Launcher**: consulta a placa em segundo plano e desabilita o que ela não oferece, com o requisito que falta.
-- **Custo**: o modo compute reserva 32 MiB a mais de VRAM; a diferença de tempo fica dentro da variação entre capturas.
+- **Custo**: o modo compute usa até 44 MiB a mais de VRAM (32 quando a iluminação indireta está ligada, porque a memória temporária é reaproveitada). Na RTX 3050 ele foi mais rápido que o mesh shader: 3 a 5% na configuração de captura e 15% na predefinição `Leve`.
 - **Medição (Tracy)**: passes `Expand*` (montagem) e `Draw*` (desenho); resumo em `geometry` do `metrics.json`.
 
 ---

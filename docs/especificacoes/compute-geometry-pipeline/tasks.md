@@ -7,10 +7,15 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dvhl91` (Fase 4)
 - **Atualizado em**: 2027-01-02
-- **Próximo passo**: conferir a Fase 4 no PC: opção do launcher no Windows, 0 VUIDs em `auto`, `mesh_shader` e `compute`, e captura da predefinição `Leve`
+- **Próximo passo**: Fase 5 (`GEO-17`), em thread e branch novas
 - **Bloqueios e achados**:
   - Fase 4: a preferência nunca troca a placa escolhida, só o pipeline dentro dela. A leitura das capacidades saiu da engine para o crate `vox-gpu-support`, para o launcher fazer a mesma conta.
-  - Predefinição `Leve`: igual à `Baixo`, sem nuvens e partículas, resolução interna 75%, sombras em 4 chunks e visão limitada a 8. Não é adotada sozinha em perfis antigos. O custo previsto é estimado, falta medir.
+  - Predefinição `Leve`: igual à `Baixo`, sem nuvens e partículas, resolução interna 75%, sombras em 4 chunks e visão limitada a 8. Não é adotada sozinha em perfis antigos.
+  - Fase 4 no PC (RTX 3050 Laptop, 0.1.304, release, 1600x900, 2 capturas intercaladas por caso), GPU do quadro mediana / p95: `Leve` em mesh 1,55 / 2,34 ms; `Leve` em compute 1,32 / 1,81 ms (−15% / −22%); `Baixo` em mesh 2,06 / 3,27 ms. Geometria por quadro na `Leve`: 0,57 ms em mesh, 0,29 em compute. VRAM de pico: 485, 530 e 657 MiB. A relação `Leve`/`Baixo` (0,75) confere com a prevista (0,73).
+  - Sem GI sobra menos memória temporária para reaproveitar: o compute custou 45 MiB na `Leve`, contra 32 na captura padrão. A estimativa soma as três listas opacas, 44 MiB.
+  - 0 VUIDs, 0 erros de sincronização e `untracked_frees` 0 em `auto`, `mesh_shader`, `compute` e com a chave só no `.ini`. `/api/status` tem só teste de unidade: não havia build de debug.
+  - Launcher: os testes passaram no Windows; a tela foi conferida no Linux, com placa completa e com uma simulada sem mesh shader (opção desabilitada, motivo, gravação no `vox.ini` e memória estimada). A janela no Windows não foi clicada.
+  - Nesta placa o compute ganhou em todas as capturas; `auto` continua preferindo mesh shader. Rever a preferência em `GEO-19`.
   - Flag de teste `--geometry-pipeline mesh_shader|compute` no lugar de `--compute-terrain`; só o índice fixo ficou (empate em `GEO-08`). O modo compute cria o dispositivo sem a extensão nem o recurso de mesh shader.
   - Água com registros compactos em vez de vértices prontos: 16 bytes por face de água em movimento (alturas em 16 bits), 16 por quad de água parada e 4 por quad de queda. O vertex shader reconstrói o resto.
   - Terreno distante, modelos e mobs usam 4 bytes por registro. Somadas as listas vivas ao mesmo tempo, o simulador prevê 44 MiB com o reaproveitamento de memória do frame graph.
@@ -113,17 +118,17 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 4 — Escolha do jogador
 
-- [ ] **GEO-14 — Ler a preferência e resolver o pipeline**
+- [x] **GEO-14 — Ler a preferência e resolver o pipeline**
   - **Depende de**: `GEO-13`
   - **Escopo**: `vox-config`, `cli.rs`, `context.rs`: `auto`, `mesh_shader`, `compute`; aviso quando a escolha não é possível; pipeline no log e em `/api/status`.
   - **Validação**: testes das combinações no CI.
 
-- [ ] **GEO-15 — Mostrar a opção no launcher**
+- [x] **GEO-15 — Mostrar a opção no launcher**
   - **Depende de**: `GEO-14`
   - **Escopo**: `vox-launcher`: consulta à placa, opção desabilitada com motivo e aviso de reinício.
   - **Validação**: testes do launcher; conferir no Windows.
 
-- [ ] **GEO-16 — Atualizar custos e criar o perfil leve**
+- [x] **GEO-16 — Atualizar custos e criar o perfil leve**
   - **Depende de**: `GEO-14`
   - **Escopo**: `cost_table.json`, estimativa de VRAM, extração de métricas e perfil leve com opções existentes.
   - **Validação**: testes de `vox-config`; captura do perfil leve no PC.
