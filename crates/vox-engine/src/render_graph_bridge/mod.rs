@@ -543,6 +543,7 @@ where
     let graph = &mut *input.frame_graph;
     let geometry = input.gpu.geometry.as_ref();
     graph.set_geometry_pipeline(geometry.kind());
+    let draw_shader_stages = geometry.kind().draw_shader_stages();
     let mut occupancy_pool = graph.import_buffer(
         "occupancy_pool",
         input.voxel_gpu.occupancy_pool.handle,
@@ -2307,7 +2308,7 @@ where
                                 cmd,
                                 voxel_gpu.mob_pipeline_layout,
                                 vk::ShaderStageFlags::COMPUTE
-                                    | gpu.geometry.kind().draw_shader_stages(),
+                                    | draw_shader_stages,
                                 0,
                                 bytemuck::bytes_of(&mob_push),
                             );
