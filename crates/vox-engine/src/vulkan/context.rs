@@ -10,7 +10,9 @@ use vox_framegraph::GeometryPipelineKind;
 use winit::window::Window;
 
 use crate::config::GraphicsDeviceKind;
-use crate::geometry_pipeline::{GeometryPipeline, MeshShaderGeometry};
+use crate::geometry_pipeline::{
+    ComputeTerrainGeometry, GeometryPipeline, MeshShaderGeometry, TerrainFaceDraw,
+};
 use crate::voxel_types::{
     DESCRIPTOR_SET_BINDING_COUNT, FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS,
     FRAME_PUSH_BINDING_CLOUD_IMAGE, FRAME_PUSH_BINDING_CLOUD_OUTPUT, FRAME_PUSH_BINDING_DEPTH,
@@ -101,6 +103,7 @@ impl GpuContext {
         frames_in_flight: u32,
         disable_async_compute: bool,
         validation: bool,
+        terrain_faces: Option<TerrainFaceDraw>,
     ) -> Result<Self, VulkanError> {
         let entry = unsafe { ash::Entry::load()? };
 
@@ -222,7 +225,11 @@ impl GpuContext {
             )?
         };
 
-        let geometry_kind = GeometryPipelineKind::MeshShader;
+        let geometry_kind = match terrain_faces {
+            Some(_) => GeometryPipelineKind::ComputeTerrain,
+            None => GeometryPipelineKind::MeshShader,
+        };
+        let draws_expanded_geometry = geometry_kind != GeometryPipelineKind::MeshShader;
         let (physical_device, graphics_family, compute_family) =
             select_physical_device(&instance, &surface_loader, surface, geometry_kind)?;
 
@@ -315,6 +322,7 @@ impl GpuContext {
             .shader_int64(true)
             .fragment_stores_and_atomics(true)
             .independent_blend(true)
+            .multi_draw_indirect(draws_expanded_geometry)
             .sampler_anisotropy(device_sampler_anisotropy_supported);
         let mut enabled_v11 = vk::PhysicalDeviceVulkan11Features::default()
             .shader_draw_parameters(true)
@@ -325,6 +333,7 @@ impl GpuContext {
         let mut enabled_v12 = vk::PhysicalDeviceVulkan12Features::default()
             .timeline_semaphore(true)
             .scalar_block_layout(true)
+            .draw_indirect_count(draws_expanded_geometry)
             .shader_float16(device_shader_float16_supported)
             .sampler_filter_minmax(device_sampler_filter_minmax_supported)
             .buffer_device_address(device_buffer_device_address_supported);
@@ -440,6 +449,16 @@ impl GpuContext {
         ) = create_voxel_layouts(&device, geometry_kind)?;
 
         let pipeline_cache = Arc::new(PipelineCache::load(&device)?);
+        let mesh_geometry = MeshShaderGeometry::new(mesh_shader_loader.clone());
+        let geometry: Box<dyn GeometryPipeline> = match terrain_faces {
+            Some(face_draw) => Box::new(ComputeTerrainGeometry::new(
+                device.clone(),
+                graphics_pipeline_layout,
+                mesh_geometry,
+                face_draw,
+            )),
+            None => Box::new(mesh_geometry),
+        };
 
         Ok(Self {
             entry,
@@ -452,7 +471,7 @@ impl GpuContext {
             physical_device,
             device,
             swapchain_loader,
-            geometry: Box::new(MeshShaderGeometry::new(mesh_shader_loader.clone())),
+            geometry,
             mesh_shader_loader,
             push_descriptor_loader,
             diagnostic_checkpoints_loader,

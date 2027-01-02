@@ -171,6 +171,61 @@ pub(super) fn dispatch_world_compute_indirect(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) fn record_geometry_assembly(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    voxel_hiz: &VoxelHiZ,
+    dynamic_offsets: [u32; 2],
+    hiz_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    dispatch: AssemblyDispatch,
+) {
+    let push_constants = push_constants.with_geometry_address(dispatch.address);
+    match dispatch.groups {
+        AssemblyGroups::Direct(group_count) => dispatch_world_compute(
+            device,
+            command_buffer,
+            gpu,
+            voxel_gpu,
+            voxel_hiz,
+            dynamic_offsets,
+            hiz_globals_offset,
+            &push_constants,
+            dispatch.pipeline,
+            group_count,
+        ),
+        AssemblyGroups::Indirect { buffer, offset } => dispatch_world_compute_indirect(
+            device,
+            command_buffer,
+            gpu,
+            voxel_gpu,
+            voxel_hiz,
+            dynamic_offsets,
+            hiz_globals_offset,
+            &push_constants,
+            dispatch.pipeline,
+            buffer,
+            offset,
+        ),
+    }
+}
+
+pub(super) fn expanded_draw(
+    device: &ash::Device,
+    frame_graph: &FrameGraph,
+    faces: Option<ResourceHandle>,
+    phase: GeometryPhase,
+) -> Option<GeometryDraw> {
+    faces.map(|handle| GeometryDraw::Expanded {
+        buffer: frame_graph.vk_buffer(handle),
+        address: buffer_address(device, frame_graph, handle),
+        phase,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_light_direct_screen(
     device: &ash::Device,
     command_buffer: vk::CommandBuffer,
@@ -533,6 +588,7 @@ pub(super) fn record_mesh_draw_commands(
     heavy_state_offset: vk::DeviceSize,
     coarse_state_offset: vk::DeviceSize,
     indirect_word_offset: vk::DeviceSize,
+    expanded_terrain: Option<GeometryDraw>,
     full_pipeline: vk::Pipeline,
     heavy_pipeline: vk::Pipeline,
     coarse_pipeline: vk::Pipeline,
@@ -581,10 +637,10 @@ pub(super) fn record_mesh_draw_commands(
             gpu.geometry.record_draw(
                 command_buffer,
                 GeometryFamily::Terrain,
-                GeometryDraw::Indirect {
+                expanded_terrain.unwrap_or(GeometryDraw::Indirect {
                     buffer: voxel_gpu.work_queue.handle,
                     offset: state_offset + indirect_word_offset,
-                },
+                }),
             );
             device.cmd_bind_pipeline(
                 command_buffer,

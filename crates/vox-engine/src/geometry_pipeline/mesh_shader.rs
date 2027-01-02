@@ -80,6 +80,9 @@ impl GeometryPipeline for MeshShaderGeometry {
                         MESH_TASKS_COMMAND_BYTES,
                     );
                 }
+                GeometryDraw::Expanded { .. } => {
+                    unreachable!("o pipeline de mesh shader nunca declara geometria expandida")
+                }
             }
         }
     }

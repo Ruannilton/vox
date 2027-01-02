@@ -28,6 +28,7 @@ use vox_engine::logging::LogGuard;
 use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_APPLY_EDITS, TELEMETRY_TAG_BUILD_WORK_QUEUE,
     TELEMETRY_TAG_CLOUD_LAYER, TELEMETRY_TAG_COMPOSITE, TELEMETRY_TAG_DRAW_PARTICLES,
+    TELEMETRY_TAG_EXPAND_GEOMETRY_P1, TELEMETRY_TAG_EXPAND_GEOMETRY_P2,
     TELEMETRY_TAG_SUN_SHADOW_TRACE,
     TELEMETRY_TAG_PARTICLES_UPDATE,
     TELEMETRY_TAG_DIRECT_ATROUS_BEGIN, TELEMETRY_TAG_DIRECT_ATROUS_END,
@@ -1367,6 +1368,12 @@ fn pass_telemetry_begin_spec(tag: u32) -> Option<(u32, u32, &'static str, u64)> 
         TELEMETRY_TAG_PARTICLES_UPDATE => (94, 95, "ParticlesUpdate", BREADCRUMB_FRAME_GRAPH_PASS),
         TELEMETRY_TAG_DRAW_PARTICLES => (96, 97, "DrawParticles", BREADCRUMB_FRAME_GRAPH_PASS),
         TELEMETRY_TAG_SUN_SHADOW_TRACE => (98, 99, "SunShadowTrace", BREADCRUMB_FRAME_GRAPH_PASS),
+        TELEMETRY_TAG_EXPAND_GEOMETRY_P1 => {
+            (100, 101, "ExpandGeometryP1", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
+        TELEMETRY_TAG_EXPAND_GEOMETRY_P2 => {
+            (102, 103, "ExpandGeometryP2", BREADCRUMB_FRAME_GRAPH_PASS)
+        }
         _ => return None,
     };
     Some(spec)
@@ -1422,6 +1429,8 @@ fn pass_telemetry_end_slot(tag: u32) -> Option<u32> {
         TELEMETRY_TAG_PARTICLES_UPDATE => 95,
         TELEMETRY_TAG_DRAW_PARTICLES => 97,
         TELEMETRY_TAG_SUN_SHADOW_TRACE => 99,
+        TELEMETRY_TAG_EXPAND_GEOMETRY_P1 => 101,
+        TELEMETRY_TAG_EXPAND_GEOMETRY_P2 => 103,
         _ => return None,
     };
     Some(slot)

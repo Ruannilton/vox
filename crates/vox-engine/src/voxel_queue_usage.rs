@@ -8,7 +8,7 @@ use crate::voxel_types::{
 };
 use crate::vulkan::{GpuBuffer, GpuContext};
 
-const DRAW_QUEUE_COUNT: usize = 3;
+const DRAW_QUEUE_COUNT: usize = 4;
 const QUEUE_STATE_BYTES: usize = WORK_QUEUE_STATE_WORDS * size_of::<u32>();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +16,7 @@ pub(crate) enum DrawQueue {
     Full,
     Coarse,
     Heavy,
+    TerrainFaces,
 }
 
 pub struct QueueUsageReadback {
@@ -24,13 +25,15 @@ pub struct QueueUsageReadback {
 }
 
 impl DrawQueue {
-    const ALL: [Self; DRAW_QUEUE_COUNT] = [Self::Full, Self::Coarse, Self::Heavy];
+    const ALL: [Self; DRAW_QUEUE_COUNT] =
+        [Self::Full, Self::Coarse, Self::Heavy, Self::TerrainFaces];
 
     fn plot_name(self) -> &'static str {
         match self {
             Self::Full => "work_items_full",
             Self::Coarse => "work_items_coarse",
             Self::Heavy => "work_items_heavy",
+            Self::TerrainFaces => "terrain_faces",
         }
     }
 }
