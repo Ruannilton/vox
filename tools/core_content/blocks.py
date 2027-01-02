@@ -206,7 +206,7 @@ def write_furniture(blocks: BlockSet) -> None:
     fireplace = textures.Sheet("lareira_frente", flames, 4)
     fireplace.save()
     textures.bricks("lareira_lado", palette.CLAY_REDS, palette.CREAMS[1]).save()
-    fire = {"emission": [1.0, 0.55, 0.2], "light": light([1.0, 0.66, 0.32], 3.0, 9.0, 0.5, flicker=0.2)}
+    fire = {"emission": [0.05, 0.02, 0.005], "light": light([1.0, 0.66, 0.32], 3.0, 9.0, 0.5, flicker=0.2)}
     faces = {"norte": "front", "sul": "front", "leste": "right", "oeste": "left"}
     faces["norte"] = "back"
     for direction in DIRECTIONS:
