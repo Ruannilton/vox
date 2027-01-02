@@ -637,6 +637,7 @@ impl UiHudState {
                 let current_preset = config.detect_quality_preset();
                 let preset_label = match current_preset {
                     Some(RenderQualityPreset::Unlit) => "Unlit",
+                    Some(RenderQualityPreset::Light) => "Leve",
                     Some(RenderQualityPreset::Low) => "Baixo",
                     Some(RenderQualityPreset::Medium) => "Medio",
                     Some(RenderQualityPreset::High) => "Alto",
@@ -649,6 +650,7 @@ impl UiHudState {
                     .show_ui(ui, |ui| {
                         let options = [
                             (RenderQualityPreset::Unlit, "Unlit"),
+                            (RenderQualityPreset::Light, "Leve"),
                             (RenderQualityPreset::Low, "Baixo"),
                             (RenderQualityPreset::Medium, "Medio"),
                             (RenderQualityPreset::High, "Alto"),

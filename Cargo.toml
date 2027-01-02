@@ -11,6 +11,7 @@ members = [
     "crates/vox-launcher-core",
     "crates/vox-tracy",
     "crates/vox-framegraph",
+    "crates/vox-gpu-support",
     "crates/vox-journal",
     "crates/vox-audio",
     "crates/vox-ui",
@@ -78,6 +79,7 @@ quote = "1"
 proc-macro2 = "1"
 vox-tracy = { path = "crates/vox-tracy" }
 vox-framegraph = { path = "crates/vox-framegraph" }
+vox-gpu-support = { path = "crates/vox-gpu-support" }
 vox-ui = { path = "crates/vox-ui" }
 vox-journal = { path = "crates/vox-journal" }
 vox-audio = { path = "crates/vox-audio" }

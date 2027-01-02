@@ -4,7 +4,8 @@ use ash::vk;
 use tracing::{info, warn};
 use vox_framegraph::GeometryPipelineKind;
 
-use crate::voxel_types::{DESCRIPTOR_SET_BINDING_COUNT, PUSH_CONSTANTS_SIZE};
+pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 53;
+pub const PUSH_CONSTANTS_SIZE: u32 = 104;
 
 const MINIMUM_API_VERSION: u32 = vk::make_api_version(0, 1, 3, 0);
 const TARGET_API_VERSION: u32 = vk::make_api_version(0, 1, 4, 0);
@@ -37,62 +38,61 @@ const REQUIRED_SUBGROUP_OPERATIONS: [(vk::SubgroupFeatureFlags, &str); 4] = [
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DeviceFeatureSupport {
-    pub(crate) shader_int16: bool,
-    pub(crate) shader_int64: bool,
-    pub(crate) fragment_stores_and_atomics: bool,
-    pub(crate) shader_draw_parameters: bool,
-    pub(crate) storage_buffer_16_bit: bool,
-    pub(crate) uniform_and_storage_buffer_16_bit: bool,
-    pub(crate) timeline_semaphore: bool,
-    pub(crate) scalar_block_layout: bool,
-    pub(crate) buffer_device_address: bool,
-    pub(crate) dynamic_rendering: bool,
-    pub(crate) synchronization2: bool,
-    pub(crate) shader_demote_to_helper_invocation: bool,
-    pub(crate) mesh_shader: bool,
-    pub(crate) multi_draw_indirect: bool,
-    pub(crate) draw_indirect_count: bool,
+pub struct DeviceFeatureSupport {
+    pub shader_int16: bool,
+    pub shader_int64: bool,
+    pub fragment_stores_and_atomics: bool,
+    pub shader_draw_parameters: bool,
+    pub storage_buffer_16_bit: bool,
+    pub uniform_and_storage_buffer_16_bit: bool,
+    pub timeline_semaphore: bool,
+    pub scalar_block_layout: bool,
+    pub buffer_device_address: bool,
+    pub dynamic_rendering: bool,
+    pub synchronization2: bool,
+    pub shader_demote_to_helper_invocation: bool,
+    pub mesh_shader: bool,
+    pub multi_draw_indirect: bool,
+    pub draw_indirect_count: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DeviceLimitSupport {
-    pub(crate) max_compute_work_group_count: [u32; 3],
-    pub(crate) max_compute_work_group_invocations: u32,
-    pub(crate) max_compute_work_group_size: [u32; 3],
-    pub(crate) max_push_constants_size: u32,
-    pub(crate) max_storage_buffers_per_stage: u32,
-    pub(crate) max_mesh_work_group_count: Option<[u32; 3]>,
+pub struct DeviceLimitSupport {
+    pub max_compute_work_group_count: [u32; 3],
+    pub max_compute_work_group_invocations: u32,
+    pub max_compute_work_group_size: [u32; 3],
+    pub max_push_constants_size: u32,
+    pub max_storage_buffers_per_stage: u32,
+    pub max_mesh_work_group_count: Option<[u32; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SubgroupSupport {
-    pub(crate) size: u32,
-    pub(crate) minimum_size: u32,
-    pub(crate) maximum_size: u32,
-    pub(crate) stages: vk::ShaderStageFlags,
-    pub(crate) operations: vk::SubgroupFeatureFlags,
+pub struct SubgroupSupport {
+    pub size: u32,
+    pub minimum_size: u32,
+    pub maximum_size: u32,
+    pub stages: vk::ShaderStageFlags,
+    pub operations: vk::SubgroupFeatureFlags,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DeviceCapabilities {
-    pub(crate) name: String,
-    pub(crate) api_version: u32,
-    pub(crate) device_type: vk::PhysicalDeviceType,
-    pub(crate) extensions: Vec<CString>,
-    pub(crate) features: DeviceFeatureSupport,
-    pub(crate) limits: DeviceLimitSupport,
-    pub(crate) subgroup: SubgroupSupport,
-    pub(crate) graphics_family: Option<u32>,
-    pub(crate) dedicated_compute_family: Option<u32>,
+pub struct DeviceCapabilities {
+    pub name: String,
+    pub api_version: u32,
+    pub device_type: vk::PhysicalDeviceType,
+    pub extensions: Vec<CString>,
+    pub features: DeviceFeatureSupport,
+    pub limits: DeviceLimitSupport,
+    pub subgroup: SubgroupSupport,
+    pub graphics_family: Option<u32>,
+    pub dedicated_compute_family: Option<u32>,
 }
 
 impl DeviceCapabilities {
-    pub(crate) fn query(
+    pub fn query(
         instance: &ash::Instance,
         physical_device: vk::PhysicalDevice,
-        surface_loader: &ash::khr::surface::Instance,
-        surface: vk::SurfaceKHR,
+        presentation: Option<(&ash::khr::surface::Instance, vk::SurfaceKHR)>,
     ) -> Self {
         // SAFETY: `physical_device` foi enumerado por `instance`.
         let available_extensions = unsafe {
@@ -114,7 +114,7 @@ impl DeviceCapabilities {
         let (subgroup, max_mesh_work_group_count) =
             query_extended_properties(instance, physical_device, has_mesh_shader_extension);
         let (graphics_family, dedicated_compute_family) =
-            query_queue_families(instance, physical_device, surface_loader, surface);
+            query_queue_families(instance, physical_device, presentation);
         let limits = properties.limits;
 
         Self {
@@ -140,13 +140,13 @@ impl DeviceCapabilities {
         }
     }
 
-    pub(crate) fn has_extension(&self, name: &CStr) -> bool {
+    pub fn has_extension(&self, name: &CStr) -> bool {
         self.extensions
             .iter()
             .any(|extension| extension.as_c_str() == name)
     }
 
-    pub(crate) fn missing_requirements(&self, kind: GeometryPipelineKind) -> Vec<String> {
+    pub fn missing_requirements(&self, kind: GeometryPipelineKind) -> Vec<String> {
         let mut missing = Vec::new();
         if self.api_version < MINIMUM_API_VERSION {
             missing.push(format!(
@@ -174,7 +174,7 @@ impl DeviceCapabilities {
         missing
     }
 
-    pub(crate) fn warnings(&self, kind: GeometryPipelineKind) -> Vec<String> {
+    pub fn warnings(&self, kind: GeometryPipelineKind) -> Vec<String> {
         let mut warnings = Vec::new();
         if self.api_version < TARGET_API_VERSION {
             warnings.push(format!(
@@ -203,7 +203,7 @@ impl DeviceCapabilities {
         warnings
     }
 
-    pub(crate) fn log(&self, kind: GeometryPipelineKind) {
+    pub fn log(&self, kind: GeometryPipelineKind) {
         info!(
             "Dispositivo selecionado: {} ({:?}, Vulkan {}, pipeline de geometria {:?})",
             self.name,
@@ -233,7 +233,7 @@ impl DeviceCapabilities {
         }
     }
 
-    fn score(&self) -> u32 {
+    pub(crate) fn score(&self) -> u32 {
         if self.device_type == vk::PhysicalDeviceType::DISCRETE_GPU {
             DISCRETE_DEVICE_SCORE
         } else {
@@ -330,36 +330,13 @@ impl DeviceCapabilities {
     }
 }
 
-pub(crate) fn required_device_extensions(kind: GeometryPipelineKind) -> &'static [&'static CStr] {
+pub fn required_device_extensions(kind: GeometryPipelineKind) -> &'static [&'static CStr] {
     match kind {
         GeometryPipelineKind::MeshShader => {
             &MESH_SHADER_DEVICE_EXTENSIONS
         }
         GeometryPipelineKind::ComputeExpansion => &COMMON_DEVICE_EXTENSIONS,
     }
-}
-
-pub(crate) fn choose_device(
-    devices: &[DeviceCapabilities],
-    kind: GeometryPipelineKind,
-) -> Option<usize> {
-    let mut best: Option<(u32, usize)> = None;
-    for (index, device) in devices.iter().enumerate() {
-        let missing = device.missing_requirements(kind);
-        if !missing.is_empty() {
-            info!(
-                "Dispositivo ignorado: {} (falta: {})",
-                device.name,
-                missing.join(", ")
-            );
-            continue;
-        }
-        let score = device.score();
-        if best.is_none_or(|(best_score, _)| score > best_score) {
-            best = Some((score, index));
-        }
-    }
-    best.map(|(_, index)| index)
 }
 
 fn version_text(version: u32) -> String {
@@ -443,8 +420,7 @@ fn query_extended_properties(
 fn query_queue_families(
     instance: &ash::Instance,
     physical_device: vk::PhysicalDevice,
-    surface_loader: &ash::khr::surface::Instance,
-    surface: vk::SurfaceKHR,
+    presentation: Option<(&ash::khr::surface::Instance, vk::SurfaceKHR)>,
 ) -> (Option<u32>, Option<u32>) {
     // SAFETY: `physical_device` foi enumerado por `instance`.
     let families = unsafe { instance.get_physical_device_queue_family_properties(physical_device) };
@@ -452,11 +428,11 @@ fn query_queue_families(
     let mut dedicated_compute_family = None;
     for (family_index, family) in (0u32..).zip(&families) {
         // SAFETY: `surface` e `physical_device` pertencem a mesma instancia e o indice e valido.
-        let can_present = unsafe {
+        let can_present = presentation.is_none_or(|(surface_loader, surface)| unsafe {
             surface_loader
                 .get_physical_device_surface_support(physical_device, family_index, surface)
                 .unwrap_or(false)
-        };
+        });
         let has_graphics = family.queue_flags.contains(vk::QueueFlags::GRAPHICS);
         if has_graphics && can_present && graphics_family.is_none() {
             graphics_family = Some(family_index);
@@ -472,10 +448,13 @@ fn query_queue_families(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn mesh_shader_device(name: &str, device_type: vk::PhysicalDeviceType) -> DeviceCapabilities {
+    pub(crate) fn mesh_shader_device(
+        name: &str,
+        device_type: vk::PhysicalDeviceType,
+    ) -> DeviceCapabilities {
         DeviceCapabilities {
             name: name.to_string(),
             api_version: TARGET_API_VERSION,
@@ -524,7 +503,7 @@ mod tests {
         }
     }
 
-    fn device_without_mesh_shader(name: &str) -> DeviceCapabilities {
+    pub(crate) fn device_without_mesh_shader(name: &str) -> DeviceCapabilities {
         let mut device = mesh_shader_device(name, vk::PhysicalDeviceType::DISCRETE_GPU);
         device
             .extensions
@@ -550,38 +529,11 @@ mod tests {
             device.missing_requirements(GeometryPipelineKind::MeshShader),
             ["VK_EXT_mesh_shader", "meshShader"]
         );
-        let devices = [device];
-        assert_eq!(
-            choose_device(&devices, GeometryPipelineKind::MeshShader),
-            None
+        assert!(
+            device
+                .missing_requirements(GeometryPipelineKind::ComputeExpansion)
+                .is_empty()
         );
-        assert_eq!(
-            choose_device(&devices, GeometryPipelineKind::ComputeExpansion),
-            Some(0)
-        );
-    }
-
-    #[test]
-    fn discrete_device_wins_and_ties_keep_the_first() {
-        let integrated = mesh_shader_device("integrada", vk::PhysicalDeviceType::INTEGRATED_GPU);
-        let first = mesh_shader_device("primeira", vk::PhysicalDeviceType::DISCRETE_GPU);
-        let second = mesh_shader_device("segunda", vk::PhysicalDeviceType::DISCRETE_GPU);
-        let devices = [integrated.clone(), first, second];
-        assert_eq!(
-            choose_device(&devices, GeometryPipelineKind::MeshShader),
-            Some(1)
-        );
-
-        let devices = [device_without_mesh_shader("sem mesh"), integrated];
-        assert_eq!(
-            choose_device(&devices, GeometryPipelineKind::MeshShader),
-            Some(1)
-        );
-        assert_eq!(
-            choose_device(&devices, GeometryPipelineKind::ComputeExpansion),
-            Some(0)
-        );
-        assert_eq!(choose_device(&[], GeometryPipelineKind::MeshShader), None);
     }
 
     #[test]
@@ -630,7 +582,6 @@ mod tests {
                 let missing = device.missing_requirements(kind);
                 assert_eq!(missing.len(), 1, "{expected}: {missing:?}");
                 assert!(missing[0].starts_with(expected), "{expected}: {missing:?}");
-                assert_eq!(choose_device(std::slice::from_ref(&device), kind), None);
             }
         }
     }

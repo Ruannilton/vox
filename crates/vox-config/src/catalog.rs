@@ -114,6 +114,12 @@ const PARTICLE_MODES: &[SettingChoice] = &[
     choice("full", "Completas"),
 ];
 
+const GEOMETRY_PIPELINES: &[SettingChoice] = &[
+    choice("auto", "Automático"),
+    choice("mesh_shader", "Mesh shader"),
+    choice("compute", "Compute"),
+];
+
 const WORLD_FIXED_TIME_CHOICES: &[SettingChoice] = &[
     choice("", "Ciclo ligado"),
     choice("0.25", "Amanhecer (6h)"),
@@ -500,6 +506,13 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         SettingKind::Choice(PARTICLE_MODES),
     ),
     basic(
+        "graphics",
+        "geometry_pipeline",
+        "Pipeline de geometria",
+        SettingGroup::Image,
+        SettingKind::Choice(GEOMETRY_PIPELINES),
+    ),
+    basic(
         "world",
         "day_length_minutes",
         "Duração do dia (minutos)",
@@ -795,6 +808,7 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("graphics", "clouds") => choice_value(cloud_mode_name(features.clouds)),
         ("graphics", "ground_fog") => choice_value(ground_fog_name(features.ground_fog)),
         ("graphics", "particles") => choice_value(particle_mode_name(features.particles)),
+        ("graphics", "geometry_pipeline") => choice_value(configuration.geometry_pipeline.name()),
         ("world", "cloud_height") => SettingValue::Integer(configuration.cloud_height),
         ("world", "cloud_thickness") => SettingValue::Integer(configuration.cloud_thickness),
         ("world", "cloud_coverage") => SettingValue::Integer(configuration.cloud_coverage),
@@ -880,6 +894,7 @@ pub fn preset_values(
 pub fn preset_label(preset: Option<RenderQualityPreset>) -> &'static str {
     match preset {
         Some(RenderQualityPreset::Unlit) => "Sem iluminação",
+        Some(RenderQualityPreset::Light) => "Leve",
         Some(RenderQualityPreset::Low) => "Baixo",
         Some(RenderQualityPreset::Medium) => "Médio",
         Some(RenderQualityPreset::High) => "Alto",

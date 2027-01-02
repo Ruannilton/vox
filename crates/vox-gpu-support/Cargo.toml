@@ -1,0 +1,14 @@
+[package]
+name = "vox-gpu-support"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ash.workspace = true
+tracing.workspace = true
+vox-config.workspace = true
+vox-framegraph.workspace = true
+
+[lints]
+workspace = true

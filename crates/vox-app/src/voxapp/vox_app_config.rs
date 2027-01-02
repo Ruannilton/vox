@@ -23,7 +23,8 @@ pub(crate) struct VoxAppConfig {
     pub telemetry_dir: PathBuf,
     pub tracy_dir: PathBuf,
     pub ui_spirv: Vec<u8>,
-    pub ui_geometry_spirv: Vec<u8>,
+    pub ui_mesh_spirv: Vec<u8>,
+    pub ui_vertex_spirv: Vec<u8>,
     pub events: EventBus,
     pub log_guard: LogGuard,
 }
@@ -64,13 +65,8 @@ impl VoxAppConfig {
         let shader_dir = shader_directory(&ui_spv_path);
 
         let ui_spirv = read_shader_or_exit(&ui_spv_path);
-        let ui_geometry_spirv = read_shader_or_exit(&shader_dir.join(
-            if cli.geometry_pipeline.requires_mesh_shader() {
-                UI_MESH_MODULE
-            } else {
-                UI_VERTEX_MODULE
-            },
-        ));
+        let ui_mesh_spirv = read_shader_or_exit(&shader_dir.join(UI_MESH_MODULE));
+        let ui_vertex_spirv = read_shader_or_exit(&shader_dir.join(UI_VERTEX_MODULE));
 
         let mut events = EventBus::new(
             cli.record_enabled,
@@ -111,7 +107,8 @@ impl VoxAppConfig {
             telemetry_dir: paths.telemetry_directory.clone(),
             tracy_dir: paths.tracy_directory.clone(),
             ui_spirv,
-            ui_geometry_spirv,
+            ui_mesh_spirv,
+            ui_vertex_spirv,
             events,
             log_guard,
         }
@@ -148,7 +145,11 @@ pub(crate) fn run_content_check(cli: &CliOptions) -> i32 {
 }
 
 fn load_config(cli: &CliOptions) -> Result<Config, ConfigError> {
-    Config::load(cli.config_path.as_deref())
+    let mut config = Config::load(cli.config_path.as_deref())?;
+    if let Some(preference) = cli.geometry_pipeline {
+        config.geometry_pipeline = preference;
+    }
+    config.with_mesh_shader_available(true)
 }
 
 fn shader_directory(ui_spv_path: &Path) -> PathBuf {

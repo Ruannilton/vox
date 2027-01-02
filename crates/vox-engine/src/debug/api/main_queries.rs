@@ -28,6 +28,7 @@ pub struct MainView<'a> {
     pub audio: Option<&'a GameAudio>,
     pub snapshot: WorldSnapshotMeta,
     pub engine_version: &'a str,
+    pub geometry_pipeline: &'a str,
     pub uptime: Duration,
     pub frame: u64,
     pub gpu_milliseconds: Option<f64>,
@@ -76,6 +77,7 @@ fn status_reply(view: &MainView<'_>) -> Value {
     let day_phase = world_clock.day_phase(simulation_tick).label();
     json!({
         "version": view.engine_version,
+        "geometry_pipeline": view.geometry_pipeline,
         "uptime_seconds": view.uptime.as_secs_f64(),
         "frame": view.frame,
         "tick": simulation_tick,
@@ -300,6 +302,7 @@ mod tests {
             audio: None,
             snapshot: WorldSnapshotMeta::default(),
             engine_version: "1.2.3",
+            geometry_pipeline: "compute",
             uptime: Duration::from_secs(2),
             frame: 9,
             gpu_milliseconds: Some(f64::NAN),
@@ -326,6 +329,7 @@ mod tests {
     fn status_keeps_json_valid_with_non_finite_values() {
         let reply = ask(&mut EcsWorld::new(), MainQuery::Status).expect("status");
         assert_eq!(reply["version"], "1.2.3");
+        assert_eq!(reply["geometry_pipeline"], "compute");
         assert_eq!(reply["frame"], 9);
         assert_eq!(reply["gpu_milliseconds"], Value::Null);
         assert!(reply["memory"]["ram"]["untracked_frees"].is_u64());

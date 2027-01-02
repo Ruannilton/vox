@@ -8,6 +8,7 @@ use vox_desktop_ui::theme::{
     SPACE_1, SPACE_2, SPACE_3, SPACE_4, STATUS_BAR_HEIGHT, TOP_BAR_HEIGHT, studio_accent,
     studio_bg, studio_border, studio_danger, studio_muted, studio_ok, studio_surface, studio_text,
 };
+use vox_gpu_support::{GeometrySupport, query_geometry_support};
 use vox_launcher_core::{
     GameSession, LauncherPaths, LauncherPreferences, ModLibrary, ProfileModRow, ProfileProblem,
     ProfileStore, WorldStore,
@@ -96,6 +97,7 @@ pub(crate) struct LauncherApp {
     pub(crate) name_input: Entity<InputState>,
     pub(crate) drag_mode: DragMode,
     pub(crate) video_memory: Option<u64>,
+    pub(crate) geometry_support: Option<GeometrySupport>,
     status: Option<StatusMessage>,
     pub(crate) focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -180,12 +182,29 @@ impl LauncherApp {
             name_input,
             drag_mode: DragMode::None,
             video_memory: crate::video_memory::dedicated_video_memory(),
+            geometry_support: None,
             status: None,
             focus_handle,
             _subscriptions: subscriptions,
         };
         app.reload(window, cx);
+        app.query_geometry_support(window, cx);
         app
+    }
+
+    fn query_geometry_support(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let task = cx
+            .background_executor()
+            .spawn(async move { query_geometry_support() });
+        cx.spawn_in(window, async move |this, cx| {
+            let support = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.geometry_support = support;
+                this.load_profile_settings(window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {

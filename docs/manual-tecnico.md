@@ -825,6 +825,18 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 
 ---
 
+## Pipeline de geometria (`compute-geometry-pipeline`)
+
+- **Opção**: `[graphics] geometry_pipeline = auto | mesh_shader | compute`, no launcher em Imagem. Vale na próxima abertura do jogo.
+- **`auto`**: mesh shader quando a placa oferece; senão, compute. Uma escolha que a placa não atende abre no outro modo, com aviso no log.
+- **Testes**: `--geometry-pipeline <valor>` sobrescreve a opção só naquela execução; em capturas, `vox perf -GeometryPipeline <valor>`.
+- **Modo em uso**: log de abertura e campo `geometry_pipeline` de `/api/status`.
+- **Launcher**: consulta a placa em segundo plano e desabilita o que ela não oferece, com o requisito que falta.
+- **Custo**: o modo compute reserva 32 MiB a mais de VRAM; a diferença de tempo fica dentro da variação entre capturas.
+- **Medição (Tracy)**: passes `Expand*` (montagem) e `Draw*` (desenho); resumo em `geometry` do `metrics.json`.
+
+---
+
 ## Atmosfera por bioma, nuvens, neblina e partículas (`biome-tint`, `sky-clouds`, `ground-fog`, `ambient-particles`)
 
 - **Bioma** (`biomes/<nome>.json`, campo `atmosphere`): `grass`, `foliage`, `water` e `sky` são multiplicadores RGB de `0` a `2` (`1` = sem mudança). `fog` tem `color`, `density`, `base` (altura do topo da camada densa) e `height` (queda acima dela).

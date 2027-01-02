@@ -392,7 +392,7 @@ mod tests {
     fn resource_estimate_matches_the_measured_presets() {
         let base = Config::parse_from_str("[streaming]\nshadow_distance=6\n", "medicao")
             .expect("base valida");
-        let measured = [0.9f32, 1.6, 2.8, 5.8, 7.7, 12.2];
+        let measured = [0.9f32, 1.16, 1.6, 2.8, 5.8, 7.7, 12.2];
         for (preset, expected) in quality_presets().iter().zip(measured) {
             let configuration =
                 apply_values(&base, &preset_values(&base, *preset)).expect("preset valido");

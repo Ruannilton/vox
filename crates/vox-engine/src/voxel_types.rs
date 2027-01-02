@@ -76,8 +76,7 @@ pub use vox_vpack::{
     BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT, BlockBehaviorDefinition,
 };
 
-pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 53;
-pub const PUSH_CONSTANTS_SIZE: u32 = 104;
+pub use vox_gpu_support::{DESCRIPTOR_SET_BINDING_COUNT, PUSH_CONSTANTS_SIZE};
 
 pub const FRAME_PUSH_DESCRIPTOR_BINDING_COUNT: usize = 18;
 pub const FRAME_PUSH_BINDING_DEPTH: u32 = 0;
@@ -907,7 +906,17 @@ pub fn validate_template(vertices: &[[f32; 3]], packed_triangles: &[u32]) -> boo
 mod tests {
     use std::mem::{offset_of, size_of};
 
+    use vox_config::GEOMETRY_LIST_BYTES;
+
     use super::*;
+
+    #[test]
+    fn geometry_list_budget_matches_the_terrain_faces() {
+        assert_eq!(
+            GEOMETRY_LIST_BYTES,
+            (TERRAIN_FACE_CAPACITY * size_of::<[u32; 2]>()) as u64
+        );
+    }
 
     #[test]
     fn test_gpu_struct_abi_layouts() {

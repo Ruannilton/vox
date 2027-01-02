@@ -5,10 +5,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 ## Estado
 
 - **Responsável**: Claude
-- **Branch**: `claude/project-thread-dvhl91` (Fase 3)
+- **Branch**: `claude/project-thread-dvhl91` (Fase 4)
 - **Atualizado em**: 2027-01-02
-- **Próximo passo**: Fase 4 (`GEO-14`), em thread e branch novas
+- **Próximo passo**: conferir a Fase 4 no PC: opção do launcher no Windows, 0 VUIDs em `auto`, `mesh_shader` e `compute`, e captura da predefinição `Leve`
 - **Bloqueios e achados**:
+  - Fase 4: a preferência nunca troca a placa escolhida, só o pipeline dentro dela. A leitura das capacidades saiu da engine para o crate `vox-gpu-support`, para o launcher fazer a mesma conta.
+  - Predefinição `Leve`: igual à `Baixo`, sem nuvens e partículas, resolução interna 75%, sombras em 4 chunks e visão limitada a 8. Não é adotada sozinha em perfis antigos. O custo previsto é estimado, falta medir.
   - Flag de teste `--geometry-pipeline mesh_shader|compute` no lugar de `--compute-terrain`; só o índice fixo ficou (empate em `GEO-08`). O modo compute cria o dispositivo sem a extensão nem o recurso de mesh shader.
   - Água com registros compactos em vez de vértices prontos: 16 bytes por face de água em movimento (alturas em 16 bits), 16 por quad de água parada e 4 por quad de queda. O vertex shader reconstrói o resto.
   - Terreno distante, modelos e mobs usam 4 bytes por registro. Somadas as listas vivas ao mesmo tempo, o simulador prevê 44 MiB com o reaproveitamento de memória do frame graph.

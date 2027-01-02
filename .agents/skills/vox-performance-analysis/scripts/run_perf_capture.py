@@ -244,6 +244,7 @@ def normalize_cli_arguments(raw_arguments: list[str]) -> list[str]:
         "-shaderdebug": "--shader-debug",
         "-journal": "--journal",
         "-timeoutseconds": "--timeout-seconds",
+        "-geometrypipeline": "--geometry-pipeline",
     }
     normalized = []
     for argument in raw_arguments:
@@ -265,6 +266,7 @@ def parse_arguments(raw_arguments: list[str]) -> argparse.Namespace:
     parser.add_argument("--kill-existing", action="store_true")
     parser.add_argument("--shader-debug", action="store_true")
     parser.add_argument("--journal", action="store_true")
+    parser.add_argument("--geometry-pipeline", choices=("auto", "mesh_shader", "compute"), default="")
     parser.add_argument("--timeout-seconds", type=int, default=90)
     return parser.parse_args(normalize_cli_arguments(raw_arguments))
 
@@ -385,6 +387,8 @@ def main(raw_arguments: list[str]) -> int:
             application_arguments.append("--validation")
         if options.journal:
             application_arguments.append("--journal")
+        if options.geometry_pipeline:
+            application_arguments += ["--geometry-pipeline", options.geometry_pipeline]
 
         print(
             f"[PERF] Executando {vox_tracy_executable.name} ({options.build_profile}) com --config {resolved_config_path} --replay {resolved_replay_path}...",
