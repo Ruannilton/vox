@@ -3,6 +3,8 @@ import lib.wind;
 import lib.geometry_vertices;
 import lib.geometry_list;
 
+[[vk::binding(32, 0)]] StructuredBuffer<HeavyWorkItem> readable_heavy_queue_items;
+
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 [[vk::constant_id(2)]] const uint MESH_PASS_TRANSLUCENT = 0u;
 
@@ -401,7 +403,7 @@ void finalize_heavy_triangles() {
 [shader("vertex")]
 MeshVertex heavy_triangle_vertex(uint vertex_index : SV_VulkanVertexID) {
     uint record = heavy_triangles().records()[vertex_index / 3u];
-    HeavyWorkItem item = heavy_queue_items[heavy_items_base() + (record & HEAVY_TRIANGLE_ITEM_MASK)];
+    HeavyWorkItem item = readable_heavy_queue_items[heavy_items_base() + (record & HEAVY_TRIANGLE_ITEM_MASK)];
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + (item.chunk_voxel & 0xFFFFu)];
     TemplateMeshlet meshlet = template_meshlets[item.meshlet];
     uint3 corners = unpack_triangle_indices(template_triangles[meshlet.triangle_offset + (record >> HEAVY_TRIANGLE_SHIFT)]);

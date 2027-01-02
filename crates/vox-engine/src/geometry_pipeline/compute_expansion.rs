@@ -63,7 +63,6 @@ struct ExpansionProgram {
 
 #[derive(Clone, Copy)]
 struct ShapeProgram {
-    module: &'static str,
     vertex: &'static CStr,
     vertices_per_group: u32,
 }
@@ -229,27 +228,29 @@ impl GeometryPipeline for ComputeExpansionGeometry {
         shader_directory: &Path,
         description: &GeometryPipelineDescription,
     ) -> ash::prelude::VkResult<vk::Pipeline> {
-        let program = geometry_program(description.family);
-        let (module_name, vertex) = match &program {
-            GeometryProgram::Expansion(expansion) => (expansion.module, expansion.vertex),
-            GeometryProgram::Shape(shape) => (shape.module, shape.vertex),
+        let vertex = match geometry_program(description.family) {
+            GeometryProgram::Expansion(expansion) => {
+                let module =
+                    load_shader_module(&gpu.device, &shader_directory.join(expansion.module))?;
+                let registered = self.register_expansion(gpu, module, &expansion, description);
+                // SAFETY: a criação dos pipelines já terminou e nada mais usa `module`.
+                unsafe { gpu.device.destroy_shader_module(module, None) };
+                registered?;
+                expansion.vertex
+            }
+            GeometryProgram::Shape(shape) => shape.vertex,
             GeometryProgram::NeverDrawn => return Ok(vk::Pipeline::null()),
         };
-        let module = load_shader_module(&gpu.device, &shader_directory.join(module_name))?;
-        let registered = match &program {
-            GeometryProgram::Expansion(expansion) => {
-                self.register_expansion(gpu, module, expansion, description)
-            }
-            _ => Ok(()),
-        };
-        let pipeline = registered.and_then(|()| {
-            let stage = vk::PipelineShaderStageCreateInfo::default()
-                .stage(self.kind().geometry_shader_stage())
-                .module(module)
-                .name(vertex);
-            create_geometry_pipeline(gpu, description, stage)
-        });
-        // SAFETY: a criação dos pipelines já terminou e nada mais usa `module`.
+        let module = load_shader_module(
+            &gpu.device,
+            &shader_directory.join(vertex_module_name(vertex)),
+        )?;
+        let stage = vk::PipelineShaderStageCreateInfo::default()
+            .stage(self.kind().geometry_shader_stage())
+            .module(module)
+            .name(vertex);
+        let pipeline = create_geometry_pipeline(gpu, description, stage);
+        // SAFETY: a criação do pipeline já terminou e nada mais usa `module`.
         unsafe { gpu.device.destroy_shader_module(module, None) };
         pipeline
     }
@@ -476,27 +477,27 @@ fn geometry_program(family: GeometryFamily) -> GeometryProgram {
             layout: AssemblyLayout::World,
         }),
         GeometryFamily::MobProxies => GeometryProgram::Shape(ShapeProgram {
-            module: "mob_proxy.spv",
             vertex: c"mob_proxy_shape_vertex",
             vertices_per_group: MOB_PROXY_VERTICES,
         }),
         GeometryFamily::Subvoxels => GeometryProgram::Shape(ShapeProgram {
-            module: "subvoxel.spv",
             vertex: c"subvoxel_shape_vertex",
             vertices_per_group: 0,
         }),
         GeometryFamily::FluidDroplets => GeometryProgram::Shape(ShapeProgram {
-            module: "fluid_particles.spv",
             vertex: c"fluid_droplet_vertex",
             vertices_per_group: 0,
         }),
         GeometryFamily::Particles => GeometryProgram::Shape(ShapeProgram {
-            module: "particles.spv",
             vertex: c"particle_shape_vertex",
             vertices_per_group: 0,
         }),
         GeometryFamily::DistantFluid => GeometryProgram::NeverDrawn,
     }
+}
+
+fn vertex_module_name(entry_point: &CStr) -> String {
+    format!("{}.vertex.spv", entry_point.to_string_lossy())
 }
 
 fn list_queue((family, variant): ExpansionKey) -> Option<DrawQueue> {
@@ -708,33 +709,34 @@ mod tests {
     fn every_family_finds_its_entries_in_modules_without_mesh_shader() {
         let shader_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin");
         for family in GeometryFamily::ALL {
-            let (module, entries) = match geometry_program(family) {
+            let (mut modules, vertex) = match geometry_program(family) {
                 GeometryProgram::Expansion(program) => (
-                    program.module,
-                    vec![
-                        program.prepare,
-                        program.expand,
-                        program.finalize,
-                        program.vertex,
-                    ],
+                    vec![(
+                        program.module.to_string(),
+                        vec![program.prepare, program.expand, program.finalize],
+                    )],
+                    program.vertex,
                 ),
-                GeometryProgram::Shape(program) => (program.module, vec![program.vertex]),
+                GeometryProgram::Shape(program) => (Vec::new(), program.vertex),
                 GeometryProgram::NeverDrawn => {
                     assert_eq!(family, GeometryFamily::DistantFluid);
                     continue;
                 }
             };
-            let path = shader_directory.join(module);
-            let bytes = std::fs::read(&path)
-                .unwrap_or_else(|error| panic!("{} deve existir: {error}", path.display()));
-            let summary = reflect_spirv(&bytes).expect("reflexao do modulo");
-            assert!(!summary.requires_mesh_shader, "{family:?}");
-            for entry in entries {
-                let name = entry.to_string_lossy();
-                assert!(
-                    summary.entry_point_names.iter().any(|found| *found == name),
-                    "{family:?} sem {name}"
-                );
+            modules.push((vertex_module_name(vertex), vec![vertex]));
+            for (module, entries) in modules {
+                let path = shader_directory.join(module);
+                let bytes = std::fs::read(&path)
+                    .unwrap_or_else(|error| panic!("{} deve existir: {error}", path.display()));
+                let summary = reflect_spirv(&bytes).expect("reflexao do modulo");
+                assert!(!summary.requires_mesh_shader, "{family:?}");
+                for entry in entries {
+                    let name = entry.to_string_lossy();
+                    assert!(
+                        summary.entry_point_names.iter().any(|found| *found == name),
+                        "{family:?} sem {name}"
+                    );
+                }
             }
         }
     }

@@ -2,6 +2,8 @@ import common;
 import lib.geometry_vertices;
 import lib.geometry_list;
 
+[[vk::binding(36, 0)]] StructuredBuffer<uint16_t> readable_coarse_material_pool;
+
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 
 groupshared uint shared_stamp_added_count;
@@ -520,7 +522,7 @@ MeshVertex coarse_face_vertex(uint vertex_index : SV_VulkanVertexID) {
 
     int3 cell = coarse_plane_cell(plane, cell_index);
     uint linear = uint(cell.x) | (uint(cell.z) << 3u) | (uint(cell.y) << 6u);
-    uint material = uint(coarse_material_pool[chunk.storage_slot_index * COARSE_CELL_COUNT + linear]);
+    uint material = uint(readable_coarse_material_pool[chunk.storage_slot_index * COARSE_CELL_COUNT + linear]);
     uint quad_corner = vertex_index & 3u;
     return coarse_plane_vertex(
         chunk, plane, cell_index, (record & COARSE_FACE_MERGED_BIT) != 0u,

@@ -209,7 +209,7 @@ impl EngineState {
             event_loop,
             &vox_app.config,
             &vox_app.ui_spirv,
-            &vox_app.ui_mesh_spirv,
+            &vox_app.ui_geometry_spirv,
             voxel_gpu.albedo_palette.view,
         )?;
         match ui_system.load_ui_bundle(&voxel_assets.ui_bundle) {
@@ -615,7 +615,7 @@ impl EngineState {
         event_loop: &ActiveEventLoop,
         config: &Config,
         ui_spirv: &[u8],
-        ui_mesh_spirv: &[u8],
+        ui_geometry_spirv: &[u8],
         icon_array_view: vk::ImageView,
     ) -> Result<UiSystem, EngineInitError> {
         let ui_system = {
@@ -628,10 +628,10 @@ impl EngineState {
                 geometry: match gpu.mesh_shader_loader.as_ref() {
                     Some(loader) => UiGeometry::MeshShader {
                         loader: loader.clone(),
-                        spirv: ui_mesh_spirv.to_vec(),
+                        spirv: ui_geometry_spirv.to_vec(),
                     },
                     None => UiGeometry::VertexShader {
-                        spirv: ui_spirv.to_vec(),
+                        spirv: ui_geometry_spirv.to_vec(),
                     },
                 },
                 queue: *gpu.queues.graphics.queue.lock(),

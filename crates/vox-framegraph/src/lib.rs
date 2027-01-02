@@ -579,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn only_mesh_modules_require_the_mesh_shader_capability() {
+    fn modules_only_require_the_features_of_their_pipeline() {
         let shader_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin");
         let mut mesh_module_count = 0;
         for entry in std::fs::read_dir(&shader_directory).expect("bin/ deve existir") {
@@ -593,6 +593,11 @@ mod tests {
                 reflect_spirv(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
             let is_mesh_module = name.ends_with(".mesh.spv");
             assert_eq!(summary.requires_mesh_shader, is_mesh_module, "{name}");
+            assert!(
+                summary.writable_vertex_buffers.is_empty(),
+                "{name}: {:?}",
+                summary.writable_vertex_buffers
+            );
             mesh_module_count += usize::from(is_mesh_module);
         }
         assert!(mesh_module_count > 0);
