@@ -13,6 +13,7 @@ use vox_framegraph::{
 
 use crate::atmosphere::AtmosphereFrame;
 use crate::config::{Config, GiQuality};
+use crate::geometry_pipeline::{GeometryDraw, GeometryFamily, GeometrySources};
 use crate::voxel_engine::WorldSnapshotMeta;
 use crate::voxel_entity_light::VoxelEntityLight;
 use crate::voxel_gpu::VoxelGpu;
@@ -116,7 +117,6 @@ pub const TELEMETRY_TAG_SUN_SHADOW_TRACE: u32 = 58;
 
 const CLOUD_LAYER_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 const CLOUD_GROUP_SIZE: u32 = 8;
-const PARTICLE_DRAW_STRIDE: u32 = 12;
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
 const ENTITY_LIGHT_COLLECT_GRID_Z: u32 = 19;
@@ -541,6 +541,9 @@ where
 
     input.frame_graph.reset_for_frame(false);
     let graph = &mut *input.frame_graph;
+    let geometry = input.gpu.geometry.as_ref();
+    graph.set_geometry_pipeline(geometry.kind());
+    let draw_shader_stages = geometry.kind().draw_shader_stages();
     let mut occupancy_pool = graph.import_buffer(
         "occupancy_pool",
         input.voxel_gpu.occupancy_pool.handle,
@@ -1487,6 +1490,35 @@ where
                 float32: [0.0, 0.0, 0.0, 0.0],
             },
         };
+        let mut first_phase_geometry = Vec::with_capacity(3);
+        if visible_count > 0 {
+            first_phase_geometry.push(geometry.declare_assembly(
+                graph,
+                GeometryFamily::Terrain,
+                GeometrySources {
+                    storage: vec![work_queue],
+                    indirect: vec![work_queue],
+                },
+            ));
+            first_phase_geometry.push(geometry.declare_assembly(
+                graph,
+                GeometryFamily::HeavyMeshlets,
+                GeometrySources {
+                    storage: vec![heavy_queue_state, heavy_queue_items],
+                    indirect: vec![heavy_queue_state],
+                },
+            ));
+        }
+        if coarse_visible_count > 0 {
+            first_phase_geometry.push(geometry.declare_assembly(
+                graph,
+                GeometryFamily::DistantTerrain,
+                GeometrySources {
+                    storage: vec![coarse_work_queue],
+                    indirect: vec![coarse_work_queue],
+                },
+            ));
+        }
         let draw_mesh_p1 = graph.add_graphics_pass(
             "draw_mesh_p1",
             extent,
@@ -1553,43 +1585,15 @@ where
             },
             false,
         );
-        let _ = graph.read(draw_mesh_p1, occupancy_pool, ResourceUsage::MeshShaderRead);
+        let _ = graph.read(draw_mesh_p1, occupancy_pool, ResourceUsage::GeometryRead);
         let _ = graph.read(
             draw_mesh_p1,
             material_plane_pool,
-            ResourceUsage::MeshShaderRead,
+            ResourceUsage::GeometryRead,
         );
-        let _ = graph.read(draw_mesh_p1, chunk_headers, ResourceUsage::MeshShaderRead);
-        if visible_count > 0 {
-            let _ = graph.read(draw_mesh_p1, work_queue, ResourceUsage::IndirectRead);
-            let _ = graph.read(draw_mesh_p1, work_queue, ResourceUsage::MeshShaderRead);
-            let _ = graph.read(
-                draw_mesh_p1,
-                heavy_queue_state,
-                ResourceUsage::IndirectRead,
-            );
-            let _ = graph.read(
-                draw_mesh_p1,
-                heavy_queue_state,
-                ResourceUsage::MeshShaderRead,
-            );
-            let _ = graph.read(
-                draw_mesh_p1,
-                heavy_queue_items,
-                ResourceUsage::MeshShaderRead,
-            );
-        }
-        if coarse_visible_count > 0 {
-            let _ = graph.read(
-                draw_mesh_p1,
-                coarse_work_queue,
-                ResourceUsage::IndirectRead,
-            );
-            let _ = graph.read(
-                draw_mesh_p1,
-                coarse_work_queue,
-                ResourceUsage::MeshShaderRead,
-            );
+        let _ = graph.read(draw_mesh_p1, chunk_headers, ResourceUsage::GeometryRead);
+        for sources in &first_phase_geometry {
+            sources.read_by(graph, draw_mesh_p1);
         }
 
         if occlusion_hiz {
@@ -1979,6 +1983,35 @@ where
                 );
             }
 
+            let mut second_phase_geometry = Vec::with_capacity(3);
+            if visible_count > 0 {
+                second_phase_geometry.push(geometry.declare_assembly(
+                    graph,
+                    GeometryFamily::Terrain,
+                    GeometrySources {
+                        storage: vec![work_queue, rejected_full_bricks],
+                        indirect: vec![work_queue],
+                    },
+                ));
+                second_phase_geometry.push(geometry.declare_assembly(
+                    graph,
+                    GeometryFamily::HeavyMeshlets,
+                    GeometrySources {
+                        storage: vec![heavy_queue_state, heavy_queue_items, rejected_heavy_items],
+                        indirect: vec![heavy_queue_state],
+                    },
+                ));
+            }
+            if coarse_visible_count > 0 {
+                second_phase_geometry.push(geometry.declare_assembly(
+                    graph,
+                    GeometryFamily::DistantTerrain,
+                    GeometrySources {
+                        storage: vec![coarse_work_queue, rejected_coarse_regions],
+                        indirect: vec![coarse_work_queue],
+                    },
+                ));
+            }
             let draw_mesh_p2 = graph.add_graphics_pass(
                 "draw_mesh_p2",
                 extent,
@@ -2038,63 +2071,20 @@ where
             let _ = graph.read(
                 draw_mesh_p2,
                 occupancy_pool,
-                ResourceUsage::MeshShaderRead,
+                ResourceUsage::GeometryRead,
             );
             let _ = graph.read(
                 draw_mesh_p2,
                 material_plane_pool,
-                ResourceUsage::MeshShaderRead,
+                ResourceUsage::GeometryRead,
             );
             let _ = graph.read(
                 draw_mesh_p2,
                 chunk_headers,
-                ResourceUsage::MeshShaderRead,
+                ResourceUsage::GeometryRead,
             );
-            if visible_count > 0 {
-                let _ = graph.read(draw_mesh_p2, work_queue, ResourceUsage::IndirectRead);
-                let _ = graph.read(draw_mesh_p2, work_queue, ResourceUsage::MeshShaderRead);
-                let _ = graph.read(
-                    draw_mesh_p2,
-                    heavy_queue_state,
-                    ResourceUsage::IndirectRead,
-                );
-                let _ = graph.read(
-                    draw_mesh_p2,
-                    heavy_queue_state,
-                    ResourceUsage::MeshShaderRead,
-                );
-                let _ = graph.read(
-                    draw_mesh_p2,
-                    heavy_queue_items,
-                    ResourceUsage::MeshShaderRead,
-                );
-                let _ = graph.read(
-                    draw_mesh_p2,
-                    rejected_full_bricks,
-                    ResourceUsage::MeshShaderRead,
-                );
-                let _ = graph.read(
-                    draw_mesh_p2,
-                    rejected_heavy_items,
-                    ResourceUsage::MeshShaderRead,
-                );
-            }
-            if coarse_visible_count > 0 {
-                let _ = graph.read(
-                    draw_mesh_p2,
-                    coarse_work_queue,
-                    ResourceUsage::IndirectRead,
-                );
-                let _ = graph.read(
-                    draw_mesh_p2,
-                    coarse_work_queue,
-                    ResourceUsage::MeshShaderRead,
-                );
-                let _ = graph.read(
-                    draw_mesh_p2,
-                    rejected_coarse_regions,
-                    ResourceUsage::MeshShaderRead,
-                );
+            for sources in &second_phase_geometry {
+                sources.read_by(graph, draw_mesh_p2);
             }
 
             let hiz_build_p2 = graph.add_pass(
@@ -2318,8 +2308,7 @@ where
                                 cmd,
                                 voxel_gpu.mob_pipeline_layout,
                                 vk::ShaderStageFlags::COMPUTE
-                                    | vk::ShaderStageFlags::MESH_EXT
-                                    | vk::ShaderStageFlags::FRAGMENT,
+                                    | draw_shader_stages,
                                 0,
                                 bytemuck::bytes_of(&mob_push),
                             );
@@ -2337,6 +2326,14 @@ where
                     ResourceUsage::ComputeReadWrite,
                 );
 
+                let mob_geometry = geometry.declare_assembly(
+                    graph,
+                    GeometryFamily::MobMeshlets,
+                    GeometrySources {
+                        storage: vec![mob_visible_buf],
+                        indirect: vec![mob_indirect_buf],
+                    },
+                );
                 let draw_mobs = graph.add_graphics_pass(
                     "draw_mobs",
                     extent,
@@ -2363,25 +2360,24 @@ where
                                 cmd,
                                 voxel_gpu.mob_pipeline_layout,
                                 vk::ShaderStageFlags::COMPUTE
-                                    | vk::ShaderStageFlags::MESH_EXT
-                                    | vk::ShaderStageFlags::FRAGMENT,
+                                    | gpu.geometry.kind().draw_shader_stages(),
                                 0,
                                 bytemuck::bytes_of(&mob_push),
                             );
-                            gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+                            gpu.geometry.record_draw(
                                 cmd,
-                                voxel_gpu.mob_indirect_draw.handle,
-                                indirect_offset,
-                                1,
-                                16,
+                                GeometryFamily::MobMeshlets,
+                                GeometryDraw::Indirect {
+                                    buffer: voxel_gpu.mob_indirect_draw.handle,
+                                    offset: indirect_offset,
+                                },
                             );
                         }
                     })),
                     false,
                     TELEMETRY_TAG_MOB_DRAW,
                 );
-                let _ = graph.read(draw_mobs, mob_visible_buf, ResourceUsage::MeshShaderRead);
-                let _ = graph.read(draw_mobs, mob_indirect_buf, ResourceUsage::IndirectRead);
+                mob_geometry.read_by(graph, draw_mobs);
                 guide_normal_block = graph.attach_color(
                     draw_mobs,
                     guide_normal_block,
@@ -2468,12 +2464,15 @@ where
                             device.cmd_push_constants(
                                 cmd,
                                 voxel_gpu.mob_proxy_pipeline_layout,
-                                vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+                                gpu.geometry.kind().draw_shader_stages(),
                                 0,
                                 bytemuck::bytes_of(&mob_push),
                             );
-                            gpu.mesh_shader_loader
-                                .cmd_draw_mesh_tasks(cmd, mob_proxy_count, 1, 1);
+                            gpu.geometry.record_draw(
+                                cmd,
+                                GeometryFamily::MobProxies,
+                                GeometryDraw::Groups(mob_proxy_count),
+                            );
                         }
                     })),
                     false,
@@ -2772,6 +2771,14 @@ where
             );
             let _ = graph.write(subvoxel_hash_build, subvoxel_hash_buf, ResourceUsage::ComputeWrite);
 
+            let subvoxel_geometry = geometry.declare_assembly(
+                graph,
+                GeometryFamily::Subvoxels,
+                GeometrySources {
+                    storage: vec![subvoxel_indirect_buf, subvoxel_outside_buf, subvoxel_inside_buf],
+                    indirect: vec![subvoxel_indirect_buf],
+                },
+            );
             let draw_subvoxels_opaque = graph.add_graphics_pass(
                 "draw_subvoxels_opaque",
                 extent,
@@ -2800,7 +2807,7 @@ where
                         device.cmd_push_constants(
                             cmd,
                             gpu.graphics_pipeline_layout,
-                            vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+                            gpu.geometry.kind().draw_shader_stages(),
                             0,
                             bytemuck::bytes_of(&push_constants),
                         );
@@ -2829,34 +2836,33 @@ where
                             vk::PipelineBindPoint::GRAPHICS,
                             voxel_gpu.subvoxel_opaque_outside_pipeline,
                         );
-                        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+                        gpu.geometry.record_draw(
                             cmd,
-                            voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
-                            0,
-                            1,
-                            12,
+                            GeometryFamily::Subvoxels,
+                            GeometryDraw::Indirect {
+                                buffer: voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
+                                offset: 0,
+                            },
                         );
                         device.cmd_bind_pipeline(
                             cmd,
                             vk::PipelineBindPoint::GRAPHICS,
                             voxel_gpu.subvoxel_opaque_inside_pipeline,
                         );
-                        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+                        gpu.geometry.record_draw(
                             cmd,
-                            voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
-                            12,
-                            1,
-                            12,
+                            GeometryFamily::Subvoxels,
+                            GeometryDraw::Indirect {
+                                buffer: voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
+                                offset: 12,
+                            },
                         );
                     }
                 })),
                 false,
                 TELEMETRY_TAG_SUBVOXEL_DRAW_OPAQUE,
             );
-            let _ = graph.read(draw_subvoxels_opaque, subvoxel_indirect_buf, ResourceUsage::IndirectRead);
-            let _ = graph.read(draw_subvoxels_opaque, subvoxel_indirect_buf, ResourceUsage::MeshShaderRead);
-            let _ = graph.read(draw_subvoxels_opaque, subvoxel_outside_buf, ResourceUsage::MeshShaderRead);
-            let _ = graph.read(draw_subvoxels_opaque, subvoxel_inside_buf, ResourceUsage::MeshShaderRead);
+            subvoxel_geometry.read_by(graph, draw_subvoxels_opaque);
             guide_normal_block = graph.attach_color(
                 draw_subvoxels_opaque,
                 guide_normal_block,
@@ -4556,6 +4562,25 @@ where
             }
         }
 
+        let mut translucent_geometry = Vec::with_capacity(2);
+        if visible_count > 0 {
+            translucent_geometry.push(geometry.declare_assembly(
+                graph,
+                GeometryFamily::Terrain,
+                GeometrySources {
+                    storage: vec![work_queue],
+                    indirect: vec![work_queue],
+                },
+            ));
+            translucent_geometry.push(geometry.declare_assembly(
+                graph,
+                GeometryFamily::HeavyMeshlets,
+                GeometrySources {
+                    storage: vec![heavy_queue_state, heavy_queue_items],
+                    indirect: vec![heavy_queue_state],
+                },
+            ));
+        }
         let draw_translucent = graph.add_graphics_pass(
             "draw_translucent",
             extent,
@@ -4614,7 +4639,7 @@ where
         let _ = graph.read(
             draw_translucent,
             occupancy_pool,
-            ResourceUsage::MeshShaderRead,
+            ResourceUsage::GeometryRead,
         );
         let _ = graph.read(
             draw_translucent,
@@ -4624,7 +4649,7 @@ where
         let _ = graph.read(
             draw_translucent,
             material_plane_pool,
-            ResourceUsage::MeshShaderRead,
+            ResourceUsage::GeometryRead,
         );
         let _ = graph.read(
             draw_translucent,
@@ -4634,31 +4659,15 @@ where
         let _ = graph.read(
             draw_translucent,
             chunk_headers,
-            ResourceUsage::MeshShaderRead,
+            ResourceUsage::GeometryRead,
         );
         let _ = graph.read(
             draw_translucent,
             chunk_headers,
             ResourceUsage::FragmentRead,
         );
-        if visible_count > 0 {
-            let _ = graph.read(draw_translucent, work_queue, ResourceUsage::IndirectRead);
-            let _ = graph.read(draw_translucent, work_queue, ResourceUsage::MeshShaderRead);
-            let _ = graph.read(
-                draw_translucent,
-                heavy_queue_state,
-                ResourceUsage::IndirectRead,
-            );
-            let _ = graph.read(
-                draw_translucent,
-                heavy_queue_state,
-                ResourceUsage::MeshShaderRead,
-            );
-            let _ = graph.read(
-                draw_translucent,
-                heavy_queue_items,
-                ResourceUsage::MeshShaderRead,
-            );
+        for sources in &translucent_geometry {
+            sources.read_by(graph, draw_translucent);
         }
         if direct_grid_active
             && let (
@@ -4697,6 +4706,14 @@ where
             (subvoxel_indirect_buf_opt, subvoxel_translucent_buf_opt)
         {
             let depth_for_subvoxel = depth_buffer;
+            let subvoxel_geometry = geometry.declare_assembly(
+                graph,
+                GeometryFamily::Subvoxels,
+                GeometrySources {
+                    storage: vec![subvoxel_indirect_buf, subvoxel_translucent_buf],
+                    indirect: vec![subvoxel_indirect_buf],
+                },
+            );
             let draw_subvoxels_translucent = graph.add_graphics_pass(
                 "draw_subvoxels_translucent",
                 extent,
@@ -4726,7 +4743,7 @@ where
                         device.cmd_push_constants(
                             cmd,
                             gpu.graphics_pipeline_layout,
-                            vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+                            gpu.geometry.kind().draw_shader_stages(),
                             0,
                             bytemuck::bytes_of(&push_constants),
                         );
@@ -4764,12 +4781,13 @@ where
                             vk::PipelineBindPoint::GRAPHICS,
                             voxel_gpu.subvoxel_translucent_pipeline,
                         );
-                        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+                        gpu.geometry.record_draw(
                             cmd,
-                            voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
-                            24,
-                            1,
-                            12,
+                            GeometryFamily::Subvoxels,
+                            GeometryDraw::Indirect {
+                                buffer: voxel_gpu.subvoxel_gpu.indirect_cmds.handle,
+                                offset: 24,
+                            },
                         );
                     }
                 })),
@@ -4797,21 +4815,7 @@ where
                 depth_for_subvoxel,
                 ResourceUsage::FragmentRead,
             );
-            let _ = graph.read(
-                draw_subvoxels_translucent,
-                subvoxel_indirect_buf,
-                ResourceUsage::IndirectRead,
-            );
-            let _ = graph.read(
-                draw_subvoxels_translucent,
-                subvoxel_indirect_buf,
-                ResourceUsage::MeshShaderRead,
-            );
-            let _ = graph.read(
-                draw_subvoxels_translucent,
-                subvoxel_translucent_buf,
-                ResourceUsage::MeshShaderRead,
-            );
+            subvoxel_geometry.read_by(graph, draw_subvoxels_translucent);
         }
 
         if let Some(fluid_gpu) = fluid_voxel_gpu.fluid_gpu.as_ref()
@@ -4825,6 +4829,24 @@ where
                 vk::PipelineStageFlags2::ALL_COMMANDS,
             );
             let fluid_depth_handle = depth_buffer;
+            let surface_geometry = fluid_wq_resource.map(|fluid_queue| {
+                geometry.declare_assembly(
+                    graph,
+                    GeometryFamily::FluidSurface,
+                    GeometrySources {
+                        storage: vec![fluid_queue],
+                        indirect: vec![fluid_queue],
+                    },
+                )
+            });
+            let droplet_geometry = geometry.declare_assembly(
+                graph,
+                GeometryFamily::FluidDroplets,
+                GeometrySources {
+                    storage: Vec::new(),
+                    indirect: vec![micro_state],
+                },
+            );
             let draw_fluid = graph.add_graphics_pass(
                 "draw_fluid",
                 extent,
@@ -4875,13 +4897,12 @@ where
                 vk::ClearValue::default(),
                 true,
             );
-            if let Some(wq) = fluid_wq_resource {
-                let _ = graph.read(draw_fluid, wq, ResourceUsage::IndirectRead);
-                let _ = graph.read(draw_fluid, wq, ResourceUsage::MeshShaderRead);
+            if let Some(sources) = &surface_geometry {
+                sources.read_by(graph, draw_fluid);
             }
-            let _ = graph.read(draw_fluid, micro_state, ResourceUsage::IndirectRead);
-            let _ = graph.read(draw_fluid, occupancy_pool, ResourceUsage::MeshShaderRead);
-            let _ = graph.read(draw_fluid, chunk_headers, ResourceUsage::MeshShaderRead);
+            droplet_geometry.read_by(graph, draw_fluid);
+            let _ = graph.read(draw_fluid, occupancy_pool, ResourceUsage::GeometryRead);
+            let _ = graph.read(draw_fluid, chunk_headers, ResourceUsage::GeometryRead);
             if needs_light_grid
                 && let (
                     Some(instances_handle),
@@ -4951,6 +4972,14 @@ where
             );
 
             let particle_depth_handle = depth_buffer;
+            let particle_geometry = geometry.declare_assembly(
+                graph,
+                GeometryFamily::Particles,
+                GeometrySources {
+                    storage: vec![particle_pool, visible_particles, particle_indirect],
+                    indirect: vec![particle_indirect],
+                },
+            );
             let draw_particles = graph.add_graphics_pass(
                 "draw_particles",
                 extent,
@@ -4997,12 +5026,9 @@ where
                 vk::ClearValue::default(),
                 true,
             );
-            let _ = graph.read(draw_particles, particle_pool, ResourceUsage::MeshShaderRead);
-            let _ = graph.read(draw_particles, visible_particles, ResourceUsage::MeshShaderRead);
-            let _ = graph.read(draw_particles, particle_indirect, ResourceUsage::IndirectRead);
-            let _ = graph.read(draw_particles, particle_indirect, ResourceUsage::MeshShaderRead);
+            particle_geometry.read_by(graph, draw_particles);
             if let Some(volume_handle) = sky_exposure_volume {
-                let _ = graph.read(draw_particles, volume_handle, ResourceUsage::MeshShaderRead);
+                let _ = graph.read(draw_particles, volume_handle, ResourceUsage::GeometryRead);
             }
         }
 
@@ -5454,8 +5480,7 @@ where
         .dst_stage_mask(
             vk::PipelineStageFlags2::COMPUTE_SHADER
                 | vk::PipelineStageFlags2::TRANSFER
-                | vk::PipelineStageFlags2::TASK_SHADER_EXT
-                | vk::PipelineStageFlags2::MESH_SHADER_EXT
+                | geometry.kind().geometry_pipeline_stage()
                 | vk::PipelineStageFlags2::FRAGMENT_SHADER
                 | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT
                 | vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS

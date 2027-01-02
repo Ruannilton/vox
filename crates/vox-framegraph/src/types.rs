@@ -34,13 +34,20 @@ pub enum CompileError {
     InvalidHandle,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GeometryPipelineKind {
+    #[default]
+    MeshShader,
+    ComputeExpansion,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceUsage {
     ComputeRead,
     ComputeWrite,
     ComputeReadWrite,
     IndirectRead,
-    MeshShaderRead,
+    GeometryRead,
     FragmentRead,
     SampledRead,
     DepthSampledRead,
@@ -154,6 +161,34 @@ pub struct VirtualResource {
 pub struct ResourceAccess {
     pub handle: ResourceHandle,
     pub usage: ResourceUsage,
+}
+
+impl GeometryPipelineKind {
+    pub const ALL: [Self; 2] = [Self::MeshShader, Self::ComputeExpansion];
+
+    pub fn geometry_shader_stage(self) -> vk::ShaderStageFlags {
+        match self {
+            Self::MeshShader => vk::ShaderStageFlags::MESH_EXT,
+            Self::ComputeExpansion => vk::ShaderStageFlags::VERTEX,
+        }
+    }
+
+    pub fn draw_shader_stages(self) -> vk::ShaderStageFlags {
+        self.geometry_shader_stage() | vk::ShaderStageFlags::FRAGMENT
+    }
+
+    pub fn geometry_pipeline_stage(self) -> vk::PipelineStageFlags2 {
+        match self {
+            Self::MeshShader => vk::PipelineStageFlags2::MESH_SHADER_EXT,
+            Self::ComputeExpansion => vk::PipelineStageFlags2::VERTEX_SHADER,
+        }
+    }
+
+    pub fn world_read_stages(self) -> vk::PipelineStageFlags2 {
+        vk::PipelineStageFlags2::COMPUTE_SHADER
+            | self.geometry_pipeline_stage()
+            | vk::PipelineStageFlags2::FRAGMENT_SHADER
+    }
 }
 
 pub type PassCallback = Box<dyn FnOnce(&ash::Device, vk::CommandBuffer, &FrameGraph)>;
@@ -303,6 +338,7 @@ pub struct TransientMemoryReport {
 }
 
 pub struct FrameGraph {
+    pub geometry_pipeline: GeometryPipelineKind,
     pub has_async_compute: bool,
     pub physical_resources: Vec<PhysicalResource>,
     pub virtual_resources: Vec<VirtualResource>,

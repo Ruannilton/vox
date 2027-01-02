@@ -1,5 +1,6 @@
 import filecmp
 import os
+import re
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -42,6 +43,10 @@ ENTRY_ARGUMENTS = {
         "sun_shadow_trace",
     ),
 }
+MESH_STAGE = "mesh"
+MESH_MODULE_SUFFIX = ".mesh.spv"
+ENTRY_NAME_ARGUMENTS = ("-fvk-use-entrypoint-name",)
+ENTRY_POINT_PATTERN = re.compile(r'\[shader\("(\w+)"\)\]\s*(?:\[[^\]]*\]\s*)*\w+\s+(\w+)\s*\(')
 RELEASE_ARGUMENTS = ("-O3",)
 DEBUG_ARGUMENTS = ("-g2", "-O0")
 
@@ -69,14 +74,37 @@ def build_shaders(state: BuildState, shader_debug: bool) -> None:
 
 def shader_steps(compiler: str, shader_debug: bool) -> list[BuildStep]:
     sources = sorted(path for path in SHADER_DIRECTORY.glob("*.slang") if path.name not in LIBRARY_SHADERS)
-    return [shader_step(compiler, source, shader_debug) for source in sources]
+    return [step for source in sources for step in source_steps(compiler, source, shader_debug)]
 
 
-def shader_step(compiler: str, source: Path, shader_debug: bool) -> BuildStep:
-    output = BIN_DIRECTORY / f"{source.stem}.spv"
-    dependency_file = BUILD_STATE_DIRECTORY / f"{source.stem}.d"
-    entry_arguments = ENTRY_ARGUMENTS.get(source.name, ())
-    capability_arguments = () if entry_arguments else CAPABILITY_ARGUMENTS
+def source_steps(compiler: str, source: Path, shader_debug: bool) -> list[BuildStep]:
+    entry_points = read_entry_points(source)
+    mesh_entries = [name for stage, name in entry_points if stage == MESH_STAGE]
+    if not mesh_entries:
+        return [shader_step(compiler, source, shader_debug, f"{source.stem}.spv", ENTRY_ARGUMENTS.get(source.name, ()))]
+    other_entries = [name for stage, name in entry_points if stage != MESH_STAGE]
+    modules = [(f"{source.stem}.spv", other_entries)] if other_entries else []
+    modules += [(f"{name}{MESH_MODULE_SUFFIX}", [name]) for name in mesh_entries]
+    return [
+        shader_step(compiler, source, shader_debug, module_name, (*ENTRY_NAME_ARGUMENTS, *entry_arguments(entries)))
+        for module_name, entries in modules
+    ]
+
+
+def read_entry_points(source: Path) -> list[tuple[str, str]]:
+    return ENTRY_POINT_PATTERN.findall(source.read_text(encoding="utf-8"))
+
+
+def entry_arguments(entries: list[str]) -> tuple[str, ...]:
+    return tuple(argument for name in entries for argument in ("-entry", name))
+
+
+def shader_step(
+    compiler: str, source: Path, shader_debug: bool, module_name: str, module_arguments: tuple[str, ...]
+) -> BuildStep:
+    output = BIN_DIRECTORY / module_name
+    dependency_file = BUILD_STATE_DIRECTORY / f"{output.stem}.d"
+    capability_arguments = () if source.name in ENTRY_ARGUMENTS else CAPABILITY_ARGUMENTS
     command = (
         compiler,
         source.relative_to(REPOSITORY_ROOT).as_posix(),
@@ -88,9 +116,9 @@ def shader_step(compiler: str, source: Path, shader_debug: bool) -> BuildStep:
         dependency_file.relative_to(REPOSITORY_ROOT).as_posix(),
         "-o",
         output.relative_to(REPOSITORY_ROOT).as_posix(),
-        *entry_arguments,
+        *module_arguments,
     )
-    return BuildStep(f"shader:{source.name}", command, (output,), (source,), dependency_file)
+    return BuildStep(f"shader:{module_name}", command, (output,), (source,), dependency_file)
 
 
 def compile_shader(step: BuildStep) -> subprocess.CompletedProcess:

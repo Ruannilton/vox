@@ -12,6 +12,8 @@ use vox_engine::logging::{LogGuard, init_logging};
 use crate::ENGINE_VERSION;
 use crate::voxapp::utils::{effective_pack_path, resolve_shader_path};
 
+const UI_MESH_MODULE: &str = "build_ui_mesh.mesh.spv";
+
 pub(crate) struct VoxAppConfig {
     pub cli: CliOptions,
     pub config: Config,
@@ -20,6 +22,7 @@ pub(crate) struct VoxAppConfig {
     pub telemetry_dir: PathBuf,
     pub tracy_dir: PathBuf,
     pub ui_spirv: Vec<u8>,
+    pub ui_mesh_spirv: Vec<u8>,
     pub events: EventBus,
     pub log_guard: LogGuard,
 }
@@ -59,13 +62,8 @@ impl VoxAppConfig {
 
         let shader_dir = shader_directory(&ui_spv_path);
 
-        let ui_spirv = match fs::read(&ui_spv_path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                error!("Falha ao ler '{}': {}", ui_spv_path.display(), err);
-                std::process::exit(1);
-            }
-        };
+        let ui_spirv = read_shader_or_exit(&ui_spv_path);
+        let ui_mesh_spirv = read_shader_or_exit(&shader_dir.join(UI_MESH_MODULE));
 
         let mut events = EventBus::new(
             cli.record_enabled,
@@ -106,6 +104,7 @@ impl VoxAppConfig {
             telemetry_dir: paths.telemetry_directory.clone(),
             tracy_dir: paths.tracy_directory.clone(),
             ui_spirv,
+            ui_mesh_spirv,
             events,
             log_guard,
         }
@@ -151,4 +150,11 @@ fn shader_directory(ui_spv_path: &Path) -> PathBuf {
         .filter(|parent| !parent.as_os_str().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn read_shader_or_exit(path: &Path) -> Vec<u8> {
+    fs::read(path).unwrap_or_else(|err| {
+        error!("Falha ao ler '{}': {}", path.display(), err);
+        std::process::exit(1);
+    })
 }

@@ -969,7 +969,7 @@ impl VoxelFluidGpu {
             .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
             .dst_stage_mask(
                 vk::PipelineStageFlags2::COMPUTE_SHADER
-                    | vk::PipelineStageFlags2::MESH_SHADER_EXT,
+                    | gpu.geometry.kind().geometry_pipeline_stage(),
             )
             .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)];
         unsafe {

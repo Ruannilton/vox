@@ -6,10 +6,9 @@ use bytemuck::{Pod, Zeroable};
 use vox_config::ParticleMode;
 use vox_vpack::particles::{ParticleCatalog, ParticleEffect};
 
+use crate::geometry_pipeline::{GeometryFamily, GeometryPipelineDescription, GeometryTarget};
 use crate::particle_emitters::{PARTICLE_SPAWNS_PER_FRAME, ParticleSpawn};
-use crate::voxel_gpu_pipelines::{
-    create_compute_pipeline, create_wboit_mesh_pipeline, load_shader_module,
-};
+use crate::voxel_gpu_pipelines::{create_compute_pipeline, load_shader_module};
 use crate::vulkan::{GpuBuffer, GpuContext, upload_bytes_to_device_buffer_graphics};
 
 pub(crate) const PARTICLE_INDIRECT_BYTES: vk::DeviceSize = 16;
@@ -113,12 +112,18 @@ impl VoxelParticles {
             shader_module,
             update_pipeline: create_compute_pipeline(gpu, shader_module, c"update_particles")?,
             finalize_pipeline: create_compute_pipeline(gpu, shader_module, c"finalize_particles")?,
-            draw_pipeline: create_wboit_mesh_pipeline(
+            draw_pipeline: gpu.geometry.create_pipeline(
                 gpu,
-                shader_module,
-                c"build_particle_mesh",
-                shader_module,
-                c"shade_particle",
+                shader_dir,
+                &GeometryPipelineDescription {
+                    family: GeometryFamily::Particles,
+                    specialization: &[],
+                    fragment_module: shader_module,
+                    fragment_entry: c"shade_particle",
+                    layout: gpu.graphics_pipeline_layout,
+                    target: GeometryTarget::Translucent,
+                    cull_mode: vk::CullModeFlags::NONE,
+                },
             )?,
             effects: catalog.effects.iter().map(gpu_effect).collect(),
             frames_in_flight,

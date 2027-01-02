@@ -25,6 +25,7 @@ pub mod events;
 pub mod flora_tickers;
 mod growth_clock;
 pub mod gameplay;
+pub(crate) mod geometry_pipeline;
 pub mod gpu_crash_dump;
 pub mod gpu_perf_counters;
 pub mod job_system;

@@ -22,7 +22,8 @@ mod tests {
     use ash::vk;
 
     use crate::{
-        AliasedMemoryBlock, BufferDesc, CompileError, ExecutorHooks, FrameGraph, INVALID_BLOCK,
+        AliasedMemoryBlock, BufferDesc, CompileError, ExecutorHooks, FrameGraph,
+        GeometryPipelineKind, INVALID_BLOCK,
         ImageDesc, QueueType, ResourceKind, ResourceUsage, TransientPoolConfig,
         TransientResourcePool, find_compatible_block, reflect_spirv,
     };
@@ -517,6 +518,84 @@ mod tests {
         assert_eq!(graph.compile(None), CompileError::None);
         assert_eq!(graph.graphics_order, vec![pre_gfx, post_gfx]);
         assert_eq!(graph.find_first_cross_queue_consumer_index(), 1);
+    }
+
+    #[test]
+    fn geometry_reads_wait_in_the_stage_of_the_active_pipeline() {
+        for (kind, stage) in [
+            (
+                GeometryPipelineKind::MeshShader,
+                vk::PipelineStageFlags2::MESH_SHADER_EXT,
+            ),
+            (
+                GeometryPipelineKind::ComputeExpansion,
+                vk::PipelineStageFlags2::VERTEX_SHADER,
+            ),
+        ] {
+            let mut graph = FrameGraph::begin_frame(false);
+            graph.set_geometry_pipeline(kind);
+            graph.reset_for_frame(false);
+            assert_eq!(graph.geometry_pipeline, kind);
+            let queue = graph.import_buffer(
+                "queue",
+                vk::Buffer::null(),
+                4096,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+            );
+            let build = graph.add_pass("build", QueueType::Graphics, None, true, 0);
+            let queue = graph.write(build, queue, ResourceUsage::ComputeWrite);
+            let draw = graph.add_pass("draw", QueueType::Graphics, None, true, 0);
+            let _ = graph.read(draw, queue, ResourceUsage::IndirectRead);
+            let _ = graph.read(draw, queue, ResourceUsage::GeometryRead);
+            assert_eq!(graph.compile(None), CompileError::None);
+
+            let destination_stages = graph.passes[draw.0 as usize]
+                .buffer_barriers
+                .iter()
+                .fold(vk::PipelineStageFlags2::empty(), |stages, barrier| {
+                    stages | barrier.dst_stage_mask
+                });
+            assert_eq!(
+                destination_stages,
+                stage | vk::PipelineStageFlags2::DRAW_INDIRECT
+            );
+        }
+    }
+
+    #[test]
+    fn geometry_stages_never_include_the_task_shader() {
+        for kind in GeometryPipelineKind::ALL {
+            assert!(
+                !kind
+                    .world_read_stages()
+                    .contains(vk::PipelineStageFlags2::TASK_SHADER_EXT)
+            );
+            assert!(
+                !kind
+                    .draw_shader_stages()
+                    .contains(vk::ShaderStageFlags::TASK_EXT)
+            );
+        }
+    }
+
+    #[test]
+    fn only_mesh_modules_require_the_mesh_shader_capability() {
+        let shader_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin");
+        let mut mesh_module_count = 0;
+        for entry in std::fs::read_dir(&shader_directory).expect("bin/ deve existir") {
+            let path = entry.expect("entrada de bin/").path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if !name.ends_with(".spv") {
+                continue;
+            }
+            let bytes = std::fs::read(&path).expect("modulo legivel");
+            let summary =
+                reflect_spirv(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let is_mesh_module = name.ends_with(".mesh.spv");
+            assert_eq!(summary.requires_mesh_shader, is_mesh_module, "{name}");
+            mesh_module_count += usize::from(is_mesh_module);
+        }
+        assert!(mesh_module_count > 0);
     }
 
     #[test]

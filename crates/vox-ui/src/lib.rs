@@ -32,7 +32,7 @@ pub use translator::{
 pub use types::{
     AtlasTarget, AtlasUploadRegion, DEFAULT_MAX_ELEMENTS, FLAG_BORDER, FLAG_GRADIENT_H,
     FLAG_GRADIENT_V, FLAG_ICON_ARRAY, FLAG_SOFT_SHADOW, FLAG_TEXT_ATLAS, FLAG_TEXTURED,
-    FLAG_TRIANGLE, FLAG_UI_ATLAS, UiElement, UiError, UiPushConstants, UiRenderInfo, UiSetup,
+    FLAG_TRIANGLE, FLAG_UI_ATLAS, UiElement, UiError, UiGeometry, UiPushConstants, UiRenderInfo, UiSetup,
     VramAllocCallback, VramFreeCallback,
 };
 

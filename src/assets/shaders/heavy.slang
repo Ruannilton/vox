@@ -1,5 +1,6 @@
 import common;
 import lib.wind;
+import lib.geometry_vertices;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 [[vk::constant_id(2)]] const uint MESH_PASS_TRANSLUCENT = 0u;
@@ -323,7 +324,7 @@ void build_heavy_meshlet(
     int3 coordinate = coordinate_from_dense_index(item.chunk_voxel >> 16u);
 
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
-    uint chunk_transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
+    uint chunk_transition = chunk_transition_bits(chunk.transition_flags, chunk.transition_param);
     TemplateMeshlet meshlet = template_meshlets[item.meshlet];
     BlockDefinition definition = global_block_registry[item.block_id];
     bool is_translucent = (definition.flags & BLOCK_DEFINITION_FLAG_TRANSLUCENT) != 0u;
@@ -336,28 +337,12 @@ void build_heavy_meshlet(
     uint triangle_count = min(meshlet.triangle_count, HEAVY_MESHLET_MAX_TRIANGLES);
     SetMeshOutputCounts(vertex_count, triangle_count);
 
-    float3 voxel_min_world = float3(chunk.chunk_world_origin + coordinate);
-
+    int3 world_voxel = chunk.chunk_world_origin + coordinate;
     for (uint vertex_index = local_id.x; vertex_index < vertex_count; vertex_index += 32u) {
-        uint source_index = meshlet.vertex_offset + vertex_index;
-        float3 local_position = rotate_vertex_yaw(template_vertices[source_index].xyz, definition.rotation);
-
-        MeshVertex vertex;
-        vertex.world_position = voxel_min_world + local_position;
-        float3 sway = wind_sway(definition.biome_tint, vertex.world_position, local_position.y);
-        vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position + sway, 1.0));
-        vertex.block_id = item.block_id;
-        vertex.uv = float2(-1.0, -1.0);
-        vertex.color = template_colors[source_index];
-        vertex.transition = chunk_transition;
-        verts[vertex_index] = vertex;
+        verts[vertex_index] = meshlet_vertex(
+            definition, item.block_id, world_voxel, meshlet.vertex_offset + vertex_index, chunk_transition);
     }
     for (uint triangle_index = local_id.x; triangle_index < triangle_count; triangle_index += 32u) {
-        uint packed_triangle = template_triangles[meshlet.triangle_offset + triangle_index];
-        tris[triangle_index] = uint3(
-            packed_triangle & 0xFFu,
-            (packed_triangle >> 8u) & 0xFFu,
-            (packed_triangle >> 16u) & 0xFFu
-        );
+        tris[triangle_index] = unpack_triangle_indices(template_triangles[meshlet.triangle_offset + triangle_index]);
     }
 }

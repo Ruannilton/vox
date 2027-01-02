@@ -46,7 +46,7 @@ struct VertexOut
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(32, 1, 1)]
-void mesh_main(
+void build_ui_mesh(
     uint tid : SV_GroupIndex,
     uint3 gid : SV_GroupID,
     OutputVertices<VertexOut, 128> verts,

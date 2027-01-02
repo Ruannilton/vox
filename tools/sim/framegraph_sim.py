@@ -43,7 +43,7 @@ class ResourceUsage(Enum):
     COMPUTE_WRITE = auto()
     COMPUTE_READ_WRITE = auto()
     INDIRECT_READ = auto()
-    MESH_SHADER_READ = auto()
+    GEOMETRY_READ = auto()
     FRAGMENT_READ = auto()
     SAMPLED_READ = auto()
     DEPTH_SAMPLED_READ = auto()
@@ -96,7 +96,7 @@ def usage_to_sync_state(usage: ResourceUsage) -> SyncState:
         ResourceUsage.COMPUTE_WRITE: SyncState(frozenset({"COMPUTE_SHADER"}), frozenset({"SHADER_STORAGE_WRITE"}), ImageLayout.GENERAL, True),
         ResourceUsage.COMPUTE_READ_WRITE: SyncState(frozenset({"COMPUTE_SHADER"}), frozenset({"SHADER_STORAGE_READ", "SHADER_STORAGE_WRITE"}), ImageLayout.GENERAL, True),
         ResourceUsage.INDIRECT_READ: SyncState(frozenset({"DRAW_INDIRECT"}), frozenset({"INDIRECT_COMMAND_READ"}), ImageLayout.UNDEFINED, False),
-        ResourceUsage.MESH_SHADER_READ: SyncState(frozenset({"TASK_SHADER_EXT", "MESH_SHADER_EXT"}), frozenset({"SHADER_STORAGE_READ"}), ImageLayout.UNDEFINED, False),
+        ResourceUsage.GEOMETRY_READ: SyncState(frozenset({"MESH_SHADER_EXT"}), frozenset({"SHADER_STORAGE_READ"}), ImageLayout.UNDEFINED, False),
         ResourceUsage.FRAGMENT_READ: SyncState(frozenset({"FRAGMENT_SHADER"}), frozenset({"SHADER_STORAGE_READ"}), ImageLayout.UNDEFINED, False),
         ResourceUsage.SAMPLED_READ: SyncState(frozenset({"FRAGMENT_SHADER", "COMPUTE_SHADER"}), frozenset({"SHADER_SAMPLED_READ"}), ImageLayout.SHADER_READ_ONLY_OPTIMAL, False),
         ResourceUsage.DEPTH_SAMPLED_READ: SyncState(frozenset({"FRAGMENT_SHADER", "COMPUTE_SHADER"}), frozenset({"SHADER_SAMPLED_READ"}), ImageLayout.SHADER_READ_ONLY_OPTIMAL, False),
@@ -486,11 +486,11 @@ def build_vox_engine_dag(
             heavy_queue_state = fg.read_write(p_hf, heavy_queue_state, ResourceUsage.COMPUTE_READ_WRITE)
 
         p_dp1 = fg.add_pass("depth_prepass_p1", is_graphics=True)
-        fg.read(p_dp1, chunk_pool, ResourceUsage.MESH_SHADER_READ)
+        fg.read(p_dp1, chunk_pool, ResourceUsage.GEOMETRY_READ)
         if visible_count > 0:
             fg.read(p_dp1, work_queue, ResourceUsage.INDIRECT_READ)
             fg.read(p_dp1, heavy_queue_state, ResourceUsage.INDIRECT_READ)
-            fg.read(p_dp1, heavy_queue_items, ResourceUsage.MESH_SHADER_READ)
+            fg.read(p_dp1, heavy_queue_items, ResourceUsage.GEOMETRY_READ)
         if coarse_visible_count > 0:
             fg.read(p_dp1, coarse_work_queue, ResourceUsage.INDIRECT_READ)
         depth_buffer = fg.write(p_dp1, depth_buffer, ResourceUsage.DEPTH_ATTACHMENT_WRITE)
@@ -517,7 +517,7 @@ def build_vox_engine_dag(
             if visible_count > 0:
                 fg.read(p_dp2, work_queue, ResourceUsage.INDIRECT_READ)
                 fg.read(p_dp2, heavy_queue_state, ResourceUsage.INDIRECT_READ)
-                fg.read(p_dp2, heavy_queue_items, ResourceUsage.MESH_SHADER_READ)
+                fg.read(p_dp2, heavy_queue_items, ResourceUsage.GEOMETRY_READ)
             if coarse_visible_count > 0:
                 fg.read(p_dp2, coarse_work_queue, ResourceUsage.INDIRECT_READ)
             depth_buffer = fg.read_write(p_dp2, depth_buffer, ResourceUsage.DEPTH_ATTACHMENT_WRITE)
@@ -527,11 +527,11 @@ def build_vox_engine_dag(
             hiz_pyramid = fg.write(p_hiz2, hiz_pyramid, ResourceUsage.COMPUTE_WRITE)
 
         p_gb = fg.add_pass("gbuffer_mrt", is_graphics=True)
-        fg.read(p_gb, chunk_pool, ResourceUsage.MESH_SHADER_READ)
+        fg.read(p_gb, chunk_pool, ResourceUsage.GEOMETRY_READ)
         if visible_count > 0:
             fg.read(p_gb, work_queue, ResourceUsage.INDIRECT_READ)
             fg.read(p_gb, heavy_queue_state, ResourceUsage.INDIRECT_READ)
-            fg.read(p_gb, heavy_queue_items, ResourceUsage.MESH_SHADER_READ)
+            fg.read(p_gb, heavy_queue_items, ResourceUsage.GEOMETRY_READ)
         if coarse_visible_count > 0:
             fg.read(p_gb, coarse_work_queue, ResourceUsage.INDIRECT_READ)
         fg.read(p_gb, depth_buffer, ResourceUsage.DEPTH_ATTACHMENT_READ_ONLY)

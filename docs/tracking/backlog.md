@@ -16,6 +16,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-49 | **Visibility Buffer na passagem primária** | Emitir VisID 64-bit (`R32G32_UINT`) para blocos opacos e resolver materiais em compute, justificado junto com `BLK-09`. Adiado em 2026-12-27: a passagem primária custa 0,30 de 4,02 ms de GPU; reavaliar acima de 1 ms, de 20% do quadro ou com normal mapping |
+| BLK-134 | **Terreno próximo 0,04 ms mais lento durante edições** | Achado na fase 1 do `compute-geometry-pipeline`: no trecho de edição do replay padrão, `DrawMeshP1` passou de cerca de 0,33 para 0,37 ms (RTX 3050 Laptop, 11 capturas de cada lado); o quadro inteiro não mudou. Some com os mesh shaders anteriores a `lib/geometry_vertices.slang`, e trocar só `lod.slang` não basta. Próximo passo: trocar só `build_brick_mesh` e depois só `build_heavy_meshlet`. Resolver antes de comparar os pipelines em `GEO-08` |
 
 ### Feature
 

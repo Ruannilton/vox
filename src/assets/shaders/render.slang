@@ -9,6 +9,7 @@ import lib.biome_tint;
 import lib.texture_animation;
 import lib.wind;
 import lib.foliage;
+import lib.geometry_vertices;
 import lib.clouds_common;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
@@ -30,33 +31,6 @@ groupshared uint shared_wave_triangle_totals[4];
 groupshared uint shared_total_vertices;
 groupshared uint shared_total_triangles;
 groupshared uint shared_has_translucent;
-
-static const float3 FAST_CUBE_FACE_CORNERS[24] = {
-    float3(1.0, 0.0, 0.0), float3(1.0, 0.0, 1.0), float3(1.0, 1.0, 1.0), float3(1.0, 1.0, 0.0),
-    float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 1.0), float3(0.0, 1.0, 0.0),
-    float3(0.0, 1.0, 1.0), float3(1.0, 1.0, 1.0), float3(1.0, 1.0, 0.0), float3(0.0, 1.0, 0.0),
-    float3(0.0, 0.0, 0.0), float3(1.0, 0.0, 0.0), float3(1.0, 0.0, 1.0), float3(0.0, 0.0, 1.0),
-    float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 1.0), float3(1.0, 1.0, 1.0), float3(0.0, 1.0, 1.0),
-    float3(0.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), float3(1.0, 0.0, 0.0), float3(1.0, 1.0, 0.0),
-};
-
-static const float2 FAST_CUBE_FACE_UVS[24] = {
-    float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0),
-    float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0),
-    float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0),
-    float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0),
-    float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0),
-    float2(0.0, 0.0), float2(0.0, 1.0), float2(1.0, 0.0), float2(1.0, 1.0),
-};
-
-static const uint3 FAST_CUBE_FACE_TRIS[12] = {
-    uint3(0u, 2u, 1u), uint3(0u, 3u, 2u),
-    uint3(0u, 1u, 2u), uint3(0u, 2u, 3u),
-    uint3(0u, 1u, 2u), uint3(0u, 2u, 3u),
-    uint3(0u, 1u, 2u), uint3(0u, 2u, 3u),
-    uint3(0u, 1u, 2u), uint3(0u, 2u, 3u),
-    uint3(0u, 1u, 3u), uint3(0u, 3u, 2u),
-};
 
 static const uint LOD_BAYER4X4[16] = {
     0u, 8u, 2u, 10u,
@@ -656,11 +630,7 @@ void build_brick_mesh(
     if (!active || vertex_count == 0u) return;
 
     bool has_uvs = mesh_template.uv_offset != NO_TEMPLATE_UV_OFFSET;
-    uint chunk_transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
-
-    bool encode_geometric_face = (block_definition.flags & BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES) != 0u
-        || (MESH_PASS_TRANSLUCENT != 0u);
-
+    uint chunk_transition = chunk_transition_bits(chunk.transition_flags, chunk.transition_param);
     int3 world_voxel = chunk.chunk_world_origin + voxel_coord;
 
     if (is_fast_cube) {
@@ -671,35 +641,17 @@ void build_brick_mesh(
         while (remaining_faces != 0u) {
             uint face_index = firstbitlow(remaining_faces);
             remaining_faces &= ~(1u << face_index);
-            uint corner_base = face_index * 4u;
-            uint face_transition_bits = encode_geometric_face || block_has_tufts(block_definition)
-                ? ((face_index + 1u) << TRANSITION_FACE_SHIFT)
-                : 0u;
             for (uint quad_index = 0u; quad_index < quads_per_face; quad_index++) {
                 bool is_tuft = quad_index == 1u;
+                uint transition = cube_face_transition(
+                    block_definition, chunk_transition, face_index, is_tuft, tuft_scale, MESH_PASS_TRANSLUCENT != 0u);
                 [unroll]
-                for (uint c = 0u; c < 4u; c++) {
-                    float2 corner_uv = FAST_CUBE_FACE_UVS[corner_base + c];
-                    float3 local_position = is_tuft
-                        ? foliage_tuft_corner(world_voxel, face_index, corner_uv, tuft_scale)
-                        : FAST_CUBE_FACE_CORNERS[corner_base + c];
-                    float2 foliage_uv = is_tuft
-                        ? foliage_tuft_uv(world_voxel, face_index, corner_uv)
-                        : foliage_inner_uv(block_definition, corner_uv);
-                    MeshVertex vertex;
-                    vertex.world_position = voxel_min_world + local_position;
-                    float3 sway = wind_sway(block_definition.biome_tint, vertex.world_position, local_position.y);
-                    vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position + sway, 1.0));
-                    vertex.block_id = block_id;
-                    vertex.uv = has_uvs ? foliage_uv : float2(-1.0, -1.0);
-                    vertex.color = 0u;
-                    vertex.transition = chunk_transition | face_transition_bits
-                        | (is_tuft ? 0u : pack_foliage_shade(tuft_scale));
-                    verts[vertex_cursor + c] = vertex;
+                for (uint corner = 0u; corner < 4u; corner++) {
+                    verts[vertex_cursor + corner] = cube_face_vertex(
+                        block_definition, block_id, world_voxel, face_index, corner, is_tuft, tuft_scale, has_uvs, transition);
                 }
-                uint tri_base = face_index * 2u;
-                tris[triangle_cursor + 0u] = FAST_CUBE_FACE_TRIS[tri_base + 0u] + vertex_cursor;
-                tris[triangle_cursor + 1u] = FAST_CUBE_FACE_TRIS[tri_base + 1u] + vertex_cursor;
+                tris[triangle_cursor + 0u] = CUBE_FACE_TRIANGLES[face_index * 2u + 0u] + vertex_cursor;
+                tris[triangle_cursor + 1u] = CUBE_FACE_TRIANGLES[face_index * 2u + 1u] + vertex_cursor;
                 vertex_cursor += 4u;
                 triangle_cursor += 2u;
             }
@@ -707,21 +659,9 @@ void build_brick_mesh(
         return;
     }
 
-    bool is_scattered = (block_definition.flags & BLOCK_DEFINITION_FLAG_FOLIAGE_SCATTER) != 0u;
     for (uint vertex_index = 0u; vertex_index < mesh_template.vertex_count; vertex_index++) {
-        float3 local_position = template_vertices[mesh_template.vertex_offset + vertex_index].xyz;
-        local_position = rotate_vertex_yaw(local_position, block_definition.rotation);
-        if (is_scattered) local_position = foliage_scattered_position(local_position, world_voxel);
-
-        MeshVertex vertex;
-        vertex.world_position = voxel_min_world + local_position;
-        float3 sway = wind_sway(block_definition.biome_tint, vertex.world_position, local_position.y);
-        vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position + sway, 1.0));
-        vertex.block_id = block_id;
-        vertex.uv = has_uvs ? template_uvs[mesh_template.uv_offset + vertex_index] : float2(-1.0, -1.0);
-        vertex.color = template_colors[mesh_template.vertex_offset + vertex_index];
-        vertex.transition = chunk_transition;
-        verts[first_vertex + vertex_index] = vertex;
+        verts[first_vertex + vertex_index] = template_vertex(
+            block_definition, block_id, world_voxel, mesh_template, vertex_index, chunk_transition);
     }
 
     uint triangle_cursor = first_triangle;
@@ -729,8 +669,7 @@ void build_brick_mesh(
         uint packed_triangle = template_triangles[mesh_template.triangle_offset + triangle_index];
         if (!triangle_survives_culling(packed_triangle, block_definition.rotation, face_mask)) continue;
 
-        uint3 triangle_indices = uint3(packed_triangle & 0xFFu, (packed_triangle >> 8u) & 0xFFu, (packed_triangle >> 16u) & 0xFFu);
-        tris[triangle_cursor++] = triangle_indices + first_vertex;
+        tris[triangle_cursor++] = unpack_triangle_indices(packed_triangle) + first_vertex;
     }
 }
 

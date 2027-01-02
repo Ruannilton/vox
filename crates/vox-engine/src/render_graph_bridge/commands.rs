@@ -569,7 +569,7 @@ pub(super) fn record_mesh_draw_commands(
             device.cmd_push_constants(
                 command_buffer,
                 gpu.graphics_pipeline_layout,
-                vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+                gpu.geometry.kind().draw_shader_stages(),
                 0,
                 bytemuck::bytes_of(push_constants),
             );
@@ -578,31 +578,33 @@ pub(super) fn record_mesh_draw_commands(
                 vk::PipelineBindPoint::GRAPHICS,
                 full_pipeline,
             );
-            gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+            gpu.geometry.record_draw(
                 command_buffer,
-                voxel_gpu.work_queue.handle,
-                state_offset + indirect_word_offset,
-                1,
-                12,
+                GeometryFamily::Terrain,
+                GeometryDraw::Indirect {
+                    buffer: voxel_gpu.work_queue.handle,
+                    offset: state_offset + indirect_word_offset,
+                },
             );
             device.cmd_bind_pipeline(
                 command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
                 heavy_pipeline,
             );
-            gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+            gpu.geometry.record_draw(
                 command_buffer,
-                voxel_gpu.heavy_queue_state.handle,
-                heavy_state_offset + indirect_word_offset,
-                1,
-                12,
+                GeometryFamily::HeavyMeshlets,
+                GeometryDraw::Indirect {
+                    buffer: voxel_gpu.heavy_queue_state.handle,
+                    offset: heavy_state_offset + indirect_word_offset,
+                },
             );
         }
         if coarse_visible_count > 0 {
             device.cmd_push_constants(
                 command_buffer,
                 gpu.graphics_pipeline_layout,
-                vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+                gpu.geometry.kind().draw_shader_stages(),
                 0,
                 bytemuck::bytes_of(coarse_push_constants),
             );
@@ -611,12 +613,13 @@ pub(super) fn record_mesh_draw_commands(
                 vk::PipelineBindPoint::GRAPHICS,
                 coarse_pipeline,
             );
-            gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+            gpu.geometry.record_draw(
                 command_buffer,
-                voxel_gpu.coarse_work_queue.handle,
-                coarse_state_offset + indirect_word_offset,
-                1,
-                12,
+                GeometryFamily::DistantTerrain,
+                GeometryDraw::Indirect {
+                    buffer: voxel_gpu.coarse_work_queue.handle,
+                    offset: coarse_state_offset + indirect_word_offset,
+                },
             );
         }
     }
@@ -789,7 +792,7 @@ pub(super) fn bind_wboit_mesh_state(
         device.cmd_push_constants(
             command_buffer,
             gpu.graphics_pipeline_layout,
-            vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+            gpu.geometry.kind().draw_shader_stages(),
             0,
             bytemuck::bytes_of(push_constants),
         );
@@ -979,12 +982,13 @@ pub(super) fn record_particles_draw(
             vk::PipelineBindPoint::GRAPHICS,
             particles.draw_pipeline,
         );
-        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+        gpu.geometry.record_draw(
             command_buffer,
-            particles.indirect.0,
-            0,
-            1,
-            PARTICLE_DRAW_STRIDE,
+            GeometryFamily::Particles,
+            GeometryDraw::Indirect {
+                buffer: particles.indirect.0,
+                offset: 0,
+            },
         );
     }
 }
@@ -1029,11 +1033,10 @@ pub(super) fn record_fluid_pass(
             let fine_group_count = FLUID_MACRO_FINE_GRID_SIDE
                 * FLUID_MACRO_FINE_GRID_SIDE
                 * FLUID_MACRO_GROUPS_PER_CHUNK;
-            gpu.mesh_shader_loader.cmd_draw_mesh_tasks(
+            gpu.geometry.record_draw(
                 command_buffer,
-                macro_tile_count + fine_group_count,
-                1,
-                1,
+                GeometryFamily::FluidMacro,
+                GeometryDraw::Groups(macro_tile_count + fine_group_count),
             );
         }
         let river_fall_blocks = fluid_gpu.river_fall_block_count();
@@ -1043,8 +1046,11 @@ pub(super) fn record_fluid_pass(
                 vk::PipelineBindPoint::GRAPHICS,
                 voxel_gpu.fluid_river_fall_pipeline,
             );
-            gpu.mesh_shader_loader
-                .cmd_draw_mesh_tasks(command_buffer, river_fall_blocks, 1, 1);
+            gpu.geometry.record_draw(
+                command_buffer,
+                GeometryFamily::RiverFalls,
+                GeometryDraw::Groups(river_fall_blocks),
+            );
         }
         if active_meso_slots > 0 && voxel_gpu.fluid_meso_mesh_pipeline != vk::Pipeline::null() {
             device.cmd_bind_pipeline(
@@ -1052,12 +1058,13 @@ pub(super) fn record_fluid_pass(
                 vk::PipelineBindPoint::GRAPHICS,
                 voxel_gpu.fluid_meso_mesh_pipeline,
             );
-            gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+            gpu.geometry.record_draw(
                 command_buffer,
-                fluid_gpu.fluid_work_queue.handle,
-                fluid_wq_offset + 8,
-                1,
-                12,
+                GeometryFamily::FluidSurface,
+                GeometryDraw::Indirect {
+                    buffer: fluid_gpu.fluid_work_queue.handle,
+                    offset: fluid_wq_offset + 8,
+                },
             );
         }
         if voxel_gpu.fluid_micro_mesh_pipeline != vk::Pipeline::null() {
@@ -1066,12 +1073,13 @@ pub(super) fn record_fluid_pass(
                 vk::PipelineBindPoint::GRAPHICS,
                 voxel_gpu.fluid_micro_mesh_pipeline,
             );
-            gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+            gpu.geometry.record_draw(
                 command_buffer,
-                fluid_gpu.micro_particle_state.handle,
-                4,
-                1,
-                12,
+                GeometryFamily::FluidDroplets,
+                GeometryDraw::Indirect {
+                    buffer: fluid_gpu.micro_particle_state.handle,
+                    offset: 4,
+                },
             );
         }
     }
@@ -1135,7 +1143,7 @@ pub(super) fn record_translucent_pass(
         device.cmd_push_constants(
             command_buffer,
             gpu.graphics_pipeline_layout,
-            vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+            gpu.geometry.kind().draw_shader_stages(),
             0,
             bytemuck::bytes_of(push_constants),
         );
@@ -1144,24 +1152,26 @@ pub(super) fn record_translucent_pass(
             vk::PipelineBindPoint::GRAPHICS,
             voxel_gpu.translucent_mesh_pipeline,
         );
-        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+        gpu.geometry.record_draw(
             command_buffer,
-            voxel_gpu.work_queue.handle,
-            state_offset + indirect_offset,
-            1,
-            12,
+            GeometryFamily::Terrain,
+            GeometryDraw::Indirect {
+                buffer: voxel_gpu.work_queue.handle,
+                offset: state_offset + indirect_offset,
+            },
         );
         device.cmd_bind_pipeline(
             command_buffer,
             vk::PipelineBindPoint::GRAPHICS,
             voxel_gpu.translucent_heavy_mesh_pipeline,
         );
-        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+        gpu.geometry.record_draw(
             command_buffer,
-            voxel_gpu.heavy_queue_state.handle,
-            heavy_state_offset + indirect_offset,
-            1,
-            12,
+            GeometryFamily::HeavyMeshlets,
+            GeometryDraw::Indirect {
+                buffer: voxel_gpu.heavy_queue_state.handle,
+                offset: heavy_state_offset + indirect_offset,
+            },
         );
     }
 }
@@ -1322,7 +1332,7 @@ pub(super) fn record_composite_pass(
         device.cmd_push_constants(
             command_buffer,
             gpu.graphics_pipeline_layout,
-            vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+            gpu.geometry.kind().draw_shader_stages(),
             0,
             bytemuck::bytes_of(push_constants),
         );
