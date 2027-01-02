@@ -8,6 +8,9 @@ use vox_vpack::mesh_builtins::{
     build_builtin_cross, build_builtin_cube, build_builtin_inset_cube, compute_worst_case_tris,
     mesh_is_unit_full_cube, pack_template_triangle, vmesh_parse_bytes,
 };
+use vox_vpack::texture_animation::{
+    TEXTURE_FACE_LAYER_MASK, TextureReference, TextureSheetLayout, is_texture_sheet,
+};
 use vox_vpack::texture_mips::{flip_rows_rgba, texture_mip_chain_generate};
 use vox_vpack::{
     CULL_FACE_NEVER, HeavyTemplate, LightEmitterDefinition, MAX_ASSET_TEXTURE_DIM,
@@ -17,9 +20,11 @@ use vox_vpack::{
     TextureMipChain,
 };
 
-use crate::resolver::ResolvedPack;
+use crate::resolver::{ResolvedPack, ResolvedTextureEntry};
 
 pub(crate) const TEXTURE_FACE_TO_SLOT: [usize; 6] = [2, 3, 4, 5, 1, 0];
+
+const TEXTURE_FACE_KEYS: [&str; 6] = ["top", "bottom", "front", "back", "left", "right"];
 
 const FOLIAGE_MESH_RADIUS: f64 = 0.88;
 const FOLIAGE_MESH_BOTTOM: f64 = -0.25;
@@ -50,6 +55,7 @@ pub(crate) struct BuilderState {
     pub(crate) emitter_cache: HashMap<String, u32>,
     pub(crate) texture_layers: Vec<DecodedTextureLayer>,
     pub(crate) texture_hash_cache: HashMap<u64, u32>,
+    pub(crate) texture_sheet_cache: HashMap<(u64, TextureSheetLayout), u32>,
     pub(crate) texture_width: usize,
     pub(crate) texture_height: usize,
 }
@@ -87,6 +93,7 @@ impl BuilderState {
             emitter_cache: HashMap::new(),
             texture_layers: Vec::new(),
             texture_hash_cache: HashMap::new(),
+            texture_sheet_cache: HashMap::new(),
             texture_width: 0,
             texture_height: 0,
         }
@@ -202,69 +209,48 @@ pub(crate) fn resolve_texture_faces(
     context_label: &str,
     texture_value: &Value,
 ) -> Result<[u32; 6], String> {
-    let mut face_names: [String; 6] = Default::default();
-    if let Some(string_value) = texture_value.as_str() {
-        if string_value.is_empty() {
-            return Err(format!("{context_label}: campo 'texture' vazio"));
-        }
-        for name in &mut face_names {
-            *name = string_value.to_string();
-        }
-    } else if let Some(object) = texture_value.as_object() {
-        if let Some(all_val) = object.get("all") {
-            let all_str = all_val
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| {
-                    format!("{context_label}: 'texture.all' deve ser string não vazia")
-                })?;
-            for name in &mut face_names {
-                *name = all_str.to_string();
+    let mut faces: [Option<TextureReference>; 6] = Default::default();
+    match texture_value.as_object() {
+        Some(object) if !is_texture_sheet(object) => {
+            validate_texture_object_keys(context_label, object)?;
+            let read_face = |key: &str| -> Result<Option<TextureReference>, String> {
+                object
+                    .get(key)
+                    .map(|value| {
+                        read_texture_reference(&format!("{context_label}: 'texture.{key}'"), value)
+                    })
+                    .transpose()
+            };
+            if let Some(reference) = read_face("all")? {
+                faces.fill(Some(reference));
+            }
+            if let Some(reference) = read_face("sides")? {
+                for slot in [0, 1, 4, 5] {
+                    faces[slot] = Some(reference.clone());
+                }
+            }
+            for (key, slot) in TEXTURE_FACE_KEYS.into_iter().zip(TEXTURE_FACE_TO_SLOT) {
+                if let Some(reference) = read_face(key)? {
+                    faces[slot] = Some(reference);
+                }
+                if faces[slot].is_none() {
+                    return Err(format!(
+                        "{context_label}: face '{key}' sem textura definida (use 'all', 'sides' ou especifique a face)"
+                    ));
+                }
             }
         }
-        if let Some(sides_val) = object.get("sides") {
-            let sides_str = sides_val
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| {
-                    format!("{context_label}: 'texture.sides' deve ser string não vazia")
-                })?;
-            for slot in [0, 1, 4, 5] {
-                face_names[slot] = sides_str.to_string();
-            }
-        }
-        let face_keys = ["top", "bottom", "front", "back", "left", "right"];
-        for (key_index, key) in face_keys.iter().enumerate() {
-            if let Some(face_val) = object.get(*key) {
-                let face_str = face_val
-                    .as_str()
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| {
-                        format!("{context_label}: 'texture.{key}' deve ser string não vazia")
-                    })?;
-                face_names[TEXTURE_FACE_TO_SLOT[key_index]] = face_str.to_string();
-            }
-        }
-        for (key_index, key) in face_keys.iter().enumerate() {
-            if face_names[TEXTURE_FACE_TO_SLOT[key_index]].is_empty() {
-                return Err(format!(
-                    "{context_label}: face '{key}' sem textura definida (use 'all', 'sides' ou especifique a face)"
-                ));
-            }
-        }
-        validate_texture_object_keys(context_label, object)?;
-    } else {
-        return Err(format!(
-            "{context_label}: campo 'texture' deve ser string ou objeto"
-        ));
+        _ => faces.fill(Some(read_texture_reference(
+            &format!("{context_label}: 'texture'"),
+            texture_value,
+        )?)),
     }
 
-    let mut face_layers = [0u32; 6];
-    for slot in 0..6 {
-        face_layers[slot] =
-            resolve_and_decode_texture_layer(state, resolved, context_label, &face_names[slot])?;
+    let mut packed_faces = [0u32; 6];
+    for (packed_face, reference) in packed_faces.iter_mut().zip(faces.iter().flatten()) {
+        *packed_face = resolve_texture_face(state, resolved, context_label, reference)?;
     }
-    Ok(face_layers)
+    Ok(packed_faces)
 }
 
 pub(crate) fn resolve_and_decode_texture_layer(
@@ -273,59 +259,21 @@ pub(crate) fn resolve_and_decode_texture_layer(
     context_label: &str,
     texture_name: &str,
 ) -> Result<u32, String> {
-    let entry = resolved
-        .textures
-        .get(texture_name)
-        .ok_or_else(|| format!("{context_label}: textura '{texture_name}' não encontrada"))?;
+    let entry = find_texture(resolved, context_label, texture_name)?;
     if let Some(&cached_layer) = state.texture_hash_cache.get(&entry.content_hash) {
         return Ok(cached_layer);
     }
 
-    let decoded = image::load_from_memory_with_format(&entry.png_bytes, ImageFormat::Png)
-        .map_err(|error| {
-            format!("{context_label}: falha ao decodificar textura '{texture_name}': {error}")
-        })?
-        .to_rgba8();
-    let width = decoded.width();
-    let height = decoded.height();
-    if width == 0 || height == 0 || width > MAX_ASSET_TEXTURE_DIM || height > MAX_ASSET_TEXTURE_DIM {
-        return Err(format!(
-            "{context_label}: dimensões inválidas em '{texture_name}' ({width}x{height})"
-        ));
-    }
-
-    let (layer_width, layer_height) = (width as usize, height as usize);
-    if state.texture_width == 0 {
-        state.texture_width = layer_width;
-        state.texture_height = layer_height;
-    }
-    let same_proportion =
-        state.texture_height * layer_width == layer_height * state.texture_width;
-    let fits_current = same_proportion
-        && layer_width <= state.texture_width
-        && state.texture_width.is_multiple_of(layer_width);
-    let extends_current = same_proportion
-        && layer_width > state.texture_width
-        && layer_width.is_multiple_of(state.texture_width);
-    if extends_current {
-        state.texture_width = layer_width;
-        state.texture_height = layer_height;
-    } else if !fits_current {
-        return Err(format!(
-            "{context_label}: textura '{texture_name}' tem dimensões {width}x{height}, que não são múltiplo inteiro de {}x{}",
-            state.texture_width, state.texture_height
-        ));
-    }
-
-    let mut rgba_pixels = decoded.into_raw();
-    flip_rows_rgba(&mut rgba_pixels, width as usize, height as usize);
-
-    let layer_index = state.texture_layers.len() as u32;
-    state.texture_layers.push(DecodedTextureLayer {
-        width: layer_width,
-        height: layer_height,
+    let (width, height, rgba_pixels) =
+        decode_texture(context_label, texture_name, &entry.png_bytes)?;
+    let layer_index = append_texture_layer(
+        state,
+        context_label,
+        texture_name,
+        width,
+        height,
         rgba_pixels,
-    });
+    )?;
     state
         .texture_hash_cache
         .insert(entry.content_hash, layer_index);
@@ -355,6 +303,127 @@ pub(crate) fn build_texture_mip_chain(
         max_mip_levels,
         true,
     ))
+}
+
+fn read_texture_reference(field_label: &str, value: &Value) -> Result<TextureReference, String> {
+    let reference = TextureReference::from_json(value)
+        .map_err(|error| format!("{field_label} inválida: {error}"))?;
+    if reference.name.is_empty() {
+        return Err(format!("{field_label} vazia"));
+    }
+    Ok(reference)
+}
+
+fn find_texture<'pack>(
+    resolved: &'pack ResolvedPack,
+    context_label: &str,
+    texture_name: &str,
+) -> Result<&'pack ResolvedTextureEntry, String> {
+    resolved
+        .textures
+        .get(texture_name)
+        .ok_or_else(|| format!("{context_label}: textura '{texture_name}' não encontrada"))
+}
+
+fn resolve_texture_face(
+    state: &mut BuilderState,
+    resolved: &ResolvedPack,
+    context_label: &str,
+    reference: &TextureReference,
+) -> Result<u32, String> {
+    let Some(animation) = &reference.animation else {
+        return resolve_and_decode_texture_layer(state, resolved, context_label, &reference.name);
+    };
+    let entry = find_texture(resolved, context_label, &reference.name)?;
+    let (width, height, rgba_pixels) =
+        decode_texture(context_label, &reference.name, &entry.png_bytes)?;
+    let layout = animation
+        .layout(width, height)
+        .map_err(|error| format!("{context_label}: textura '{}': {error}", reference.name))?;
+    let cache_key = (entry.content_hash, layout);
+    if let Some(&base_layer) = state.texture_sheet_cache.get(&cache_key) {
+        return Ok(animation.pack_face(base_layer, layout.frames));
+    }
+
+    let base_layer = state.texture_layers.len() as u32;
+    for frame in 0..layout.frames {
+        append_texture_layer(
+            state,
+            context_label,
+            &reference.name,
+            layout.frame_width,
+            layout.frame_height,
+            layout.frame_pixels(&rgba_pixels, frame),
+        )?;
+    }
+    state.texture_sheet_cache.insert(cache_key, base_layer);
+    Ok(animation.pack_face(base_layer, layout.frames))
+}
+
+fn decode_texture(
+    context_label: &str,
+    texture_name: &str,
+    png_bytes: &[u8],
+) -> Result<(u32, u32, Vec<u8>), String> {
+    let decoded = image::load_from_memory_with_format(png_bytes, ImageFormat::Png)
+        .map_err(|error| {
+            format!("{context_label}: falha ao decodificar textura '{texture_name}': {error}")
+        })?
+        .to_rgba8();
+    let (width, height) = decoded.dimensions();
+    if width == 0 || height == 0 || width > MAX_ASSET_TEXTURE_DIM || height > MAX_ASSET_TEXTURE_DIM
+    {
+        return Err(format!(
+            "{context_label}: dimensões inválidas em '{texture_name}' ({width}x{height})"
+        ));
+    }
+    Ok((width, height, decoded.into_raw()))
+}
+
+fn append_texture_layer(
+    state: &mut BuilderState,
+    context_label: &str,
+    texture_name: &str,
+    width: u32,
+    height: u32,
+    mut rgba_pixels: Vec<u8>,
+) -> Result<u32, String> {
+    let (layer_width, layer_height) = (width as usize, height as usize);
+    if state.texture_width == 0 {
+        state.texture_width = layer_width;
+        state.texture_height = layer_height;
+    }
+    let same_proportion = state.texture_height * layer_width == layer_height * state.texture_width;
+    let fits_current = same_proportion
+        && layer_width <= state.texture_width
+        && state.texture_width.is_multiple_of(layer_width);
+    let extends_current = same_proportion
+        && layer_width > state.texture_width
+        && layer_width.is_multiple_of(state.texture_width);
+    if extends_current {
+        state.texture_width = layer_width;
+        state.texture_height = layer_height;
+    } else if !fits_current {
+        return Err(format!(
+            "{context_label}: textura '{texture_name}' tem dimensões {width}x{height}, que não são múltiplo inteiro de {}x{}",
+            state.texture_width, state.texture_height
+        ));
+    }
+
+    let layer_index = state.texture_layers.len() as u32;
+    if layer_index > TEXTURE_FACE_LAYER_MASK {
+        return Err(format!(
+            "{context_label}: o pacote passou de {} camadas de textura",
+            TEXTURE_FACE_LAYER_MASK + 1
+        ));
+    }
+    flip_rows_rgba(&mut rgba_pixels, layer_width, layer_height);
+    state.texture_layers.push(DecodedTextureLayer {
+        width: layer_width,
+        height: layer_height,
+        rgba_pixels,
+    });
+    Ok(layer_index)
 }
 
 fn enlarged_layer_pixels(layer: &DecodedTextureLayer, target_width: usize) -> Cow<'_, [u8]> {

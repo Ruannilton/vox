@@ -890,6 +890,13 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Distância**: o tufo encolhe entre `56` e `80` blocos e depois deixa de ser emitido. O LOD coarse não muda.
 - **Simulação**: `python tools/sim/foliage_sim.py` confere orçamento e sobra, lendo as constantes do shader.
 
+## Texturas animadas (`animated-textures`)
+
+- **Campo**: `"texture": { "sheet": "fogo", "columns": 4, "rows": 2, "frame_ms": 110 }`, no bloco todo ou em uma face. Campos e limites em [estrutura-mod-vmod.md](sdk/estrutura-mod-vmod.md).
+- **Bits de `albedo_faces`**: camada base `0..11`, quadros menos um `12..17`, duração em `10 ms` `18..28`, vai e volta `29`, mistura `30`. Quem só precisa da camada usa `BlockDefinition::face_texture_layer`.
+- **Memória**: cada quadro é uma camada com mipmaps. Uma folha usada por vários blocos entra uma vez no pacote.
+- **Simulação**: `python tools/sim/texture_animation_sim.py` confere bits, ordem dos quadros e ritmo depois de horas de jogo.
+
 ## Conteúdo do mod `core`
 
 - Gerar: `python tools/core_content/generate.py`. Conferir: `python tools/core_content/check.py`.

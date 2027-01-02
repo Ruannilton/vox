@@ -102,7 +102,7 @@ pub fn sync_ui_data_store(
     let icon_layer = assets
         .registry
         .get(snapshot.selected_block as usize)
-        .map(|definition| definition.albedo_faces[4])
+        .map(|definition| definition.face_texture_layer(4))
         .unwrap_or(0);
     store.set("player.selected_block_icon", UiValue::Icon(icon_layer));
     store.set(
@@ -131,7 +131,7 @@ pub fn sync_ui_data_store(
             assets
                 .registry
                 .get(block_id as usize)
-                .map(|definition| definition.albedo_faces[4])
+                .map(|definition| definition.face_texture_layer(4))
                 .unwrap_or(0)
         } else {
             0

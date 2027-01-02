@@ -646,7 +646,7 @@ impl VoxApp {
                 let icon_layer = voxel_assets
                     .registry
                     .get(block_index)
-                    .map(|definition| definition.albedo_faces[4])
+                    .map(|definition| definition.face_texture_layer(4))
                     .unwrap_or(0);
                 selector_blocks.push(SelectorBlockEntry {
                     block_id: block_index as u32,

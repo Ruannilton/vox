@@ -5,14 +5,19 @@
     "top": "lareira_lado",
     "bottom": "lareira_lado",
     "front": "lareira_lado",
-    "back": "lareira_frente",
+    "back": {
+      "sheet": "lareira_frente",
+      "columns": 4,
+      "rows": 2,
+      "frame_ms": 110
+    },
     "left": "lareira_lado",
     "right": "lareira_lado"
   },
   "emission": [
-    1.0,
-    0.55,
-    0.2
+    0.05,
+    0.02,
+    0.005
   ],
   "light": {
     "type": "point",

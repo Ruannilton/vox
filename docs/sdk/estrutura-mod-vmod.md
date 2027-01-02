@@ -84,6 +84,13 @@ Aceita um objeto único, um array `[...]` ou `{"blocks": [...]}`.
 - `name` *(obrigatório, sem `:`)*
 - `mesh` *(obrigatório)*: `"builtin:cube"`, `"builtin:cross"`, `{"builtin": "inset_cube", "inset": 0.0625}` (`inset` em `[0, 0.5)`) ou nome/caminho de malha `.json` / `.vmesh`.
 - `texture` *(obrigatório)*: string única ou objeto com `all`, `sides`, `top`, `bottom`, `front`, `back`, `left`, `right`.
+  - **Textura animada**: no lugar do nome do PNG, no bloco todo ou em qualquer face, usar um objeto. Exemplo: `"texture": {"sheet": "fogo", "columns": 4, "rows": 2, "frame_ms": 110}`.
+    - `sheet` *(obrigatório)*: PNG com os quadros, lidos da esquerda para a direita e de cima para baixo. O limite de `256×256` vale para a folha inteira; o tamanho do quadro segue a regra das demais texturas.
+    - `columns`, `rows`: divisão da folha. Sem os dois, ela é uma tira de quadros quadrados; com só um, o outro vale `1`.
+    - `frames` *(padrão `columns × rows`)*: de `2` a `64`. Use quando sobram espaços no fim da folha.
+    - `frame_ms` *(padrão `100`)*: tempo de cada quadro, de `10` a `20470`, em passos de `10`.
+    - `mode` *(padrão `"loop"`)*: `"ping_pong"` vai até o último quadro e volta.
+    - `blend` *(padrão `false`)*: mistura um quadro com o próximo, para brilhos e líquidos lentos.
 - `transparent`, `translucent`, `opacity`, `roughness`, `cast_shadows`, `solid`, `dynamic_light`, `tags` (opcionais).
 - `cull_neighbors` *(padrão `!transparent && solid`; `false` trata o bloco como ar no culling de faces vizinhas, sem afetar colisão)*, `render_inner_faces` *(padrão `false`; emite faces traseiras, ex.: grades e vidros)*, `cull_same_block` *(padrão `false`; suprime a face entre dois blocos iguais)*.
 - `foliage` *(opcional)*: objeto com três chaves booleanas, todas `false` por padrão.

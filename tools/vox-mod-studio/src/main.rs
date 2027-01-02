@@ -21,6 +21,7 @@ mod ore_model;
 mod ore_preview;
 mod presets;
 mod slang_validator;
+mod texture_frames;
 mod ui;
 mod vegetation_model;
 mod vegetation_preview;
@@ -135,7 +136,7 @@ fn run_smoke_test() -> Result<(), String> {
     let mut renderer = GlSceneRenderer::create(256, 256)?;
     let block_cam = OrbitCamera::for_block();
     let block_pixels =
-        renderer.render_block_preview(&project.blocks[0], &project, &block_cam, 256, 256)?;
+        renderer.render_block_preview(&project.blocks[0], &project, &block_cam, 0.0, 256, 256)?;
     if block_pixels.len() != 256 * 256 * 4 {
         return Err("tamanho inesperado do framebuffer de bloco".to_string());
     }

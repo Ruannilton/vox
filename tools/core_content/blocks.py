@@ -202,17 +202,16 @@ def write_walls(blocks: BlockSet) -> None:
 def write_furniture(blocks: BlockSet) -> None:
     hearth = textures.bricks("lareira_frente", palette.CLAY_REDS, palette.CREAMS[1])
     hearth.rectangle(3, 5, 12, 15, "#1B1512")
-    for column in range(4, 12):
-        for row in range(15 - hearth.integer(3, 8), 16):
-            hearth.put(column, row, palette.GOLDS[2 + (row > 11)] if hearth.chance(0.7) else palette.MUSHROOM_REDS[3])
-    hearth.save()
+    flames = textures.flames(hearth, "lareira_frente", range(4, 12), 15, 10, 8, [palette.MUSHROOM_REDS[2], palette.MUSHROOM_REDS[3], *palette.GOLDS[2:]])
+    fireplace = textures.Sheet("lareira_frente", flames, 4)
+    fireplace.save()
     textures.bricks("lareira_lado", palette.CLAY_REDS, palette.CREAMS[1]).save()
-    fire = {"emission": [1.0, 0.55, 0.2], "light": light([1.0, 0.66, 0.32], 3.0, 9.0, 0.5, flicker=0.2)}
+    fire = {"emission": [0.05, 0.02, 0.005], "light": light([1.0, 0.66, 0.32], 3.0, 9.0, 0.5, flicker=0.2)}
     faces = {"norte": "front", "sul": "front", "leste": "right", "oeste": "left"}
     faces["norte"] = "back"
     for direction in DIRECTIONS:
         sides = {face: "lareira_lado" for face in ("top", "bottom", "front", "back", "left", "right")}
-        sides[faces[direction]] = "lareira_frente"
+        sides[faces[direction]] = fireplace.reference(110)
         blocks.cube(f"lareira_{direction}", sides, **fire)
     blocks.shaped("chamine", "pilar", "lareira_lado", particles=[{"effect": "fumaca", "rate": 0.8, "offset": [0, 0.6, 0], "area": [0.2, 0.1, 0.2]}])
     textures.planks("mesa", palette.HONEYS).save()

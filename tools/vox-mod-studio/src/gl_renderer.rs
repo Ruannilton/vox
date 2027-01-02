@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
 use glow::HasContext;
+use vox_vpack::texture_animation::TextureReference;
 use vox_vpack::vmesh::{
     PreviewVertex, builtin_cross_preview_vertices, builtin_cube_preview_vertices,
     builtin_inset_cube_preview_vertices, parse_vmesh, vmesh_lod0_preview_vertices,
@@ -11,6 +12,7 @@ use vox_vpack::vmesh::{
 use crate::gl_context::OffscreenGlContext;
 use crate::model::{BlockAsset, BlockMeshSpec, ModProject, StaticStructureAsset, TextureAsset};
 use crate::noise_preview::{BiomeColumnSampler, NoisePreviewParams, build_vpack_biomes};
+use crate::texture_frames::texture_frame_at;
 use vox_vpack::{
     GraphEvalContext, NOISE_GRAPH_INVALID_ID, NoiseGraphDocument, STRUCTURE_CELL_SIZE,
     compile_noise_graphs, eval_graph_value_cpu, structure_cell_candidate,
@@ -323,7 +325,7 @@ impl TerrainStrata {
 #[derive(Default)]
 struct StructureMeshCache {
     key: Option<(u64, Option<u32>)>,
-    batches: BTreeMap<Option<String>, Vec<GlMeshVertex>>,
+    batches: BTreeMap<Option<TextureReference>, Vec<GlMeshVertex>>,
 }
 
 pub struct GlSceneRenderer {
@@ -419,6 +421,7 @@ impl GlSceneRenderer {
         block: &BlockAsset,
         project: &ModProject,
         camera: &OrbitCamera,
+        time_seconds: f64,
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, String> {
@@ -453,17 +456,17 @@ impl GlSceneRenderer {
             }
             BlockMeshSpec::BuiltinCube => {
                 let preview = builtin_cube_preview_vertices();
-                self.draw_textured_faces(&preview, block, project, mvp);
+                self.draw_textured_faces(&preview, block, project, mvp, time_seconds);
             }
             BlockMeshSpec::BuiltinInsetCube { inset } => {
                 let preview = builtin_inset_cube_preview_vertices(*inset);
-                self.draw_textured_faces(&preview, block, project, mvp);
+                self.draw_textured_faces(&preview, block, project, mvp, time_seconds);
             }
             BlockMeshSpec::BuiltinCross => {
                 let preview = builtin_cross_preview_vertices();
-                let tex = project.find_texture(block.texture.primary_name());
+                let texture = texture_frame_at(project, block.texture.primary(), time_seconds);
                 let verts = to_gl_vertices(&preview);
-                self.draw_mesh(&verts, mvp, tex, block.emission);
+                self.draw_mesh(&verts, mvp, texture.as_deref(), block.emission);
             }
         }
 
@@ -700,11 +703,11 @@ impl GlSceneRenderer {
                 batches: build_structure_textured_batches(structure, project, active_slice_y),
             };
         }
-        for (tex_name_opt, verts) in &self.structure_mesh_cache.batches {
-            let tex_asset = tex_name_opt
-                .as_deref()
-                .and_then(|name| project.find_texture(name));
-            self.draw_mesh(verts, mvp, tex_asset, [0.0, 0.0, 0.0]);
+        for (reference, verts) in &self.structure_mesh_cache.batches {
+            let texture = reference
+                .as_ref()
+                .and_then(|reference| texture_frame_at(project, reference, 0.0));
+            self.draw_mesh(verts, mvp, texture.as_deref(), [0.0, 0.0, 0.0]);
         }
 
         if let Some(v) = hover_voxel {
@@ -1074,8 +1077,9 @@ impl GlSceneRenderer {
         block: &BlockAsset,
         project: &ModProject,
         mvp: Mat4,
+        time_seconds: f64,
     ) {
-        let face_names = block.texture.face_textures();
+        let faces = block.texture.faces();
         for face in 0..6u32 {
             let face_verts: Vec<GlMeshVertex> = preview
                 .iter()
@@ -1090,8 +1094,8 @@ impl GlSceneRenderer {
             if face_verts.is_empty() {
                 continue;
             }
-            let tex = project.find_texture(face_names[face as usize]);
-            self.draw_mesh(&face_verts, mvp, tex, block.emission);
+            let texture = texture_frame_at(project, faces[face as usize], time_seconds);
+            self.draw_mesh(&face_verts, mvp, texture.as_deref(), block.emission);
         }
     }
 
@@ -1204,8 +1208,8 @@ fn build_structure_textured_batches(
     structure: &StaticStructureAsset,
     project: &ModProject,
     active_slice_y: Option<u32>,
-) -> BTreeMap<Option<String>, Vec<GlMeshVertex>> {
-    let mut batches: BTreeMap<Option<String>, Vec<GlMeshVertex>> = BTreeMap::new();
+) -> BTreeMap<Option<TextureReference>, Vec<GlMeshVertex>> {
+    let mut batches: BTreeMap<Option<TextureReference>, Vec<GlMeshVertex>> = BTreeMap::new();
     let max_y = active_slice_y
         .map(|s| (s + 1).min(structure.size[1]))
         .unwrap_or(structure.size[1]);
@@ -1311,7 +1315,7 @@ fn build_structure_textured_batches(
                     continue;
                 }
 
-                let face_textures = block_opt.map(|b| b.texture.face_textures());
+                let face_textures = block_opt.map(|block| block.texture.faces());
 
                 for (face_idx, &(neighbor, normal, corners)) in face_defs.iter().enumerate() {
                     let nx = x as i32 + neighbor[0];
@@ -1322,12 +1326,11 @@ fn build_structure_textured_batches(
                         continue;
                     }
                     let tex_key = face_textures.and_then(|ft| {
-                        let name = ft[face_idx];
-                        if project.find_texture(name).is_some() {
-                            Some(name.to_string())
-                        } else {
-                            None
-                        }
+                        let reference = ft[face_idx];
+                        project
+                            .find_texture(&reference.name)
+                            .is_some()
+                            .then(|| reference.clone())
                     });
                     let vert_color = if tex_key.is_some() {
                         [1.0, 1.0, 1.0, 1.0]
@@ -1776,7 +1779,7 @@ mod tests {
         let mut renderer = GlSceneRenderer::create(128, 128).expect("criar GlSceneRenderer");
         let block_cam = OrbitCamera::for_block();
         let block_pixels = renderer
-            .render_block_preview(&project.blocks[0], &project, &block_cam, 128, 128)
+            .render_block_preview(&project.blocks[0], &project, &block_cam, 0.0, 128, 128)
             .expect("render bloco");
         assert_eq!(block_pixels.len(), 128 * 128 * 4);
 

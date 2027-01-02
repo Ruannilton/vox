@@ -1,3 +1,4 @@
+import math
 import zlib
 
 import numpy
@@ -39,9 +40,30 @@ class Canvas:
         return colors[self.integer(0, len(colors) - 1)]
 
     def save(self) -> None:
-        path = CORE_DIRECTORY / "textures" / f"{self.name}.png"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        Image.fromarray(self.pixels, "RGBA").save(path)
+        save_pixels(self.name, self.pixels)
+
+
+class Sheet:
+    def __init__(self, name: str, frames: list[Canvas], columns: int) -> None:
+        self.name = name
+        self.columns = columns
+        self.rows = len(frames) // columns
+        self.pixels = numpy.concatenate([
+            numpy.concatenate([frame.pixels for frame in frames[first:first + columns]], axis=1)
+            for first in range(0, len(frames), columns)
+        ])
+
+    def save(self) -> None:
+        save_pixels(self.name, self.pixels)
+
+    def reference(self, frame_ms: int, **fields) -> dict:
+        return {"sheet": self.name, "columns": self.columns, "rows": self.rows, "frame_ms": frame_ms, **fields}
+
+
+def save_pixels(name: str, pixels: numpy.ndarray) -> None:
+    path = CORE_DIRECTORY / "textures" / f"{name}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(pixels, "RGBA").save(path)
 
 
 def tileable_noise(canvas: Canvas, cell: int) -> numpy.ndarray:
@@ -70,6 +92,25 @@ def grainy(name: str, shades: list[str], contrast: float = 1.0) -> Canvas:
             index = int(numpy.clip(values[row, column], 0, 0.999) * len(shades))
             canvas.put(column, row, shades[index])
     return canvas
+
+
+def flames(background: Canvas, name: str, columns: range, floor: int, tallest: int, frame_count: int, shades: list[str]) -> list[Canvas]:
+    tongues = [(background.integer(1, 2), background.random.random(), background.integer(2, 3), background.random.random()) for _ in columns]
+    frames = []
+    for frame in range(frame_count):
+        canvas = Canvas(name)
+        canvas.pixels = background.pixels.copy()
+        moment = frame / frame_count
+        for index, column in enumerate(columns):
+            slow, slow_phase, fast, fast_phase = tongues[index]
+            arch = 1.0 - abs(2 * index / (len(columns) - 1) - 1) ** 2 * 0.55
+            sway = 0.3 * math.sin(2 * math.pi * (slow * moment + slow_phase)) + 0.18 * math.sin(2 * math.pi * (fast * moment + fast_phase))
+            height = min(tallest, max(2, round(tallest * arch * (0.68 + sway))))
+            for level in range(height):
+                heat = 1.0 - level / height
+                canvas.put(column, floor - level, shades[min(int(heat * len(shades)), len(shades) - 1)])
+        frames.append(canvas)
+    return frames
 
 
 def planks(name: str, shades: list[str]) -> Canvas:

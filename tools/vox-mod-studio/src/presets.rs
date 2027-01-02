@@ -1235,7 +1235,7 @@ mod tests {
             ..ModProject::new_starter()
         };
         let block = build_block_preset(&project, BlockPresetKind::Plant, None);
-        assert!(block.texture.primary_name().is_empty());
+        assert!(block.texture.primary().name.is_empty());
         assert_eq!(block.mesh, BlockMeshSpec::BuiltinCross);
     }
 }

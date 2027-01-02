@@ -10,6 +10,7 @@ pub mod noise_graph;
 pub mod ores;
 pub mod particles;
 pub mod terrain_fit;
+pub mod texture_animation;
 pub mod texture_mips;
 pub mod types;
 pub mod underground;

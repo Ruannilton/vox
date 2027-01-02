@@ -6,6 +6,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::select::Select;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use vox_vpack::texture_animation::TextureReference;
 
 use crate::atmosphere_model::{BiomeTintKind, BlockBiomeTintSpec};
 use crate::gl_renderer::OrbitCamera;
@@ -27,6 +28,7 @@ use crate::ui::controls::{
     render_foldered_list_panel, render_searchable_select, render_segmented, render_vertical_resize_handle,
     render_workspace_toolbar,
 };
+use crate::ui::texture_animation_form::render_texture_animation_section;
 use crate::ui::theme::{
     RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, studio_accent, studio_border, studio_danger,
     studio_field, studio_muted, studio_raised, studio_raised_hover, studio_selection_bg,
@@ -38,6 +40,7 @@ pub fn render_blocks_tab(
     window: &mut Window,
     cx: &mut Context<VoxModStudioApp>,
 ) -> impl IntoElement {
+    app.keep_texture_animation_preview_running(window, cx);
     let selected_idx = app
         .selected_block_index
         .min(app.project.blocks.len().saturating_sub(1));
@@ -100,7 +103,7 @@ pub fn render_blocks_tab(
 
     let active_tex_name = current_block
         .as_ref()
-        .map(|b| active_slot_texture(&b.texture, app.active_texture_slot).to_string())
+        .map(|b| active_slot_texture(&b.texture, app.active_texture_slot).name.clone())
         .unwrap_or_default();
 
     let dock_header_controls = div()
@@ -117,13 +120,12 @@ pub fn render_blocks_tab(
                 ("faces", "6 faces"),
             ],
             tex_mode_index,
-            move |this, idx, _, cx| {
+            move |this, idx, window, cx| {
                 let block_idx = this
                     .selected_block_index
                     .min(this.project.blocks.len().saturating_sub(1));
                 if let Some(blk) = this.project.blocks.get_mut(block_idx) {
-                    let base = active_slot_texture(&blk.texture, this.active_texture_slot)
-                        .to_string();
+                    let base = active_slot_texture(&blk.texture, this.active_texture_slot).clone();
                     blk.texture = match idx {
                         0 => BlockTextureSpec::All(base),
                         1 => BlockTextureSpec::TopSidesBottom {
@@ -141,6 +143,7 @@ pub fn render_blocks_tab(
                         },
                     };
                     this.active_texture_slot = 0;
+                    this.sync_texture_animation_controls(window, cx);
                     this.mark_project_dirty();
                     this.block_preview_dirty = true;
                     this.thumbnails_dirty = true;
@@ -154,7 +157,7 @@ pub fn render_blocks_tab(
             let slot_labels = if tex_mode_index == 1 {
                 ["Topo", "Lados", "Base"].as_slice()
             } else {
-                ["+X", "-X", "+Y", "-Y", "+Z", "-Z"].as_slice()
+                ["Topo", "Base", "Frente", "Trás", "Esquerda", "Direita"].as_slice()
             };
             let current_slot = app.active_texture_slot.min(slot_count - 1);
             let slot_label = format!("{}: {}", slot_labels[current_slot], active_tex_name);
@@ -162,8 +165,9 @@ pub fn render_blocks_tab(
                 Button::new("blk-face-slot-cycle")
                     .label(slot_label)
                     .h(px(28.0))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.active_texture_slot = (this.active_texture_slot + 1) % slot_count;
+                        this.sync_texture_animation_controls(window, cx);
                         cx.notify();
                     })),
             )
@@ -234,12 +238,14 @@ pub fn render_blocks_tab(
                 .gap(px(SPACE_1))
                 .rounded(px(RADIUS_CONTROL))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     let idx = this
                         .selected_block_index
                         .min(this.project.blocks.len().saturating_sub(1));
                     if let Some(blk) = this.project.blocks.get_mut(idx) {
-                        blk.texture.set_slot(this.active_texture_slot, tex_for_click.clone());
+                        *blk.texture.slot_mut(this.active_texture_slot) =
+                            TextureReference::still(tex_for_click.clone());
+                        this.sync_texture_animation_controls(window, cx);
                         this.mark_project_dirty();
                         this.block_preview_dirty = true;
                         this.thumbnails_dirty = true;
@@ -693,6 +699,7 @@ fn render_block_inspector(
                         })),
                 ),
         )
+        .child(render_texture_animation_section(app, block, cx))
         .child(render_inspector_section(
             "block-props",
             "Propriedades",
@@ -1299,12 +1306,9 @@ fn render_block_inspector(
         ))
 }
 
-fn active_slot_texture(spec: &BlockTextureSpec, slot: usize) -> &str {
-    let slots = spec.slot_names();
-    slots
-        .get(slot % slots.len().max(1))
-        .map(|(_, name)| *name)
-        .unwrap_or("")
+fn active_slot_texture(spec: &BlockTextureSpec, slot: usize) -> &TextureReference {
+    let slots = spec.slots();
+    slots[slot % slots.len()]
 }
 
 fn compose_placement_rules(require_soil: bool, require_sky: bool) -> Option<serde_json::Value> {

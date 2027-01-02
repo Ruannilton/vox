@@ -21,6 +21,16 @@ def local(name: str) -> str:
     return name.removeprefix(CORE_PREFIX)
 
 
+def texture_names(texture: str | dict | None) -> list[str]:
+    if isinstance(texture, str):
+        return [texture]
+    if not texture:
+        return []
+    if "sheet" in texture:
+        return [texture["sheet"]]
+    return [name for face in texture.values() for name in texture_names(face)]
+
+
 class Checker:
     def __init__(self, core: Path) -> None:
         self.core = core
@@ -52,8 +62,7 @@ class Checker:
     def check_blocks(self) -> None:
         for name, block in self.blocks.items():
             owner = f"bloco {name}"
-            texture = block.get("texture")
-            for reference in (texture.values() if isinstance(texture, dict) else [texture] if texture else []):
+            for reference in texture_names(block.get("texture")):
                 self.expect(reference in self.textures, f"{owner}: textura '{reference}' nao existe")
             mesh = block.get("mesh")
             if isinstance(mesh, str) and not mesh.startswith(BUILTIN_MESHES):
