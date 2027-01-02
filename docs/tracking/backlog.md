@@ -49,6 +49,10 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-CPU-POST | **Pós-processamento 3D pós-voxels na CPU** | Etapa opcional `CpuPostProcessing` para regras que precisem inspecionar o volume 3D gerado antes da exposição ao render/física |
+| BLK-135 | **Cenários limitados para mods e testes** | [bounded-scenarios](../especificacoes/bounded-scenarios/plan.md): mapas como um castelo, no mundo infinito, com uma parede invisível para o jogador |
+| BLK-136 | **Cenário realmente finito** | Opção B da `ADR-W2`: só existem os chunks do cenário, sem terreno em volta, com menos memória e carga. Plano completo e 17 tasks na [versão c4b93d4](https://github.com/Ruannilton/vox/blob/c4b93d422254bfda4909f156362426010eccc3ba/docs/especificacoes/bounded-scenarios/plan.md) da especificação. Depende do `BLK-135` |
+| BLK-137 | **Mini games em cenários** | Zonas, pontos marcados, teleporte do jogador e reinício pelo SDK, e progresso salvo. Depende do `BLK-135` |
+| BLK-138 | **Cenários de teste gráfico e de estresse** | [stress-scenarios](../especificacoes/stress-scenarios/plan.md): cenas para conferir a imagem e levar cada sistema ao limite, com `vox stress` e relatório. Depende do `BLK-135` |
 
 ## Assets, Mods e Ferramentas
 
