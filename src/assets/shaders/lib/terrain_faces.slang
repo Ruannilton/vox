@@ -1,5 +1,6 @@
 import common;
 import brick_geometry;
+import geometry_list;
 
 struct TerrainFace {
     uint visible_index;
@@ -10,14 +11,8 @@ struct TerrainFace {
     bool is_template;
 };
 
-uint* terrain_face_state_ptr() {
-    uint64_t address = uint64_t(push_constants.batch_job_offset) | (uint64_t(push_constants.edit_job_offset) << 32u);
-    return (uint*)address;
-}
-
 uint2* terrain_face_records_ptr() {
-    uint command_words = 2u * TERRAIN_FACE_DRAW_MAXIMUM * TERRAIN_FACE_COMMAND_WORDS;
-    return (uint2*)(terrain_face_state_ptr() + TERRAIN_FACE_STATE_WORDS + command_words);
+    return (uint2*)geometry_list_at(push_constants.geometry_address, TERRAIN_FACE_CAPACITY, 0u).records();
 }
 
 // palavra 0: bits 0..15 = índice visível | bits 16..25 = brick | bits 26..30 = voxel | bit 31 = triângulo de template

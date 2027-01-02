@@ -26,7 +26,6 @@ groupshared uint shared_wave_vertex_totals[4];
 groupshared uint shared_wave_triangle_totals[4];
 groupshared uint shared_total_vertices;
 groupshared uint shared_total_triangles;
-groupshared uint shared_has_translucent;
 
 static const uint LOD_BAYER4X4[16] = {
     0u, 8u, 2u, 10u,
@@ -454,21 +453,11 @@ void build_brick_mesh(
     uint slot = chunk.storage_slot_index;
 
     load_shared_brick(chunk, brick, local_id.x);
-    if (local_id.x == 0u) shared_has_translucent = 0u;
     GroupMemoryBarrierWithGroupSync();
 
-    if (MESH_PASS_TRANSLUCENT != 0u) {
-        for (uint palette_idx = local_id.x; palette_idx < shared_palette_size; palette_idx += 32u) {
-            uint candidate_block_id = chunk_headers[slot].palette[palette_idx];
-            if ((global_block_registry[candidate_block_id].flags & BLOCK_DEFINITION_FLAG_TRANSLUCENT) != 0u) {
-                InterlockedOr(shared_has_translucent, 1u);
-            }
-        }
-        GroupMemoryBarrierWithGroupSync();
-        if (shared_has_translucent == 0u) {
-            SetMeshOutputCounts(0u, 0u);
-            return;
-        }
+    if (MESH_PASS_TRANSLUCENT != 0u && !shared_brick_has_translucent(slot, local_id.x)) {
+        SetMeshOutputCounts(0u, 0u);
+        return;
     }
 
     BrickVoxel voxel = resolve_brick_voxel(chunk, brick, local_id.x, MESH_PASS_TRANSLUCENT != 0u);

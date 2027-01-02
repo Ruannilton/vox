@@ -3,12 +3,15 @@ import lib.culling;
 import lib.foliage;
 import lib.geometry_vertices;
 import lib.brick_geometry;
+import lib.geometry_list;
 import lib.terrain_faces;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
-[[vk::constant_id(3)]] const uint TERRAIN_FACES_INDEXED = 1u;
+[[vk::constant_id(2)]] const uint MESH_PASS_TRANSLUCENT = 0u;
 
-static const uint UNINDEXED_QUAD_CORNERS[6] = { 0u, 1u, 2u, 0u, 2u, 3u };
+GeometryList terrain_faces() {
+    return geometry_list_at(push_constants.geometry_address, TERRAIN_FACE_CAPACITY, MESH_PASS_PHASE);
+}
 
 uint queued_item_count() {
     uint count_word = MESH_PASS_PHASE == 0u ? WORK_QUEUE_INDIRECT_X_WORD : HIZ_P2_INDIRECT_X_WORD;
@@ -18,24 +21,13 @@ uint queued_item_count() {
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void prepare_terrain_faces() {
-    uint* state = terrain_face_state_ptr();
-    if (MESH_PASS_PHASE == 0u) {
-        state[TERRAIN_FACE_COUNT_WORD] = 0u;
-        state[TERRAIN_FACE_OVERFLOW_WORD] = 0u;
-        state[TERRAIN_FACE_FIRST_PHASE_WORD] = 0u;
-    } else {
-        state[TERRAIN_FACE_FIRST_PHASE_WORD] = min(state[TERRAIN_FACE_COUNT_WORD], TERRAIN_FACE_CAPACITY);
-    }
-    uint item_count = queued_item_count();
-    state[TERRAIN_FACE_DISPATCH_WORD + 0u] = min(item_count, TERRAIN_FACE_GROUPS_PER_ROW);
-    state[TERRAIN_FACE_DISPATCH_WORD + 1u] = (item_count + TERRAIN_FACE_GROUPS_PER_ROW - 1u) / TERRAIN_FACE_GROUPS_PER_ROW;
-    state[TERRAIN_FACE_DISPATCH_WORD + 2u] = 1u;
+    terrain_faces().prepare(queued_item_count());
 }
 
 [shader("compute")]
 [numthreads(32, 1, 1)]
 void expand_terrain_faces(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
-    uint item_index = group_id.y * TERRAIN_FACE_GROUPS_PER_ROW + group_id.x;
+    uint item_index = geometry_list_item(group_id);
     if (item_index >= queued_item_count()) return;
 
     uint base_item = MESH_PASS_PHASE == 0u ? 0u : hiz_rejected_full_bricks_ptr()[5u];
@@ -45,7 +37,10 @@ void expand_terrain_faces(uint3 group_id : SV_GroupID, uint3 local_id : SV_Group
     load_shared_brick(chunk, brick, local_id.x);
     GroupMemoryBarrierWithGroupSync();
 
-    BrickVoxel voxel = resolve_brick_voxel(chunk, brick, local_id.x, false);
+    if (MESH_PASS_TRANSLUCENT != 0u
+        && !shared_brick_has_translucent(chunk.storage_slot_index, local_id.x)) return;
+
+    BrickVoxel voxel = resolve_brick_voxel(chunk, brick, local_id.x, MESH_PASS_TRANSLUCENT != 0u);
     uint face_count = 0u;
     if (voxel.is_fast_cube) {
         face_count = cube_quad_count(voxel);
@@ -53,17 +48,7 @@ void expand_terrain_faces(uint3 group_id : SV_GroupID, uint3 local_id : SV_Group
         face_count = template_visible_triangle_count(voxel);
     }
 
-    uint* state = terrain_face_state_ptr();
-    uint first_face = WavePrefixSum(face_count);
-    uint wave_face_count = WaveActiveSum(face_count);
-    uint wave_first_face = 0u;
-    if (WaveIsFirstLane() && wave_face_count > 0u) {
-        InterlockedAdd(state[TERRAIN_FACE_COUNT_WORD], wave_face_count, wave_first_face);
-        if (wave_first_face + wave_face_count > TERRAIN_FACE_CAPACITY) {
-            InterlockedOr(state[TERRAIN_FACE_OVERFLOW_WORD], 1u);
-        }
-    }
-    first_face += WaveReadLaneFirst(wave_first_face);
+    uint first_face = terrain_faces().allocate(face_count);
     if (face_count == 0u) return;
 
     uint2* records = terrain_face_records_ptr();
@@ -91,39 +76,13 @@ void expand_terrain_faces(uint3 group_id : SV_GroupID, uint3 local_id : SV_Group
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void finalize_terrain_faces() {
-    uint* state = terrain_face_state_ptr();
-    uint first_face = state[TERRAIN_FACE_FIRST_PHASE_WORD];
-    uint face_count = min(state[TERRAIN_FACE_COUNT_WORD], TERRAIN_FACE_CAPACITY) - first_face;
-    uint* commands = state + TERRAIN_FACE_STATE_WORDS
-        + MESH_PASS_PHASE * TERRAIN_FACE_DRAW_MAXIMUM * TERRAIN_FACE_COMMAND_WORDS;
-
-    if (TERRAIN_FACES_INDEXED == 0u) {
-        commands[0u] = face_count * 6u;
-        commands[1u] = 1u;
-        commands[2u] = first_face * 6u;
-        commands[3u] = 0u;
-        state[TERRAIN_FACE_DRAW_COUNT_WORD + MESH_PASS_PHASE] = min(face_count, 1u);
-        return;
-    }
-
-    uint draw_count = (face_count + TERRAIN_FACES_PER_DRAW - 1u) / TERRAIN_FACES_PER_DRAW;
-    for (uint draw = 0u; draw < draw_count; draw++) {
-        uint drawn_faces = draw * TERRAIN_FACES_PER_DRAW;
-        uint* command = commands + draw * TERRAIN_FACE_COMMAND_WORDS;
-        command[0u] = min(face_count - drawn_faces, TERRAIN_FACES_PER_DRAW) * 6u;
-        command[1u] = 1u;
-        command[2u] = 0u;
-        command[3u] = (first_face + drawn_faces) * 4u;
-        command[4u] = 0u;
-    }
-    state[TERRAIN_FACE_DRAW_COUNT_WORD + MESH_PASS_PHASE] = draw_count;
+    terrain_faces().finalize_quads();
 }
 
 [shader("vertex")]
 MeshVertex terrain_face_vertex(uint vertex_index : SV_VulkanVertexID) {
-    bool is_indexed = TERRAIN_FACES_INDEXED != 0u;
-    uint face_index = is_indexed ? vertex_index >> 2u : vertex_index / 6u;
-    uint quad_corner = is_indexed ? vertex_index & 3u : UNINDEXED_QUAD_CORNERS[vertex_index % 6u];
+    uint face_index = vertex_index >> 2u;
+    uint quad_corner = vertex_index & 3u;
 
     TerrainFace face = unpack_terrain_face(terrain_face_records_ptr()[face_index]);
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + face.visible_index];
@@ -148,5 +107,5 @@ MeshVertex terrain_face_vertex(uint vertex_index : SV_VulkanVertexID) {
     return cube_face_vertex(
         definition, face.block_id, world_voxel, voxel_min_world, cube_face,
         cube_face_quad_corner(cube_face, quad_corner), is_tuft, tuft_scale, has_uvs,
-        transition | cube_face_transition(definition, cube_face, false));
+        transition | cube_face_transition(definition, cube_face, MESH_PASS_TRANSLUCENT != 0u));
 }

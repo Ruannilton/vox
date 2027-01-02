@@ -1,6 +1,7 @@
 import common;
 import lib.wind;
 import lib.geometry_vertices;
+import lib.geometry_list;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 [[vk::constant_id(2)]] const uint MESH_PASS_TRANSLUCENT = 0u;
@@ -345,4 +346,69 @@ void build_heavy_meshlet(
     for (uint triangle_index = local_id.x; triangle_index < triangle_count; triangle_index += 32u) {
         tris[triangle_index] = unpack_triangle_indices(template_triangles[meshlet.triangle_offset + triangle_index]);
     }
+}
+
+// bits 0..16 = item da fila pesada | bits 17..23 = triângulo do meshlet
+static const uint HEAVY_TRIANGLE_ITEM_MASK = 0x1FFFFu;
+static const uint HEAVY_TRIANGLE_SHIFT = 17u;
+
+GeometryList heavy_triangles() {
+    return geometry_list_at(push_constants.geometry_address, HEAVY_TRIANGLE_CAPACITY, MESH_PASS_PHASE);
+}
+
+uint first_queued_heavy_item() {
+    return MESH_PASS_PHASE == 0u ? 0u : hiz_rejected_heavy_items_ptr()[HEAVY_REJECTED_PHASE1_COUNT_WORD];
+}
+
+uint queued_heavy_item_count() {
+    uint total_count = min(heavy_queue_state[heavy_state_base() + WORK_QUEUE_APPEND_COUNT_WORD], HEAVY_QUEUE_CAPACITY);
+    return total_count - min(first_queued_heavy_item(), total_count);
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void prepare_heavy_triangles() {
+    heavy_triangles().prepare((queued_heavy_item_count() + 31u) / 32u);
+}
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void expand_heavy_triangles(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint local_item = geometry_list_item(group_id) * 32u + local_id.x;
+    uint item_index = first_queued_heavy_item() + local_item;
+    uint triangle_count = 0u;
+    if (local_item < queued_heavy_item_count()) {
+        HeavyWorkItem item = heavy_queue_items[heavy_items_base() + item_index];
+        bool is_translucent = (global_block_registry[item.block_id].flags & BLOCK_DEFINITION_FLAG_TRANSLUCENT) != 0u;
+        if ((MESH_PASS_TRANSLUCENT != 0u) == is_translucent) {
+            triangle_count = min(template_meshlets[item.meshlet].triangle_count, HEAVY_MESHLET_MAX_TRIANGLES);
+        }
+    }
+    uint first_record = heavy_triangles().allocate(triangle_count);
+    uint last_record = min(first_record + triangle_count, HEAVY_TRIANGLE_CAPACITY);
+    uint* records = heavy_triangles().records();
+    for (uint record = first_record; record < last_record; record++) {
+        records[record] = item_index | ((record - first_record) << HEAVY_TRIANGLE_SHIFT);
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void finalize_heavy_triangles() {
+    heavy_triangles().finalize_triangles();
+}
+
+[shader("vertex")]
+MeshVertex heavy_triangle_vertex(uint vertex_index : SV_VulkanVertexID) {
+    uint record = heavy_triangles().records()[vertex_index / 3u];
+    HeavyWorkItem item = heavy_queue_items[heavy_items_base() + (record & HEAVY_TRIANGLE_ITEM_MASK)];
+    VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + (item.chunk_voxel & 0xFFFFu)];
+    TemplateMeshlet meshlet = template_meshlets[item.meshlet];
+    uint3 corners = unpack_triangle_indices(template_triangles[meshlet.triangle_offset + (record >> HEAVY_TRIANGLE_SHIFT)]);
+    return meshlet_vertex(
+        global_block_registry[item.block_id],
+        item.block_id,
+        float3(chunk.chunk_world_origin + coordinate_from_dense_index(item.chunk_voxel >> 16u)),
+        meshlet.vertex_offset + corners[vertex_index % 3u],
+        chunk_transition_bits(chunk.transition_flags, chunk.transition_param));
 }

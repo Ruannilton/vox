@@ -233,6 +233,10 @@ void finalize_particles() {
     indirect[0u] = (indirect[3u] + PARTICLES_PER_MESH_GROUP - 1u) / PARTICLES_PER_MESH_GROUP;
     indirect[1u] = 1u;
     indirect[2u] = 1u;
+    indirect[PARTICLE_DRAW_WORD + 0u] = indirect[3u] * SHAPE_VERTICES_PER_QUAD;
+    indirect[PARTICLE_DRAW_WORD + 1u] = 1u;
+    indirect[PARTICLE_DRAW_WORD + 2u] = 0u;
+    indirect[PARTICLE_DRAW_WORD + 3u] = 0u;
 }
 
 float4 particle_light(Particle particle, ParticleEffect effect, float exposure) {
@@ -254,6 +258,59 @@ float4 particle_light(Particle particle, ParticleEffect effect, float exposure) 
     return float4(light * effect.color_and_opacity.rgb, effect.color_and_opacity.a * fade * near_fade);
 }
 
+struct ParticleQuad {
+    float3 center;
+    float3 right;
+    float3 up;
+    float4 light;
+    float4 fog;
+    uint texture_layer;
+    float view_distance;
+};
+
+ParticleQuad resolve_particle_quad(uint visible_index) {
+    ParticleGlobals* globals = particle_globals_ptr();
+    uint particle_index = ((uint*)globals.visible_address)[visible_index];
+    Particle particle = ((Particle*)globals.particles_address)[particle_index];
+    ParticleEffect effect = particle_effect(particle.effect_and_seed & 0xFFu);
+    float progress = particle.age / max(particle.lifetime, 1e-3);
+    float size = f16tof32(particle.velocity_z_and_size >> 16u)
+        * max(1.0 + effect.gravity_wind_sway_growth.w * progress, 0.0);
+
+    float3 forward = normalize(particle.position - push_constants.camera_position);
+    float3 reference_up = abs(forward.y) > 0.99 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
+    float3 right = normalize(cross(forward, reference_up));
+    float3 up = cross(right, forward);
+    float spin = effect.gravity_wind_sway_growth.z * particle.age
+        + float((particle.effect_and_seed >> 8u) & 1023u) * (PARTICLE_TWO_PI / 1024.0);
+    float2 rotation = float2(cos(spin), sin(spin));
+
+    float exposure = sky_exposure_at_ray_end(particle.position);
+    ParticleQuad quad;
+    quad.light = particle_light(particle, effect, exposure);
+    AtmosphericFog fog = atmospheric_fog(particle.position, exposure);
+    quad.view_distance = length(particle.position - push_constants.camera_position);
+    quad.fog = float4(fog.color, fog.amount);
+    quad.center = particle.position;
+    quad.right = (right * rotation.x + up * rotation.y) * size;
+    quad.up = (up * rotation.x - right * rotation.y) * size;
+    quad.texture_layer = effect.texture_layer;
+    return quad;
+}
+
+ParticleVertex particle_quad_vertex(ParticleQuad quad, uint corner) {
+    float2 uv = float2(float(corner & 1u), float(corner >> 1u));
+    float3 world_position = quad.center + quad.right * (uv.x - 0.5) + quad.up * (uv.y - 0.5);
+    ParticleVertex output;
+    output.clip_position = mul(push_constants.view_projection_matrix, float4(world_position, 1.0));
+    output.uv = float2(uv.x, 1.0 - uv.y);
+    output.texture_layer = quad.texture_layer;
+    output.light_and_opacity = quad.light;
+    output.fog = quad.fog;
+    output.view_distance = quad.view_distance;
+    return output;
+}
+
 [shader("mesh")]
 [numthreads(32, 1, 1)]
 [outputtopology("triangle")]
@@ -270,45 +327,21 @@ void build_particle_mesh(
     SetMeshOutputCounts(particle_count * 4u, particle_count * 2u);
     if (local_id.x >= particle_count) return;
 
-    uint particle_index = ((uint*)globals.visible_address)[first_visible + local_id.x];
-    Particle particle = ((Particle*)globals.particles_address)[particle_index];
-    ParticleEffect effect = particle_effect(particle.effect_and_seed & 0xFFu);
-    float progress = particle.age / max(particle.lifetime, 1e-3);
-    float size = f16tof32(particle.velocity_z_and_size >> 16u)
-        * max(1.0 + effect.gravity_wind_sway_growth.w * progress, 0.0);
-
-    float3 forward = normalize(particle.position - push_constants.camera_position);
-    float3 reference_up = abs(forward.y) > 0.99 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
-    float3 right = normalize(cross(forward, reference_up));
-    float3 up = cross(right, forward);
-    float spin = effect.gravity_wind_sway_growth.z * particle.age
-        + float((particle.effect_and_seed >> 8u) & 1023u) * (PARTICLE_TWO_PI / 1024.0);
-    float2 rotation = float2(cos(spin), sin(spin));
-
-    float exposure = sky_exposure_at_ray_end(particle.position);
-    float4 light = particle_light(particle, effect, exposure);
-    AtmosphericFog fog = atmospheric_fog(particle.position, exposure);
-    float view_distance = length(particle.position - push_constants.camera_position);
+    ParticleQuad quad = resolve_particle_quad(first_visible + local_id.x);
     uint first_vertex = local_id.x * 4u;
     [unroll]
     for (uint corner = 0u; corner < 4u; corner++) {
-        float2 uv = float2(float(corner & 1u), float(corner >> 1u));
-        float2 local_corner = (uv - 0.5) * size;
-        float2 rotated = float2(
-            local_corner.x * rotation.x - local_corner.y * rotation.y,
-            local_corner.x * rotation.y + local_corner.y * rotation.x);
-        float3 world_position = particle.position + right * rotated.x + up * rotated.y;
-        ParticleVertex output;
-        output.clip_position = mul(push_constants.view_projection_matrix, float4(world_position, 1.0));
-        output.uv = float2(uv.x, 1.0 - uv.y);
-        output.texture_layer = effect.texture_layer;
-        output.light_and_opacity = light;
-        output.fog = float4(fog.color, fog.amount);
-        output.view_distance = view_distance;
-        verts[first_vertex + corner] = output;
+        verts[first_vertex + corner] = particle_quad_vertex(quad, corner);
     }
     tris[local_id.x * 2u] = uint3(first_vertex, first_vertex + 1u, first_vertex + 2u);
     tris[local_id.x * 2u + 1u] = uint3(first_vertex + 1u, first_vertex + 3u, first_vertex + 2u);
+}
+
+[shader("vertex")]
+ParticleVertex particle_shape_vertex(uint vertex_index : SV_VulkanVertexID) {
+    static const uint PARTICLE_CORNERS[6] = { 0u, 1u, 2u, 1u, 3u, 2u };
+    return particle_quad_vertex(
+        resolve_particle_quad(vertex_index / SHAPE_VERTICES_PER_QUAD), PARTICLE_CORNERS[vertex_index % SHAPE_VERTICES_PER_QUAD]);
 }
 
 [shader("fragment")]

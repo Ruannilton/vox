@@ -118,17 +118,17 @@ void subvoxel_cull_finalize() {
     uint count_inside = min(indirect[10], sg.max_instances);
     uint count_translucent = min(indirect[11], sg.max_instances);
 
-    indirect[0] = count_outside == 0u ? 0u : ((count_outside + 15u) >> 4u);
-    indirect[1] = 1u;
-    indirect[2] = 1u;
-
-    indirect[3] = count_inside == 0u ? 0u : ((count_inside + 15u) >> 4u);
-    indirect[4] = 1u;
-    indirect[5] = 1u;
-
-    indirect[6] = count_translucent == 0u ? 0u : ((count_translucent + 15u) >> 4u);
-    indirect[7] = 1u;
-    indirect[8] = 1u;
+    uint counts[3] = { count_outside, count_inside, count_translucent };
+    for (uint mode = 0u; mode < 3u; mode++) {
+        indirect[mode * 3u + 0u] = (counts[mode] + SUBVOXEL_PROXIES_PER_GROUP - 1u) / SUBVOXEL_PROXIES_PER_GROUP;
+        indirect[mode * 3u + 1u] = 1u;
+        indirect[mode * 3u + 2u] = 1u;
+        uint draw_word = SUBVOXEL_DRAW_WORD + mode * 4u;
+        indirect[draw_word + 0u] = counts[mode] * SUBVOXEL_BOX_VERTICES;
+        indirect[draw_word + 1u] = 1u;
+        indirect[draw_word + 2u] = 0u;
+        indirect[draw_word + 3u] = 0u;
+    }
 }
 
 [shader("compute")]
@@ -166,6 +166,30 @@ void subvoxel_hash_build(uint3 dispatch_id : SV_DispatchThreadID) {
     }
 }
 
+uint* subvoxel_mode_items() {
+    SubvoxelGlobals* sg = subvoxel_globals_ptr();
+    if (SUBVOXEL_MESH_MODE == 0u) return (uint*)sg.opaque_outside_items_address;
+    if (SUBVOXEL_MESH_MODE == 1u) return (uint*)sg.opaque_inside_items_address;
+    return (uint*)sg.translucent_items_address;
+}
+
+SubvoxelVertex subvoxel_box_vertex(uint instance_index, uint corner) {
+    SubvoxelRenderInstance inst =
+        ((SubvoxelRenderInstance*)subvoxel_globals_ptr().instances_address)[instance_index];
+    float3 wmin;
+    float3 wmax;
+    subvoxel_world_tight_aabb(inst.world_voxel, inst.packed_bounds_and_flags, inst.rotation_and_meta & 3u, wmin, wmax);
+    SubvoxelVertex vertex;
+    vertex.world_position = float3(
+        (corner & 1u) != 0u ? wmax.x : wmin.x,
+        (corner & 2u) != 0u ? wmax.y : wmin.y,
+        (corner & 4u) != 0u ? wmax.z : wmin.z
+    );
+    vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position, 1.0));
+    vertex.instance_index = instance_index;
+    return vertex;
+}
+
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(32, 1, 1)]
@@ -181,18 +205,8 @@ void build_subvoxel_proxy_mesh(
     }
     SubvoxelGlobals* sg = subvoxel_globals_ptr();
     uint* indirect = (uint*)sg.indirect_cmds_address;
-    uint item_count = 0u;
-    uint* items = (uint*)sg.opaque_outside_items_address;
-    if (SUBVOXEL_MESH_MODE == 0u) {
-        item_count = min(indirect[9], sg.max_instances);
-        items = (uint*)sg.opaque_outside_items_address;
-    } else if (SUBVOXEL_MESH_MODE == 1u) {
-        item_count = min(indirect[10], sg.max_instances);
-        items = (uint*)sg.opaque_inside_items_address;
-    } else {
-        item_count = min(indirect[11], sg.max_instances);
-        items = (uint*)sg.translucent_items_address;
-    }
+    uint item_count = min(indirect[9u + SUBVOXEL_MESH_MODE], sg.max_instances);
+    uint* items = subvoxel_mode_items();
 
     uint base_item = group_id.x * SUBVOXEL_PROXIES_PER_GROUP;
     if (base_item >= item_count) {
@@ -202,35 +216,25 @@ void build_subvoxel_proxy_mesh(
     uint box_count = min(SUBVOXEL_PROXIES_PER_GROUP, item_count - base_item);
     SetMeshOutputCounts(box_count * 8u, box_count * 12u);
 
-    SubvoxelRenderInstance* instances = (SubvoxelRenderInstance*)sg.instances_address;
-
     for (uint box_idx = local_id.x; box_idx < box_count; box_idx += 32u) {
-        uint inst_idx = items[base_item + box_idx];
-        SubvoxelRenderInstance inst = instances[inst_idx];
-        float3 wmin;
-        float3 wmax;
-        subvoxel_world_tight_aabb(inst.world_voxel, inst.packed_bounds_and_flags, inst.rotation_and_meta & 3u, wmin, wmax);
-
-        uint vbase = box_idx * 8u;
-        uint tbase = box_idx * 12u;
+        uint instance_index = items[base_item + box_idx];
         [unroll]
-        for (uint c = 0u; c < 8u; c++) {
-            float3 pos = float3(
-                (c & 1u) != 0u ? wmax.x : wmin.x,
-                (c & 2u) != 0u ? wmax.y : wmin.y,
-                (c & 4u) != 0u ? wmax.z : wmin.z
-            );
-            SubvoxelVertex v;
-            v.world_position = pos;
-            v.clip_position = mul(push_constants.view_projection_matrix, float4(pos, 1.0));
-            v.instance_index = inst_idx;
-            verts[vbase + c] = v;
+        for (uint corner = 0u; corner < 8u; corner++) {
+            verts[box_idx * 8u + corner] = subvoxel_box_vertex(instance_index, corner);
         }
         [unroll]
-        for (uint t = 0u; t < 12u; t++) {
-            tris[tbase + t] = SUBVOXEL_BOX_TRIS[t] + vbase;
+        for (uint triangle_index = 0u; triangle_index < 12u; triangle_index++) {
+            tris[box_idx * 12u + triangle_index] = SUBVOXEL_BOX_TRIS[triangle_index] + box_idx * 8u;
         }
     }
+}
+
+[shader("vertex")]
+SubvoxelVertex subvoxel_shape_vertex(uint vertex_index : SV_VulkanVertexID) {
+    uint box_vertex = vertex_index % SUBVOXEL_BOX_VERTICES;
+    return subvoxel_box_vertex(
+        subvoxel_mode_items()[vertex_index / SUBVOXEL_BOX_VERTICES],
+        SUBVOXEL_BOX_TRIS[box_vertex / 3u][box_vertex % 3u]);
 }
 
 [shader("fragment")]

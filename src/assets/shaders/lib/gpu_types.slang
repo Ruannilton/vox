@@ -225,6 +225,7 @@ struct PushConstants {
     uint   edit_job_offset;
     uint   visible_chunk_capacity;
     uint   stamp_job_count;
+    uint64_t geometry_address;
 };
 
 struct VisibleChunk {

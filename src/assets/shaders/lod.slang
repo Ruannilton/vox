@@ -1,9 +1,22 @@
 import common;
 import lib.geometry_vertices;
+import lib.geometry_list;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 
 groupshared uint shared_stamp_added_count;
+
+static const uint COARSE_PLANES_PER_REGION = 12u;
+
+struct CoarsePlane {
+    int3 cell_base;
+    int axis;
+    bool is_positive;
+    bool is_merged;
+    uint exposed_mask;
+    uint quad_count;
+    uint materials[4];
+};
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -325,10 +338,75 @@ void finalize_coarse_work_queue_p2() {
     coarse_work_queue[queue_base + HIZ_P2_INDIRECT_X_WORD + 2] = 1u;
 }
 
-groupshared uint shared_plane_vertex_count[12];
-groupshared uint shared_plane_triangle_count[12];
-groupshared uint shared_total_vertices;
-groupshared uint shared_total_triangles;
+int3 coarse_region_base(uint region) {
+    return int3(int(region & 3u), int(region >> 4u), int((region >> 2u) & 3u)) * COARSE_REGION_SIZE;
+}
+
+CoarsePlane coarse_plane_at(uint region, uint plane_index) {
+    int3 region_base = coarse_region_base(region);
+    int direction = int(plane_index >> 1u);
+    CoarsePlane plane = {};
+    plane.axis = direction >> 1;
+    plane.is_positive = (direction & 1) == 0;
+    plane.cell_base = region_base;
+    plane.cell_base[plane.axis] += int(plane_index & 1u);
+    return plane;
+}
+
+int3 coarse_plane_cell(CoarsePlane plane, uint cell_index) {
+    int3 cell = plane.cell_base;
+    cell[(plane.axis + 1) % 3] += int(cell_index & 1u);
+    cell[(plane.axis + 2) % 3] += int(cell_index >> 1u);
+    return cell;
+}
+
+CoarsePlane resolve_coarse_plane(VisibleCoarseChunk chunk, uint region, uint plane_index) {
+    CoarsePlane plane = coarse_plane_at(region, plane_index);
+    float plane_world = coarse_plane_position(
+        chunk.chunk_world_origin, plane.axis, plane.cell_base[plane.axis], plane.is_positive);
+    bool camera_sees_face = plane.is_positive
+        ? (push_constants.camera_position[plane.axis] > plane_world)
+        : (push_constants.camera_position[plane.axis] < plane_world);
+    if (!camera_sees_face) return plane;
+
+    uint slot = chunk.storage_slot_index;
+    int3 face_offset = FACE_NORMALS[plane_index >> 1u];
+    for (uint cell_index = 0u; cell_index < 4u; cell_index++) {
+        int3 cell = coarse_plane_cell(plane, cell_index);
+        uint material;
+        if (!coarse_grid_cell(slot, cell, chunk.neighbor_slots, material)) continue;
+        uint neighbor_material;
+        if (coarse_grid_cell(slot, cell + face_offset, chunk.neighbor_slots, neighbor_material)) continue;
+        plane.exposed_mask |= 1u << cell_index;
+        plane.materials[cell_index] = material;
+    }
+    plane.is_merged = plane.exposed_mask == 0xFu
+        && plane.materials[0] == plane.materials[1]
+        && plane.materials[1] == plane.materials[2]
+        && plane.materials[2] == plane.materials[3];
+    plane.quad_count = plane.is_merged ? 1u : uint(countbits(plane.exposed_mask));
+    return plane;
+}
+
+MeshVertex coarse_plane_vertex(
+    VisibleCoarseChunk chunk, CoarsePlane plane, uint cell_index, bool is_merged, uint corner, uint material
+) {
+    int axis_u = (plane.axis + 1) % 3;
+    int axis_v = (plane.axis + 2) % 3;
+    int3 cell = coarse_plane_cell(plane, cell_index);
+    float plane_world = coarse_plane_position(
+        chunk.chunk_world_origin, plane.axis, plane.cell_base[plane.axis], plane.is_positive);
+    float quad_size = float(COARSE_VOXEL_SCALE) * (is_merged ? 2.0 : 1.0);
+    bool is_far_u = corner == 1u || corner == 2u;
+    bool is_far_v = corner >= 2u;
+    float along_u = coarse_cell_position(chunk.chunk_world_origin, axis_u, cell[axis_u]) + (is_far_u ? quad_size : 0.0);
+    float along_v = coarse_cell_position(chunk.chunk_world_origin, axis_v, cell[axis_v]) + (is_far_v ? quad_size : 0.0);
+    uint transition = chunk_transition_bits(chunk.transition_flags, chunk.transition_param) | TRANSITION_COARSE_MESH_BIT;
+    return coarse_vertex(
+        coarse_quad_corner(plane.axis, axis_u, axis_v, plane_world, along_u, along_v), material, transition);
+}
+
+groupshared uint shared_plane_quad_count[COARSE_PLANES_PER_REGION];
 
 [shader("mesh")]
 [outputtopology("triangle")]
@@ -341,144 +419,110 @@ void build_coarse_region_mesh(
 ) {
     uint base_item = (MESH_PASS_PHASE == 0u) ? 0u : hiz_rejected_coarse_regions_ptr()[5u];
     uint item = coarse_work_queue[push_constants.edit_job_offset + COARSE_WORK_QUEUE_STATE_WORDS + base_item + group_id.x];
-    uint visible_index = item & COARSE_ITEM_VISIBLE_MASK;
     uint region = (item >> COARSE_ITEM_REGION_SHIFT) & COARSE_ITEM_REGION_MASK;
-    VisibleCoarseChunk chunk = coarse_visible_chunks[push_constants.batch_job_offset + visible_index];
-    uint slot = chunk.storage_slot_index;
-    int3 region_base = int3(int(region & 3u), int(region >> 4u), int((region >> 2u) & 3u)) * COARSE_REGION_SIZE;
+    VisibleCoarseChunk chunk = coarse_visible_chunks[push_constants.batch_job_offset + (item & COARSE_ITEM_VISIBLE_MASK)];
 
-    uint plane = local_id.x;
-    bool active = plane < 12u;
-
-    int plane_direction = 0;
-    int plane_axis = 0;
-    bool plane_positive = true;
-    int3 plane_cell_base = int3(0);
-    uint plane_exposed_mask = 0u;
-    uint plane_materials[4] = { 0u, 0u, 0u, 0u };
-    uint plane_quad_count = 0u;
-    bool plane_merged = false;
-    uint plane_merged_material = 0u;
-
+    uint plane_index = local_id.x;
+    bool active = plane_index < COARSE_PLANES_PER_REGION;
+    CoarsePlane plane = {};
     if (active) {
-        plane_direction = int(plane >> 1u);
-        int layer = int(plane & 1u);
-        plane_axis = plane_direction >> 1;
-        plane_positive = (plane_direction & 1) == 0;
-        int axis_u = (plane_axis + 1) % 3;
-        int axis_v = (plane_axis + 2) % 3;
-        plane_cell_base[plane_axis] = region_base[plane_axis] + layer;
-        plane_cell_base[axis_u] = region_base[axis_u];
-        plane_cell_base[axis_v] = region_base[axis_v];
-        float plane_world_check = coarse_plane_position(
-            chunk.chunk_world_origin, plane_axis, plane_cell_base[plane_axis], plane_positive);
-        bool camera_sees_face = plane_positive
-            ? (push_constants.camera_position[plane_axis] > plane_world_check)
-            : (push_constants.camera_position[plane_axis] < plane_world_check);
-        if (camera_sees_face) {
-            int3 face_offset = FACE_NORMALS[plane_direction];
-
-            for (uint i = 0u; i < 4u; i++) {
-                int3 cell = plane_cell_base;
-                cell[axis_u] += int(i & 1u);
-                cell[axis_v] += int(i >> 1u);
-                uint material;
-                if (!coarse_grid_cell(slot, cell, chunk.neighbor_slots, material)) continue;
-                uint neighbor_material;
-                if (coarse_grid_cell(slot, cell + face_offset, chunk.neighbor_slots, neighbor_material)) continue;
-                plane_exposed_mask |= 1u << i;
-                plane_materials[i] = material;
-            }
-
-            if (plane_exposed_mask == 0xFu &&
-                plane_materials[0] == plane_materials[1] &&
-                plane_materials[1] == plane_materials[2] &&
-                plane_materials[2] == plane_materials[3]) {
-                plane_merged = true;
-                plane_merged_material = plane_materials[0];
-                plane_quad_count = 1u;
-            } else {
-                plane_quad_count = uint(countbits(plane_exposed_mask));
-            }
-        }
-    }
-
-    shared_plane_vertex_count[min(plane, 11u)] = plane_quad_count * 4u;
-    shared_plane_triangle_count[min(plane, 11u)] = plane_quad_count * 2u;
-    GroupMemoryBarrierWithGroupSync();
-
-    if (local_id.x == 0u) {
-        uint vertex_accumulator = 0u;
-        uint triangle_accumulator = 0u;
-        for (uint i = 0u; i < 12u; i++) {
-            uint v = shared_plane_vertex_count[i];
-            uint t = shared_plane_triangle_count[i];
-            shared_plane_vertex_count[i] = vertex_accumulator;
-            shared_plane_triangle_count[i] = triangle_accumulator;
-            vertex_accumulator += v;
-            triangle_accumulator += t;
-        }
-        shared_total_vertices = vertex_accumulator;
-        shared_total_triangles = triangle_accumulator;
+        plane = resolve_coarse_plane(chunk, region, plane_index);
+        shared_plane_quad_count[plane_index] = plane.quad_count;
     }
     GroupMemoryBarrierWithGroupSync();
 
-    SetMeshOutputCounts(shared_total_vertices, shared_total_triangles);
-    if (!active || plane_quad_count == 0u) return;
-
-    uint vertex_cursor = shared_plane_vertex_count[plane];
-    uint triangle_cursor = shared_plane_triangle_count[plane];
-    uint chunk_transition = chunk_transition_bits(chunk.transition_flags, chunk.transition_param) | TRANSITION_COARSE_MESH_BIT;
-    int axis_u = (plane_axis + 1) % 3;
-    int axis_v = (plane_axis + 2) % 3;
-    float plane_world = coarse_plane_position(
-        chunk.chunk_world_origin, plane_axis, plane_cell_base[plane_axis], plane_positive);
-
-    for (uint q = 0u; q < plane_quad_count; q++) {
-        int3 cell = plane_cell_base;
-        uint material = plane_merged_material;
-        float quad_size = float(COARSE_VOXEL_SCALE) * 2.0;
-        if (plane_merged) {
-            cell[axis_u] = region_base[axis_u];
-            cell[axis_v] = region_base[axis_v];
-        } else {
-            uint seen = 0u;
-            for (uint i = 0u; i < 4u; i++) {
-                if ((plane_exposed_mask & (1u << i)) == 0u) continue;
-                if (seen == q) {
-                    cell[axis_u] += int(i & 1u);
-                    cell[axis_v] += int(i >> 1u);
-                    material = plane_materials[i];
-                    break;
-                }
-                seen++;
-            }
-            quad_size = float(COARSE_VOXEL_SCALE);
-        }
-
-        float u0 = coarse_cell_position(chunk.chunk_world_origin, axis_u, cell[axis_u]);
-        float v0 = coarse_cell_position(chunk.chunk_world_origin, axis_v, cell[axis_v]);
-        float u1 = u0 + quad_size;
-        float v1 = v0 + quad_size;
-
-        float3 c00 = coarse_quad_corner(plane_axis, axis_u, axis_v, plane_world, u0, v0);
-        float3 c10 = coarse_quad_corner(plane_axis, axis_u, axis_v, plane_world, u1, v0);
-        float3 c11 = coarse_quad_corner(plane_axis, axis_u, axis_v, plane_world, u1, v1);
-        float3 c01 = coarse_quad_corner(plane_axis, axis_u, axis_v, plane_world, u0, v1);
-
-        verts[vertex_cursor + 0u] = coarse_vertex(c00, material, chunk_transition);
-        verts[vertex_cursor + 1u] = coarse_vertex(c10, material, chunk_transition);
-        verts[vertex_cursor + 2u] = coarse_vertex(c11, material, chunk_transition);
-        verts[vertex_cursor + 3u] = coarse_vertex(c01, material, chunk_transition);
-
-        if (plane_positive) {
-            tris[triangle_cursor + 0u] = uint3(vertex_cursor + 0u, vertex_cursor + 1u, vertex_cursor + 2u);
-            tris[triangle_cursor + 1u] = uint3(vertex_cursor + 0u, vertex_cursor + 2u, vertex_cursor + 3u);
-        } else {
-            tris[triangle_cursor + 0u] = uint3(vertex_cursor + 0u, vertex_cursor + 2u, vertex_cursor + 1u);
-            tris[triangle_cursor + 1u] = uint3(vertex_cursor + 0u, vertex_cursor + 3u, vertex_cursor + 2u);
-        }
-        vertex_cursor += 4u;
-        triangle_cursor += 2u;
+    uint quad = 0u;
+    uint total_quads = 0u;
+    for (uint other_plane = 0u; other_plane < COARSE_PLANES_PER_REGION; other_plane++) {
+        if (other_plane == plane_index) quad = total_quads;
+        total_quads += shared_plane_quad_count[other_plane];
     }
+    SetMeshOutputCounts(total_quads * 4u, total_quads * 2u);
+    if (!active || plane.quad_count == 0u) return;
+
+    uint remaining_cells = plane.is_merged ? 1u : plane.exposed_mask;
+    while (remaining_cells != 0u) {
+        uint cell_index = firstbitlow(remaining_cells);
+        remaining_cells &= remaining_cells - 1u;
+        uint first_vertex = quad * 4u;
+        [unroll]
+        for (uint corner = 0u; corner < 4u; corner++) {
+            verts[first_vertex + corner] = coarse_plane_vertex(
+                chunk, plane, cell_index, plane.is_merged, corner, plane.materials[cell_index]);
+        }
+        tris[quad * 2u + 0u] = first_vertex + (plane.is_positive ? uint3(0u, 1u, 2u) : uint3(0u, 2u, 1u));
+        tris[quad * 2u + 1u] = first_vertex + (plane.is_positive ? uint3(0u, 2u, 3u) : uint3(0u, 3u, 2u));
+        quad++;
+    }
+}
+
+// bits 0..15 = índice visível | bits 16..21 = região | bits 22..25 = plano | bits 26..27 = célula | bit 28 = plano inteiro
+static const uint COARSE_FACE_ITEM_MASK = 0x3FFFFFu;
+static const uint COARSE_FACE_PLANE_SHIFT = 22u;
+static const uint COARSE_FACE_CELL_SHIFT = 26u;
+static const uint COARSE_FACE_MERGED_BIT = 1u << 28u;
+
+GeometryList coarse_faces() {
+    return geometry_list_at(push_constants.geometry_address, COARSE_FACE_CAPACITY, MESH_PASS_PHASE);
+}
+
+uint queued_coarse_region_count() {
+    uint count_word = MESH_PASS_PHASE == 0u ? WORK_QUEUE_INDIRECT_X_WORD : HIZ_P2_INDIRECT_X_WORD;
+    return coarse_work_queue[push_constants.edit_job_offset + count_word];
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void prepare_coarse_faces() {
+    coarse_faces().prepare(queued_coarse_region_count());
+}
+
+[shader("compute")]
+[numthreads(12, 1, 1)]
+void expand_coarse_faces(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint item_index = geometry_list_item(group_id);
+    if (item_index >= queued_coarse_region_count()) return;
+    uint base_item = MESH_PASS_PHASE == 0u ? 0u : hiz_rejected_coarse_regions_ptr()[5u];
+    uint item = coarse_work_queue[push_constants.edit_job_offset + COARSE_WORK_QUEUE_STATE_WORDS + base_item + item_index];
+    uint region = (item >> COARSE_ITEM_REGION_SHIFT) & COARSE_ITEM_REGION_MASK;
+    VisibleCoarseChunk chunk = coarse_visible_chunks[push_constants.batch_job_offset + (item & COARSE_ITEM_VISIBLE_MASK)];
+
+    CoarsePlane plane = resolve_coarse_plane(chunk, region, local_id.x);
+    uint face = coarse_faces().allocate(plane.quad_count);
+    if (plane.quad_count == 0u) return;
+
+    uint record = (item & COARSE_FACE_ITEM_MASK) | (local_id.x << COARSE_FACE_PLANE_SHIFT);
+    uint* records = coarse_faces().records();
+    if (plane.is_merged) {
+        if (face < COARSE_FACE_CAPACITY) records[face] = record | COARSE_FACE_MERGED_BIT;
+        return;
+    }
+    uint remaining_cells = plane.exposed_mask;
+    while (remaining_cells != 0u && face < COARSE_FACE_CAPACITY) {
+        records[face++] = record | (firstbitlow(remaining_cells) << COARSE_FACE_CELL_SHIFT);
+        remaining_cells &= remaining_cells - 1u;
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void finalize_coarse_faces() {
+    coarse_faces().finalize_quads();
+}
+
+[shader("vertex")]
+MeshVertex coarse_face_vertex(uint vertex_index : SV_VulkanVertexID) {
+    uint record = coarse_faces().records()[vertex_index >> 2u];
+    uint region = (record >> COARSE_ITEM_REGION_SHIFT) & COARSE_ITEM_REGION_MASK;
+    uint cell_index = (record >> COARSE_FACE_CELL_SHIFT) & 3u;
+    VisibleCoarseChunk chunk = coarse_visible_chunks[push_constants.batch_job_offset + (record & COARSE_ITEM_VISIBLE_MASK)];
+    CoarsePlane plane = coarse_plane_at(region, (record >> COARSE_FACE_PLANE_SHIFT) & 15u);
+
+    int3 cell = coarse_plane_cell(plane, cell_index);
+    uint linear = uint(cell.x) | (uint(cell.z) << 3u) | (uint(cell.y) << 6u);
+    uint material = uint(coarse_material_pool[chunk.storage_slot_index * COARSE_CELL_COUNT + linear]);
+    uint quad_corner = vertex_index & 3u;
+    return coarse_plane_vertex(
+        chunk, plane, cell_index, (record & COARSE_FACE_MERGED_BIT) != 0u,
+        plane.is_positive ? quad_corner : (4u - quad_corner) & 3u, material);
 }

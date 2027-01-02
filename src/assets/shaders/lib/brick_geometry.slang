@@ -8,6 +8,7 @@ groupshared uint shared_material_planes[MATERIAL_PLANE_COUNT_MAXIMUM];
 groupshared uint shared_occupancy_word;
 groupshared uint shared_plane_count;
 groupshared uint shared_palette_size;
+groupshared uint shared_has_translucent;
 
 struct BrickItem {
     uint visible_index;
@@ -59,6 +60,19 @@ void load_shared_brick(VisibleChunk chunk, BrickItem brick, uint thread) {
             ? material_plane_pool[slot * MATERIAL_WORDS_PER_CHUNK + thread * BRICKS_PER_CHUNK + brick.brick_index]
             : 0u;
     }
+}
+
+bool shared_brick_has_translucent(uint slot, uint thread) {
+    if (thread == 0u) shared_has_translucent = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint palette_index = thread; palette_index < shared_palette_size; palette_index += 32u) {
+        uint candidate_block_id = chunk_headers[slot].palette[palette_index];
+        if ((global_block_registry[candidate_block_id].flags & BLOCK_DEFINITION_FLAG_TRANSLUCENT) != 0u) {
+            InterlockedOr(shared_has_translucent, 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    return shared_has_translucent != 0u;
 }
 
 uint compute_visible_face_mask_cached(uint voxel_slot, int3 local_in_brick, float3 voxel_min_world, float3 camera_position) {

@@ -6,6 +6,7 @@ import lib.distance_fog;
 import lib.sky_exposure_common;
 import lib.atmospheric_fog;
 import lib.clouds_common;
+import lib.geometry_list;
 
 struct FluidVertex {
     float4 clip_position  : SV_Position;
@@ -70,6 +71,18 @@ static const float3 RIVER_FALL_FOAM_COLOR = float3(0.86, 0.95, 1.0);
 
 groupshared uint shared_wq_terrain_slots[7];
 groupshared uint shared_mesh_terrain_slots[7];
+
+// palavra 0: bits 0..15 = chunk | bits 16..25 = brick | bits 26..30 = voxel
+// palavra 1: bits 0..7 = fluido | bits 8..15 = face | bits 16..31 = correnteza
+// palavras 2 e 3: altura dos quatro cantos, 16 bits cada
+static const uint FLUID_FACE_CELL_MASK = 0xFFFF00FFu;
+static const float FLUID_FACE_HEIGHT_SCALE = 65535.0;
+// bits 0..11 = bloco | bits 12..15 = coluna | bits 16..19 = lados com queda | bits 20..22 = quad
+static const uint RIVER_FALL_COLUMN_SHIFT = 12u;
+static const uint RIVER_FALL_DROP_SHIFT = 16u;
+static const uint RIVER_FALL_QUAD_SHIFT = 20u;
+static const uint MACRO_CORNER_BITS = 6u;
+static const uint MACRO_CORNERS_PER_WORD_BITS = 24u;
 
 static const float BAYER_4X4[16] = {
     0.0 / 16.0,  8.0 / 16.0,  2.0 / 16.0, 10.0 / 16.0,
@@ -365,86 +378,136 @@ float meso_corner_top_height(uint* cell_pool, MacroWaterChunkDesc desc, int3 p, 
     return (count > 0.0 ? (sum / count) : meso_cell_level(cell_pool, desc, p)) * FLUID_FULL_CELL_HEIGHT;
 }
 
-void emit_meso_face(
-    uint face_index,
-    float3 voxel_origin,
-    float4 corner_heights,
-    float2 flow_xz,
-    uint fluid_id,
-    uint v_base,
-    uint t_base,
-    OutputVertices<FluidVertex, 256> verts,
-    OutputIndices<uint3, 192> tris
+struct MesoVoxel {
+    float3 origin;
+    uint face_mask;
+    uint packed_cell;
+    float4 corner_heights;
+};
+
+groupshared uint shared_lane_quads[16];
+
+void load_meso_terrain_slots(MacroWaterChunkDesc desc, uint thread) {
+    if (thread >= 7u) return;
+    int3 chunk_coordinate = desc.chunk_world_origin >> 5;
+    shared_mesh_terrain_slots[thread] = fluid_terrain_chunk_slot(
+        thread == 0u ? chunk_coordinate : chunk_coordinate + FACE_NORMALS[thread - 1u]);
+}
+
+int3 meso_voxel_coordinate(uint brick_index, uint voxel) {
+    int3 brick_coord = int3(int(brick_index & 7u), int(brick_index >> 6u), int((brick_index >> 3u) & 7u));
+    return brick_coord * int3(4, 2, 4)
+        + int3(int(voxel & 3u), int((voxel >> 4u) & 1u), int((voxel >> 2u) & 3u));
+}
+
+MesoVoxel resolve_meso_voxel(FluidGlobals* fg, MacroWaterChunkDesc desc, uint brick_index, uint voxel) {
+    MesoVoxel result = {};
+    uint* cell_pool = (uint*)fg.fluid_cell_pool_address;
+    uint fluid_slot = desc.fluid_id;
+    uint occupancy = ((uint*)fg.fluid_occupancy_pool_address)[fluid_slot * 1024u + brick_index];
+    if (((occupancy >> voxel) & 1u) == 0u) return result;
+
+    uint self_terrain_slot = shared_mesh_terrain_slots[0];
+    uint terrain_neighbor_slots[6];
+    [unroll]
+    for (uint face = 0u; face < 6u; face++) {
+        terrain_neighbor_slots[face] = shared_mesh_terrain_slots[face + 1u];
+    }
+    int3 p = meso_voxel_coordinate(brick_index, voxel);
+    result.origin = float3(desc.chunk_world_origin + p);
+    float3 camera = push_constants.camera_position;
+    bool side_faces_camera[6] = {
+        true,
+        camera.y < result.origin.y,
+        camera.x > result.origin.x + 1.0,
+        camera.x < result.origin.x,
+        camera.z > result.origin.z + 1.0,
+        camera.z < result.origin.z
+    };
+    static const int3 MESO_FACE_OFFSETS[6] = {
+        int3(0, 1, 0), int3(0, -1, 0), int3(1, 0, 0), int3(-1, 0, 0), int3(0, 0, 1), int3(0, 0, -1)
+    };
+    for (uint face = 0u; face < 6u; face++) {
+        int3 neighbor = p + MESO_FACE_OFFSETS[face];
+        if (side_faces_camera[face]
+            && (face == 0u || !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, neighbor))
+            && !meso_has_fluid_neighbor(cell_pool, desc, neighbor)) {
+            result.face_mask |= 1u << face;
+        }
+    }
+    if (result.face_mask == 0u) return result;
+
+    uint cell_index = uint(p.x) | (uint(p.z) << 5u) | (uint(p.y) << 10u);
+    result.packed_cell = cell_pool[fluid_slot * 32768u + cell_index];
+    result.corner_heights = (result.face_mask & 0x3Du) == 0u ? float4(1.0) : float4(
+        meso_corner_top_height(cell_pool, desc, p, 0, 0),
+        meso_corner_top_height(cell_pool, desc, p, 1, 0),
+        meso_corner_top_height(cell_pool, desc, p, 1, 1),
+        meso_corner_top_height(cell_pool, desc, p, 0, 1));
+    return result;
+}
+
+FluidVertex meso_face_vertex(
+    uint face_index, float3 voxel_origin, float4 corner_heights, uint packed_cell, uint corner
 ) {
     float x0 = voxel_origin.x;
     float x1 = x0 + 1.0;
     float y0 = voxel_origin.y;
     float z0 = voxel_origin.z;
     float z1 = z0 + 1.0;
+    float3 t00 = float3(x0, y0 + corner_heights.x, z0);
+    float3 t10 = float3(x1, y0 + corner_heights.y, z0);
+    float3 t11 = float3(x1, y0 + corner_heights.z, z1);
+    float3 t01 = float3(x0, y0 + corner_heights.w, z1);
 
-    float h00 = corner_heights.x;
-    float h10 = corner_heights.y;
-    float h11 = corner_heights.z;
-    float h01 = corner_heights.w;
-
-    float3 n = float3(0.0, 1.0, 0.0);
-    float3 c0 = float3(x0, y0 + h00, z0);
-    float3 c1 = float3(x1, y0 + h10, z0);
-    float3 c2 = float3(x1, y0 + h11, z1);
-    float3 c3 = float3(x0, y0 + h01, z1);
-
+    float3 corners[4] = { t00, t10, t11, t01 };
+    float3 normal = float3(0.0, 1.0, 0.0);
     if (face_index == 0u) {
-        float3 tn = cross(c2 - c0, c1 - c3);
-        float len = length(tn);
-        n = len > 1e-4 ? (tn / len) : float3(0.0, 1.0, 0.0);
-        if (n.y < 0.0) n = -n;
+        float3 tilted = cross(t11 - t00, t10 - t01);
+        float tilted_length = length(tilted);
+        normal = tilted_length > 1e-4 ? (tilted / tilted_length) : float3(0.0, 1.0, 0.0);
+        if (normal.y < 0.0) normal = -normal;
     } else if (face_index == 1u) {
-        n = float3(0.0, -1.0, 0.0);
-        c0 = float3(x0, y0, z1);
-        c1 = float3(x1, y0, z1);
-        c2 = float3(x1, y0, z0);
-        c3 = float3(x0, y0, z0);
+        normal = float3(0.0, -1.0, 0.0);
+        corners = { float3(x0, y0, z1), float3(x1, y0, z1), float3(x1, y0, z0), float3(x0, y0, z0) };
     } else if (face_index == 2u) {
-        n = float3(1.0, 0.0, 0.0);
-        c0 = float3(x1, y0, z0);
-        c1 = float3(x1, y0, z1);
-        c2 = float3(x1, y0 + h11, z1);
-        c3 = float3(x1, y0 + h10, z0);
+        normal = float3(1.0, 0.0, 0.0);
+        corners = { float3(x1, y0, z0), float3(x1, y0, z1), t11, t10 };
     } else if (face_index == 3u) {
-        n = float3(-1.0, 0.0, 0.0);
-        c0 = float3(x0, y0, z1);
-        c1 = float3(x0, y0, z0);
-        c2 = float3(x0, y0 + h00, z0);
-        c3 = float3(x0, y0 + h01, z1);
+        normal = float3(-1.0, 0.0, 0.0);
+        corners = { float3(x0, y0, z1), float3(x0, y0, z0), t00, t01 };
     } else if (face_index == 4u) {
-        n = float3(0.0, 0.0, 1.0);
-        c0 = float3(x0, y0, z1);
-        c1 = float3(x1, y0, z1);
-        c2 = float3(x1, y0 + h11, z1);
-        c3 = float3(x0, y0 + h01, z1);
-    } else if (face_index == 5u) {
-        n = float3(0.0, 0.0, -1.0);
-        c0 = float3(x1, y0, z0);
-        c1 = float3(x0, y0, z0);
-        c2 = float3(x0, y0 + h00, z0);
-        c3 = float3(x1, y0 + h10, z0);
+        normal = float3(0.0, 0.0, 1.0);
+        corners = { float3(x0, y0, z1), float3(x1, y0, z1), t11, t01 };
+    } else {
+        normal = float3(0.0, 0.0, -1.0);
+        corners = { float3(x1, y0, z0), float3(x0, y0, z0), t00, t10 };
     }
 
-    float3 corners[4] = { c0, c1, c2, c3 };
-    [unroll]
-    for (uint c = 0u; c < 4u; c++) {
-        FluidVertex v;
-        v.world_position = corners[c];
-        v.clip_position = fluid_clip_position(v.world_position);
-        v.normal = n;
-        v.flow_xz = flow_xz;
-        v.fluid_id = fluid_id;
-        v.transition_flags = 0u;
-        v.transition_param = 1.0;
-        verts[v_base + c] = v;
-    }
-    tris[t_base + 0u] = uint3(v_base + 0u, v_base + 2u, v_base + 1u);
-    tris[t_base + 1u] = uint3(v_base + 0u, v_base + 3u, v_base + 2u);
+    FluidVertex v;
+    v.world_position = corners[corner];
+    v.clip_position = fluid_clip_position(v.world_position);
+    v.normal = normal;
+    v.flow_xz = float2(
+        float(int(packed_cell << 8u) >> 24) / 127.0,
+        float(int(packed_cell) >> 24) / 127.0
+    );
+    v.fluid_id = max(packed_cell & 0xFFu, 1u);
+    v.transition_flags = 0u;
+    v.transition_param = 1.0;
+    return v;
+}
+
+bool load_meso_item(uint item_index, out uint item, out MacroWaterChunkDesc desc) {
+    FluidGlobals* fg = fluid_globals_ptr();
+    item = ((uint*)fg.fluid_work_queue_address)[8u + item_index];
+    uint chunk_index = item & 0xFFFFu;
+    desc = ((MacroWaterChunkDesc*)fg.macro_water_chunks_address)[min(chunk_index, max(fg.counts.x, 1u) - 1u)];
+    return chunk_index < fg.counts.x;
+}
+
+uint meso_item_voxel(uint item, uint thread) {
+    return ((item >> 26u) & 3u) * 8u + thread;
 }
 
 [shader("mesh")]
@@ -460,124 +523,109 @@ void build_fluid_mesh(
         SetMeshOutputCounts(0u, 0u);
         return;
     }
-    FluidGlobals* fg = fluid_globals_ptr();
-    uint* queue = (uint*)fg.fluid_work_queue_address;
-    uint item = queue[8u + group_id.x];
-    uint meso_index = item & 0xFFFFu;
-    uint brick_index = (item >> 16u) & 0x3FFu;
-    uint quarter = (item >> 26u) & 3u;
-
-    if (meso_index >= fg.counts.x) {
+    uint item;
+    MacroWaterChunkDesc desc;
+    if (!load_meso_item(group_id.x, item, desc)) {
         SetMeshOutputCounts(0u, 0u);
         return;
     }
-    MacroWaterChunkDesc* active_meso = (MacroWaterChunkDesc*)fg.macro_water_chunks_address;
-    MacroWaterChunkDesc desc = active_meso[meso_index];
-    uint fluid_slot = desc.fluid_id;
-
-    int3 chunk_coordinate = desc.chunk_world_origin >> 5;
-    if (local_id.x < 7u) {
-        int3 target_chunk = local_id.x == 0u
-            ? chunk_coordinate
-            : chunk_coordinate + FACE_NORMALS[local_id.x - 1u];
-        shared_mesh_terrain_slots[local_id.x] = fluid_terrain_chunk_slot(target_chunk);
-    }
+    load_meso_terrain_slots(desc, local_id.x);
     GroupMemoryBarrierWithGroupSync();
 
-    uint self_terrain_slot = shared_mesh_terrain_slots[0];
-    uint terrain_neighbor_slots[6];
-    [unroll]
-    for (uint face = 0u; face < 6u; face++) {
-        terrain_neighbor_slots[face] = shared_mesh_terrain_slots[face + 1u];
+    MesoVoxel voxel = {};
+    if (local_id.x < 8u) {
+        voxel = resolve_meso_voxel(
+            fluid_globals_ptr(), desc, (item >> 16u) & 0x3FFu, meso_item_voxel(item, local_id.x));
+        shared_lane_quads[local_id.x] = countbits(voxel.face_mask);
     }
+    GroupMemoryBarrierWithGroupSync();
+    uint quad = 0u;
+    uint total_quads = 0u;
+    for (uint lane = 0u; lane < 8u; lane++) {
+        if (lane == local_id.x) quad = total_quads;
+        total_quads += shared_lane_quads[lane];
+    }
+    SetMeshOutputCounts(total_quads * 4u, total_quads * 2u);
 
-    uint* cell_pool = (uint*)fg.fluid_cell_pool_address;
-    uint* occupancy_pool = (uint*)fg.fluid_occupancy_pool_address;
-    uint occ_word = occupancy_pool[fluid_slot * 1024u + brick_index];
-    uint bit_idx = quarter * 8u + local_id.x;
-    bool active = (local_id.x < 8u) && (((occ_word >> bit_idx) & 1u) != 0u);
-
-    int3 brick_coord = int3(int(brick_index & 7u), int(brick_index >> 6u), int((brick_index >> 3u) & 7u));
-    int3 brick_origin = desc.chunk_world_origin + brick_coord * int3(4, 2, 4);
-    uint slot_base = fluid_slot * 32768u;
-
-    uint face_mask = 0u;
-    float4 corner_heights = float4(1.0);
-    float2 flow_xz = float2(0.0);
-    uint fluid_id = 1u;
-    int3 local_in_brick = int3(0);
-    if (active) {
-        local_in_brick = int3(int(bit_idx & 3u), int((bit_idx >> 4u) & 1u), int((bit_idx >> 2u) & 3u));
-        int3 p = brick_coord * int3(4, 2, 4) + local_in_brick;
-        float3 world_voxel_origin = float3(brick_origin + local_in_brick);
-
-        if (!meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, 1, 0))) face_mask |= 1u << 0u;
-        if (push_constants.camera_position.y < world_voxel_origin.y
-            && !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, p + int3(0, -1, 0))
-            && !meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, -1, 0))) face_mask |= 1u << 1u;
-        if (push_constants.camera_position.x > world_voxel_origin.x + 1.0
-            && !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, p + int3(1, 0, 0))
-            && !meso_has_fluid_neighbor(cell_pool, desc, p + int3(1, 0, 0))) face_mask |= 1u << 2u;
-        if (push_constants.camera_position.x < world_voxel_origin.x
-            && !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, p + int3(-1, 0, 0))
-            && !meso_has_fluid_neighbor(cell_pool, desc, p + int3(-1, 0, 0))) face_mask |= 1u << 3u;
-        if (push_constants.camera_position.z > world_voxel_origin.z + 1.0
-            && !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, p + int3(0, 0, 1))
-            && !meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, 0, 1))) face_mask |= 1u << 4u;
-        if (push_constants.camera_position.z < world_voxel_origin.z
-            && !fluid_terrain_voxel_solid(self_terrain_slot, terrain_neighbor_slots, p + int3(0, 0, -1))
-            && !meso_has_fluid_neighbor(cell_pool, desc, p + int3(0, 0, -1))) face_mask |= 1u << 5u;
-
-        if (face_mask != 0u) {
-            uint gpu_idx = uint(p.x) | (uint(p.z) << 5u) | (uint(p.y) << 10u);
-            uint packed = cell_pool[slot_base + gpu_idx];
-            fluid_id = max(packed & 0xFFu, 1u);
-            flow_xz = float2(
-                float(int((packed << 8u)) >> 24u) / 127.0,
-                float(int(packed) >> 24u) / 127.0
-            );
-            if ((face_mask & 0x3Du) != 0u) {
-                corner_heights = float4(
-                    meso_corner_top_height(cell_pool, desc, p, 0, 0),
-                    meso_corner_top_height(cell_pool, desc, p, 1, 0),
-                    meso_corner_top_height(cell_pool, desc, p, 1, 1),
-                    meso_corner_top_height(cell_pool, desc, p, 0, 1)
-                );
-            }
+    uint remaining_faces = voxel.face_mask;
+    while (remaining_faces != 0u) {
+        uint face_index = firstbitlow(remaining_faces);
+        remaining_faces &= remaining_faces - 1u;
+        uint first_vertex = quad * 4u;
+        [unroll]
+        for (uint corner = 0u; corner < 4u; corner++) {
+            verts[first_vertex + corner] = meso_face_vertex(
+                face_index, voxel.origin, voxel.corner_heights, voxel.packed_cell, corner);
         }
+        tris[quad * 2u + 0u] = first_vertex + uint3(0u, 2u, 1u);
+        tris[quad * 2u + 1u] = first_vertex + uint3(0u, 3u, 2u);
+        quad++;
     }
+}
 
-    uint face_count = countbits(face_mask);
-    uint local_v = face_count * 4u;
-    uint local_t = face_count * 2u;
+GeometryList fluid_faces() {
+    return geometry_list_at(push_constants.geometry_address, FLUID_FACE_CAPACITY, 0u);
+}
 
-    uint base_v = WavePrefixSum(local_v);
-    uint base_t = WavePrefixSum(local_t);
-    uint total_v = WaveActiveSum(local_v);
-    uint total_t = WaveActiveSum(local_t);
+uint queued_fluid_item_count() {
+    if (rt_globals.fluid_globals_address == 0ull) return 0u;
+    return ((uint*)fluid_globals_ptr().fluid_work_queue_address)[2u];
+}
 
-    SetMeshOutputCounts(total_v, total_t);
-    if (face_count == 0u) return;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void prepare_fluid_faces() {
+    fluid_faces().prepare(queued_fluid_item_count());
+}
 
-    float3 voxel_origin = float3(brick_origin + local_in_brick);
-    uint emitted = 0u;
-    [unroll]
-    for (uint f = 0u; f < 6u; f++) {
-        if (((face_mask >> f) & 1u) != 0u) {
-            emit_meso_face(
-                f,
-                voxel_origin,
-                corner_heights,
-                flow_xz,
-                fluid_id,
-                base_v + emitted * 4u,
-                base_t + emitted * 2u,
-                verts,
-                tris
-            );
-            emitted++;
-        }
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void expand_fluid_faces(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint item_index = geometry_list_item(group_id);
+    if (item_index >= queued_fluid_item_count()) return;
+    uint item;
+    MacroWaterChunkDesc desc;
+    if (!load_meso_item(item_index, item, desc)) return;
+    load_meso_terrain_slots(desc, local_id.x);
+    GroupMemoryBarrierWithGroupSync();
+
+    uint brick_index = (item >> 16u) & 0x3FFu;
+    uint voxel_index = meso_item_voxel(item, local_id.x);
+    MesoVoxel voxel = resolve_meso_voxel(fluid_globals_ptr(), desc, brick_index, voxel_index);
+    uint face_count = uint(countbits(voxel.face_mask));
+    uint record = fluid_faces().allocate(face_count);
+    uint4 heights = uint4(round(voxel.corner_heights * FLUID_FACE_HEIGHT_SCALE));
+    uint4* records = (uint4*)fluid_faces().records();
+    uint remaining_faces = voxel.face_mask;
+    while (remaining_faces != 0u && record < FLUID_FACE_CAPACITY) {
+        records[record++] = uint4(
+            (item & 0x3FFFFFFu) | (voxel_index << 26u),
+            (voxel.packed_cell & FLUID_FACE_CELL_MASK) | (firstbitlow(remaining_faces) << 8u),
+            heights.x | (heights.y << 16u),
+            heights.z | (heights.w << 16u));
+        remaining_faces &= remaining_faces - 1u;
     }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void finalize_fluid_faces() {
+    fluid_faces().finalize_quads();
+}
+
+[shader("vertex")]
+FluidVertex fluid_face_vertex(uint vertex_index : SV_VulkanVertexID) {
+    uint4 record = ((uint4*)fluid_faces().records())[vertex_index >> 2u];
+    MacroWaterChunkDesc* chunks = (MacroWaterChunkDesc*)fluid_globals_ptr().macro_water_chunks_address;
+    int3 voxel = meso_voxel_coordinate((record.x >> 16u) & 0x3FFu, record.x >> 26u);
+    float4 heights = float4(record.z & 0xFFFFu, record.z >> 16u, record.w & 0xFFFFu, record.w >> 16u)
+        / FLUID_FACE_HEIGHT_SCALE;
+    return meso_face_vertex(
+        (record.y >> 8u) & 0xFFu,
+        float3(chunks[record.x & 0xFFFFu].chunk_world_origin + voxel),
+        heights,
+        record.y,
+        vertex_index & 3u);
 }
 
 groupshared uint shared_tile_index;
@@ -652,29 +700,6 @@ FluidVertex macro_fluid_vertex(int2 column, float surface_y) {
     return v;
 }
 
-void emit_macro_cell(
-    uint quad_index,
-    int2 cell_min,
-    int cell_size,
-    int2 chunk_origin,
-    uint4 chunk_spacing,
-    float surface_y,
-    OutputVertices<FluidVertex, 256> verts,
-    OutputIndices<uint3, 128> tris
-) {
-    uint v_base = quad_index * 4u;
-    [unroll]
-    for (uint corner = 0u; corner < 4u; corner++) {
-        int2 column = cell_min + int2(int(corner & 1u), int(corner >> 1u)) * cell_size;
-        verts[v_base + corner] = macro_fluid_vertex(
-            macro_stitched_corner(column, chunk_origin, chunk_spacing),
-            surface_y
-        );
-    }
-    tris[quad_index * 2u + 0u] = uint3(v_base, v_base + 3u, v_base + 1u);
-    tris[quad_index * 2u + 1u] = uint3(v_base, v_base + 2u, v_base + 3u);
-}
-
 uint macro_fan_rim_count(int block_size, uint4 edge_spacing) {
     uint4 steps = uint4(uint(block_size)) / edge_spacing;
     return steps.x + steps.y + steps.z + steps.w;
@@ -693,51 +718,37 @@ int2 macro_fan_rim_offset(uint rim_index, int block_size, uint4 edge_spacing) {
     return int2(0, block_size - distance);
 }
 
-void emit_macro_fan(
-    uint thread_index,
-    int2 block_min,
-    int block_size,
-    uint4 edge_spacing,
-    float surface_y,
-    OutputVertices<FluidVertex, 256> verts,
-    OutputIndices<uint3, 128> tris
-) {
-    uint rim_count = macro_fan_rim_count(block_size, edge_spacing);
-    for (uint rim = thread_index; rim < rim_count; rim += 32u) {
-        int2 column = block_min + macro_fan_rim_offset(rim, block_size, edge_spacing);
-        verts[rim] = macro_fluid_vertex(column, surface_y);
-        tris[rim] = uint3(rim_count, rim, rim + 1u == rim_count ? 0u : rim + 1u);
-    }
-    if (thread_index == 0u) {
-        verts[rim_count] = macro_fluid_vertex(block_min + block_size / 2, surface_y);
-    }
-}
+struct MacroWaterGroup {
+    int2 origin;
+    int2 chunk_origin;
+    uint4 edge_spacing;
+    int size;
+    uint level;
+    uint quad_count;
+    bool is_fan;
+};
 
-[shader("mesh")]
-[numthreads(32, 1, 1)]
-[outputtopology("triangle")]
-void build_macro_fluid_mesh(
-    uint3 group_id : SV_GroupID,
-    uint3 local_id : SV_GroupThreadID,
-    OutputVertices<FluidVertex, 256> verts,
-    OutputIndices<uint3, 128> tris
-) {
+struct MacroQuad {
+    int2 corners[4];
+    uint level;
+};
+
+bool resolve_macro_water(uint group_index, uint thread, out MacroWaterGroup water) {
+    water = {};
     uint64_t header_addr = biome_globals[0].hydrology_table_address;
     if (rt_globals.fluid_globals_address == 0ull || header_addr == 0ull) {
-        SetMeshOutputCounts(0u, 0u);
-        return;
+        return false;
     }
     FluidGlobals* fg = fluid_globals_ptr();
     HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
     uint grid_side = fg.reserved.z;
     int region_size = int(header.region_size);
     if (grid_side == 0u || region_size == 0 || fg.settled_surfaces_address == 0ull) {
-        SetMeshOutputCounts(0u, 0u);
-        return;
+        return false;
     }
     uint coarse_group_count = grid_side * grid_side;
-    bool is_fine_group = group_id.x >= coarse_group_count;
-    uint fine_index = group_id.x - coarse_group_count;
+    bool is_fine_group = group_index >= coarse_group_count;
+    uint fine_index = group_index - coarse_group_count;
     uint fine_part = fine_index % (MACRO_GROUPS_PER_SIDE * MACRO_GROUPS_PER_SIDE);
     int fine_chunk = int(fine_index / (MACRO_GROUPS_PER_SIDE * MACRO_GROUPS_PER_SIDE));
     int fine_grid_side = MACRO_FINE_CHUNK_RADIUS * 2 + 1;
@@ -745,18 +756,18 @@ void build_macro_fluid_mesh(
     int2 camera_chunk = int2(floor(push_constants.camera_position.xz / float(CHUNK_SIZE)));
     int2 chunk_xz = is_fine_group
         ? camera_chunk - MACRO_FINE_CHUNK_RADIUS + int2(fine_chunk % fine_grid_side, fine_chunk / fine_grid_side)
-        : grid_min + int2(int(group_id.x % grid_side), int(group_id.x / grid_side));
+        : grid_min + int2(int(group_index % grid_side), int(group_index / grid_side));
     int2 chunk_origin = chunk_xz * CHUNK_SIZE;
+    water.chunk_origin = chunk_origin;
     bool is_fine_chunk = macro_chunk_is_fine(chunk_xz, grid_min, int(grid_side));
     float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
     float3 column_min = float3(float(chunk_origin.x), 0.0, float(chunk_origin.y));
     float3 column_max = column_min + float3(float(CHUNK_SIZE), 512.0, float(CHUNK_SIZE));
     if ((is_fine_group && !is_fine_chunk) || aabb_outside_frustum(column_min, column_max, frustum_planes)) {
-        SetMeshOutputCounts(0u, 0u);
-        return;
+        return false;
     }
 
-    if (local_id.x == 0u) {
+    if (thread == 0u) {
         int region_x = hydrology_region_of(chunk_origin.x, region_size);
         int region_z = hydrology_region_of(chunk_origin.y, region_size);
         shared_tile_index = find_hydrology_region(
@@ -780,13 +791,12 @@ void build_macro_fluid_mesh(
     }
     GroupMemoryBarrierWithGroupSync();
     if (shared_tile_index == HYDROLOGY_TILE_INVALID) {
-        SetMeshOutputCounts(0u, 0u);
-        return;
+        return false;
     }
 
     HydroTileSample* tiles = (HydroTileSample*)header.tiles_address;
     int texel_size = region_size / int(header.tile_res);
-    for (uint cell = local_id.x; cell < MACRO_CELL_COUNT; cell += 32u) {
+    for (uint cell = thread; cell < MACRO_CELL_COUNT; cell += 32u) {
         int2 texel = int2(int(cell % MACRO_CELLS_PER_SIDE), int(cell / MACRO_CELLS_PER_SIDE));
         int2 region = int2(
             hydrology_region_of(chunk_origin.x, region_size),
@@ -807,19 +817,19 @@ void build_macro_fluid_mesh(
     uint4 chunk_spacing = macro_chunk_edge_spacing(chunk_xz, grid_min, int(grid_side));
     if (is_open_ocean) {
         if (is_fine_group) {
-            SetMeshOutputCounts(0u, 0u);
-            return;
+            return false;
         }
-        uint rim_count = macro_fan_rim_count(CHUNK_SIZE, chunk_spacing);
-        SetMeshOutputCounts(rim_count + 1u, rim_count);
-        float sea_y = settled_surface_height(uint(sea_level) * SETTLED_LEVELS_PER_VOXEL);
-        emit_macro_fan(local_id.x, chunk_origin, CHUNK_SIZE, chunk_spacing, sea_y, verts, tris);
-        return;
+        water.is_fan = true;
+        water.origin = chunk_origin;
+        water.size = CHUNK_SIZE;
+        water.edge_spacing = chunk_spacing;
+        water.level = uint(sea_level) * SETTLED_LEVELS_PER_VOXEL;
+        water.quad_count = macro_fan_rim_count(CHUNK_SIZE, chunk_spacing) / 2u;
+        return true;
     }
 
     if (is_fine_chunk != is_fine_group || shared_settled_tile_index == HYDROLOGY_TILE_INVALID) {
-        SetMeshOutputCounts(0u, 0u);
-        return;
+        return false;
     }
 
     int cell_size = is_fine_group ? 1 : CHUNK_SIZE / int(MACRO_CELLS_PER_SIDE);
@@ -827,7 +837,7 @@ void build_macro_fluid_mesh(
         ? int2(int(fine_part % MACRO_GROUPS_PER_SIDE), int(fine_part / MACRO_GROUPS_PER_SIDE))
             * int(MACRO_CELLS_PER_SIDE)
         : int2(0));
-    for (uint cell = local_id.x; cell < MACRO_CELL_COUNT; cell += 32u) {
+    for (uint cell = thread; cell < MACRO_CELL_COUNT; cell += 32u) {
         int2 cell_origin = group_origin
             + int2(int(cell % MACRO_CELLS_PER_SIDE), int(cell / MACRO_CELLS_PER_SIDE)) * cell_size;
         uint level = 0u;
@@ -844,7 +854,7 @@ void build_macro_fluid_mesh(
     }
     GroupMemoryBarrierWithGroupSync();
 
-    if (local_id.x == 0u) {
+    if (thread == 0u) {
         uint quad_count = 0u;
         bool is_uniform = shared_cell_levels[0] != 0u;
         for (uint cell = 0u; cell < MACRO_CELL_COUNT; cell++) {
@@ -856,33 +866,136 @@ void build_macro_fluid_mesh(
     }
     GroupMemoryBarrierWithGroupSync();
 
+    water.origin = group_origin;
+    water.is_fan = shared_is_uniform;
     if (shared_is_uniform) {
-        int block_size = cell_size * int(MACRO_CELLS_PER_SIDE);
-        uint4 block_spacing = is_fine_group
-            ? macro_block_edge_spacing(group_origin, block_size, chunk_origin, chunk_spacing)
+        water.size = cell_size * int(MACRO_CELLS_PER_SIDE);
+        water.edge_spacing = is_fine_group
+            ? macro_block_edge_spacing(group_origin, water.size, chunk_origin, chunk_spacing)
             : chunk_spacing;
-        uint rim_count = macro_fan_rim_count(block_size, block_spacing);
-        SetMeshOutputCounts(rim_count + 1u, rim_count);
-        float surface_y = settled_surface_height(shared_cell_levels[0]);
-        emit_macro_fan(local_id.x, group_origin, block_size, block_spacing, surface_y, verts, tris);
+        water.level = shared_cell_levels[0];
+        water.quad_count = macro_fan_rim_count(water.size, water.edge_spacing) / 2u;
+        return true;
+    }
+    water.size = cell_size;
+    water.edge_spacing = chunk_spacing;
+    water.quad_count = shared_quad_count;
+    return water.quad_count != 0u;
+}
+
+MacroQuad macro_water_quad(MacroWaterGroup water, uint quad) {
+    MacroQuad result;
+    if (water.is_fan) {
+        uint rim_count = water.quad_count * 2u;
+        result.level = water.level;
+        result.corners[0] = water.origin + water.size / 2;
+        [unroll]
+        for (uint corner = 1u; corner < 4u; corner++) {
+            uint rim = quad * 2u + corner - 1u;
+            result.corners[corner] = water.origin
+                + macro_fan_rim_offset(rim == rim_count ? 0u : rim, water.size, water.edge_spacing);
+        }
+        return result;
+    }
+    uint cell = shared_quad_cells[quad];
+    int2 cell_offset = int2(int(cell % MACRO_CELLS_PER_SIDE), int(cell / MACRO_CELLS_PER_SIDE));
+    result.level = shared_cell_levels[cell];
+    [unroll]
+    for (uint corner = 0u; corner < 4u; corner++) {
+        uint grid_corner = corner ^ (corner >> 1u);
+        int2 column = water.origin
+            + (cell_offset + int2(int(grid_corner & 1u), int(grid_corner >> 1u))) * water.size;
+        result.corners[corner] = macro_stitched_corner(column, water.chunk_origin, water.edge_spacing);
+    }
+    return result;
+}
+
+[shader("mesh")]
+[numthreads(32, 1, 1)]
+[outputtopology("triangle")]
+void build_macro_fluid_mesh(
+    uint3 group_id : SV_GroupID,
+    uint3 local_id : SV_GroupThreadID,
+    OutputVertices<FluidVertex, 256> verts,
+    OutputIndices<uint3, 128> tris
+) {
+    MacroWaterGroup water;
+    if (!resolve_macro_water(group_id.x, local_id.x, water)) {
+        SetMeshOutputCounts(0u, 0u);
         return;
     }
-
-    SetMeshOutputCounts(shared_quad_count * 4u, shared_quad_count * 2u);
-    for (uint quad = local_id.x; quad < shared_quad_count; quad += 32u) {
-        uint cell = shared_quad_cells[quad];
-        int2 cell_offset = int2(int(cell % MACRO_CELLS_PER_SIDE), int(cell / MACRO_CELLS_PER_SIDE));
-        emit_macro_cell(
-            quad,
-            group_origin + cell_offset * cell_size,
-            cell_size,
-            chunk_origin,
-            chunk_spacing,
-            settled_surface_height(shared_cell_levels[cell]),
-            verts,
-            tris
-        );
+    SetMeshOutputCounts(water.quad_count * 4u, water.quad_count * 2u);
+    for (uint quad = local_id.x; quad < water.quad_count; quad += 32u) {
+        MacroQuad macro_quad = macro_water_quad(water, quad);
+        uint first_vertex = quad * 4u;
+        [unroll]
+        for (uint corner = 0u; corner < 4u; corner++) {
+            verts[first_vertex + corner] = macro_fluid_vertex(
+                macro_quad.corners[corner], settled_surface_height(macro_quad.level));
+        }
+        tris[quad * 2u + 0u] = first_vertex + uint3(0u, 1u, 2u);
+        tris[quad * 2u + 1u] = first_vertex + uint3(0u, 2u, 3u);
     }
+}
+
+GeometryList macro_water_quads() {
+    return geometry_list_at(push_constants.geometry_address, MACRO_WATER_QUAD_CAPACITY, 0u);
+}
+
+uint macro_water_group_count() {
+    if (rt_globals.fluid_globals_address == 0ull) return 0u;
+    uint grid_side = fluid_globals_ptr().reserved.z;
+    uint fine_grid_side = uint(MACRO_FINE_CHUNK_RADIUS) * 2u + 1u;
+    return grid_side * grid_side + fine_grid_side * fine_grid_side * MACRO_GROUPS_PER_SIDE * MACRO_GROUPS_PER_SIDE;
+}
+
+// palavras 0 e 1: chunk | palavras 2 e 3: bits 0..23 = dois cantos (x e z em 6 bits), bits 24..31 = metade do nível
+uint4 pack_macro_quad(int2 chunk_origin, MacroQuad quad) {
+    uint words[2] = { (quad.level & 0xFFu) << MACRO_CORNERS_PER_WORD_BITS, (quad.level >> 8u) << MACRO_CORNERS_PER_WORD_BITS };
+    [unroll]
+    for (uint corner = 0u; corner < 4u; corner++) {
+        uint2 offset = uint2(quad.corners[corner] - chunk_origin);
+        words[corner >> 1u] |= (offset.x | (offset.y << MACRO_CORNER_BITS)) << ((corner & 1u) * MACRO_CORNER_BITS * 2u);
+    }
+    return uint4(uint2(chunk_origin), words[0], words[1]);
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void prepare_macro_water_quads() {
+    macro_water_quads().prepare(macro_water_group_count());
+}
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void expand_macro_water_quads(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint group_index = geometry_list_item(group_id);
+    if (group_index >= macro_water_group_count()) return;
+    MacroWaterGroup water;
+    if (!resolve_macro_water(group_index, local_id.x, water)) return;
+    uint lane_quads = (water.quad_count + 31u - local_id.x) / 32u;
+    uint record = macro_water_quads().allocate(lane_quads);
+    uint4* records = (uint4*)macro_water_quads().records();
+    for (uint quad = local_id.x; quad < water.quad_count && record < MACRO_WATER_QUAD_CAPACITY; quad += 32u) {
+        records[record++] = pack_macro_quad(water.chunk_origin, macro_water_quad(water, quad));
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void finalize_macro_water_quads() {
+    macro_water_quads().finalize_quads();
+}
+
+[shader("vertex")]
+FluidVertex macro_water_quad_vertex(uint vertex_index : SV_VulkanVertexID) {
+    uint4 record = ((uint4*)macro_water_quads().records())[vertex_index >> 2u];
+    uint corner = vertex_index & 3u;
+    uint packed_corner = (corner < 2u ? record.z : record.w) >> ((corner & 1u) * MACRO_CORNER_BITS * 2u);
+    uint corner_mask = (1u << MACRO_CORNER_BITS) - 1u;
+    int2 offset = int2(int(packed_corner & corner_mask), int((packed_corner >> MACRO_CORNER_BITS) & corner_mask));
+    uint level = (record.z >> MACRO_CORNERS_PER_WORD_BITS) | ((record.w >> MACRO_CORNERS_PER_WORD_BITS) << 8u);
+    return macro_fluid_vertex(int2(record.xy) + offset, settled_surface_height(level));
 }
 
 int river_fall_level(RiverFallBlock* block, int2 local) {
@@ -914,6 +1027,82 @@ RiverFallVertex river_fall_vertex(float3 world_position, float3 normal, float2 f
     return v;
 }
 
+uint river_fall_drop_mask(RiverFallBlock* block, uint column, out uint quad_count) {
+    quad_count = 0u;
+    int2 local = river_fall_local_column(column);
+    int level = river_fall_level(block, local);
+    int2 world = int2(block.world_x, block.world_z) + local;
+    bool is_visible = ((block.film_mask >> column) & 1u) != 0u
+        && river_fall_column_is_open(int3(world.x, (level - 1) / int(SETTLED_LEVELS_PER_VOXEL), world.y));
+    if (!is_visible) return 0u;
+    float surface_y = settled_surface_height(uint(level));
+    uint drop_mask = 0u;
+    [unroll]
+    for (uint side = 0u; side < 4u; side++) {
+        int neighbor_level = river_fall_level(block, local + RIVER_FALL_DIRECTIONS[side]);
+        if (neighbor_level > 0
+            && surface_y - settled_surface_height(uint(neighbor_level)) > RIVER_FALL_MINIMUM_DROP) {
+            drop_mask |= 1u << side;
+        }
+    }
+    quad_count = 1u + uint(countbits(drop_mask));
+    return drop_mask;
+}
+
+bool river_fall_block_is_outside(RiverFallBlock* block) {
+    int highest = 0;
+    for (uint column = 0u; column < RIVER_FALL_COLUMN_COUNT; column++) {
+        highest = max(highest, river_fall_level(block, river_fall_local_column(column)));
+    }
+    float3 block_min = float3(float(block.world_x), 0.0, float(block.world_z)) - 1.0;
+    float3 block_max = float3(
+        float(block.world_x),
+        float(highest) / float(SETTLED_LEVELS_PER_VOXEL),
+        float(block.world_z)) + float(RIVER_FALL_BLOCK_SIDE) + 1.0;
+    float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
+    return aabb_outside_frustum(block_min, block_max, frustum_planes);
+}
+
+int2 river_fall_local_column(uint column) {
+    return int2(int(column % RIVER_FALL_BLOCK_SIDE), int(column / RIVER_FALL_BLOCK_SIDE));
+}
+
+RiverFallVertex river_fall_quad_vertex(RiverFallBlock* block, uint column, uint drop_mask, uint quad_side, uint corner) {
+    int2 local = river_fall_local_column(column);
+    int2 world = int2(block.world_x, block.world_z) + local;
+    bool4 has_drop = bool4((drop_mask & 1u) != 0u, (drop_mask & 2u) != 0u, (drop_mask & 4u) != 0u, (drop_mask & 8u) != 0u);
+    float surface_y = settled_surface_height(uint(river_fall_level(block, local)));
+    float2 lip_min = float2(world) - float2(has_drop.y ? RIVER_FALL_LIP : 0.0, has_drop.w ? RIVER_FALL_LIP : 0.0);
+    float2 lip_max = float2(world + 1) + float2(has_drop.x ? RIVER_FALL_LIP : 0.0, has_drop.z ? RIVER_FALL_LIP : 0.0);
+    if (quad_side == 0u) {
+        uint flow_side = (block.flow_directions >> (column * 2u)) & 3u; // bits 2n..2n+2 = direcao da coluna n
+        return river_fall_vertex(
+            float3((corner & 1u) != 0u ? lip_max.x : lip_min.x, surface_y, corner >= 2u ? lip_max.y : lip_min.y),
+            float3(0.0, 1.0, 0.0),
+            float2(RIVER_FALL_DIRECTIONS[flow_side]),
+            float2(surface_y, surface_y));
+    }
+    static const uint2 SIDE_CORNERS[4] = { uint2(1u, 3u), uint2(0u, 2u), uint2(2u, 3u), uint2(0u, 1u) };
+    uint side = quad_side - 1u;
+    uint edge_corner = (corner & 1u) != 0u ? SIDE_CORNERS[side].y : SIDE_CORNERS[side].x;
+    float2 edge = float2((edge_corner & 1u) != 0u ? lip_max.x : lip_min.x, edge_corner >= 2u ? lip_max.y : lip_min.y);
+    float neighbor_y = settled_surface_height(uint(river_fall_level(block, local + RIVER_FALL_DIRECTIONS[side])));
+    float2 direction = float2(RIVER_FALL_DIRECTIONS[side]);
+    return river_fall_vertex(
+        float3(edge.x, corner >= 2u ? surface_y : neighbor_y, edge.y),
+        float3(direction.x, 0.0, direction.y),
+        direction,
+        float2(neighbor_y, surface_y));
+}
+
+RiverFallBlock* river_fall_block(uint block_index) {
+    return (RiverFallBlock*)fluid_globals_ptr().river_falls_address + block_index;
+}
+
+uint river_fall_block_total() {
+    return rt_globals.fluid_globals_address == 0ull ? 0u : fluid_globals_ptr().river_fall_block_count;
+}
+
 [shader("mesh")]
 [numthreads(16, 1, 1)]
 [outputtopology("triangle")]
@@ -923,93 +1112,90 @@ void build_river_fall_mesh(
     OutputVertices<RiverFallVertex, 256> verts,
     OutputIndices<uint3, 128> tris
 ) {
-    if (rt_globals.fluid_globals_address == 0ull) {
+    if (group_id.x >= river_fall_block_total()) {
         SetMeshOutputCounts(0u, 0u);
         return;
     }
-    FluidGlobals* fg = fluid_globals_ptr();
-    if (group_id.x >= fg.river_fall_block_count) {
+    RiverFallBlock* block = river_fall_block(group_id.x);
+    if (river_fall_block_is_outside(block)) {
         SetMeshOutputCounts(0u, 0u);
         return;
     }
-    RiverFallBlock* block = (RiverFallBlock*)fg.river_falls_address + group_id.x;
-    int2 block_origin = int2(block.world_x, block.world_z);
-    int2 local = int2(int(local_id.x % RIVER_FALL_BLOCK_SIDE), int(local_id.x / RIVER_FALL_BLOCK_SIDE));
-    int level = river_fall_level(block, local);
-    uint highest = WaveActiveMax(uint(level));
-    float3 block_min = float3(float(block_origin.x), 0.0, float(block_origin.y)) - 1.0;
-    float3 block_max = float3(
-        float(block_origin.x),
-        float(highest) / float(SETTLED_LEVELS_PER_VOXEL),
-        float(block_origin.y)) + float(RIVER_FALL_BLOCK_SIDE) + 1.0;
-    float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
-    if (aabb_outside_frustum(block_min, block_max, frustum_planes)) {
-        SetMeshOutputCounts(0u, 0u);
-        return;
+    uint quad_count;
+    uint drop_mask = river_fall_drop_mask(block, local_id.x, quad_count);
+    shared_lane_quads[local_id.x] = quad_count;
+    GroupMemoryBarrierWithGroupSync();
+    uint quad = 0u;
+    uint total_quads = 0u;
+    for (uint lane = 0u; lane < RIVER_FALL_COLUMN_COUNT; lane++) {
+        if (lane == local_id.x) quad = total_quads;
+        total_quads += shared_lane_quads[lane];
     }
+    total_quads = min(total_quads, 64u);
+    SetMeshOutputCounts(total_quads * 4u, total_quads * 2u);
 
-    int2 column = block_origin + local;
-    bool is_visible = ((block.film_mask >> local_id.x) & 1u) != 0u
-        && river_fall_column_is_open(int3(column.x, (level - 1) / int(SETTLED_LEVELS_PER_VOXEL), column.y));
-    float surface_y = is_visible ? settled_surface_height(uint(level)) : 0.0;
-    float4 neighbor_heights = float4(0.0);
-    bool4 has_drop = bool4(false);
-    if (is_visible) {
+    uint remaining_quads = quad_count == 0u ? 0u : (1u | (drop_mask << 1u));
+    while (remaining_quads != 0u && quad < total_quads) {
+        uint quad_side = firstbitlow(remaining_quads);
+        remaining_quads &= remaining_quads - 1u;
+        uint first_vertex = quad * 4u;
         [unroll]
-        for (uint side = 0u; side < 4u; side++) {
-            int neighbor_level = river_fall_level(block, local + RIVER_FALL_DIRECTIONS[side]);
-            neighbor_heights[side] = neighbor_level > 0 ? settled_surface_height(uint(neighbor_level)) : 0.0;
-            has_drop[side] = neighbor_level > 0 && surface_y - neighbor_heights[side] > RIVER_FALL_MINIMUM_DROP;
+        for (uint corner = 0u; corner < 4u; corner++) {
+            verts[first_vertex + corner] = river_fall_quad_vertex(block, local_id.x, drop_mask, quad_side, corner);
         }
-    }
-    uint quad_count = is_visible
-        ? 1u + uint(has_drop.x) + uint(has_drop.y) + uint(has_drop.z) + uint(has_drop.w)
-        : 0u;
-    uint quad_base = WavePrefixSum(quad_count);
-    uint quad_total = WaveActiveSum(quad_count);
-    SetMeshOutputCounts(quad_total * 4u, quad_total * 2u);
-    if (quad_count == 0u) return;
-
-    float2 lip_min = float2(column) - float2(has_drop.y ? RIVER_FALL_LIP : 0.0, has_drop.w ? RIVER_FALL_LIP : 0.0);
-    float2 lip_max = float2(column + 1) + float2(has_drop.x ? RIVER_FALL_LIP : 0.0, has_drop.z ? RIVER_FALL_LIP : 0.0);
-    uint flow_side = (block.flow_directions >> (local_id.x * 2u)) & 3u; // bits 2n..2n+2 = direcao da coluna n
-    float2 flow_xz = float2(RIVER_FALL_DIRECTIONS[flow_side]);
-    float2 top_corners[4] = {
-        float2(lip_min.x, lip_min.y),
-        float2(lip_max.x, lip_min.y),
-        float2(lip_min.x, lip_max.y),
-        float2(lip_max.x, lip_max.y)
-    };
-    uint quad = quad_base;
-    [unroll]
-    for (uint corner = 0u; corner < 4u; corner++) {
-        verts[quad * 4u + corner] = river_fall_vertex(
-            float3(top_corners[corner].x, surface_y, top_corners[corner].y),
-            float3(0.0, 1.0, 0.0),
-            flow_xz,
-            float2(surface_y, surface_y)
-        );
-    }
-    tris[quad * 2u] = uint3(quad * 4u, quad * 4u + 3u, quad * 4u + 1u);
-    tris[quad * 2u + 1u] = uint3(quad * 4u, quad * 4u + 2u, quad * 4u + 3u);
-
-    static const uint2 SIDE_CORNERS[4] = { uint2(1u, 3u), uint2(0u, 2u), uint2(2u, 3u), uint2(0u, 1u) };
-    [unroll]
-    for (uint side = 0u; side < 4u; side++) {
-        if (!has_drop[side]) continue;
+        tris[quad * 2u + 0u] = first_vertex + uint3(0u, 3u, 1u);
+        tris[quad * 2u + 1u] = first_vertex + uint3(0u, 2u, 3u);
         quad++;
-        float2 direction = float2(RIVER_FALL_DIRECTIONS[side]);
-        float2 first = top_corners[SIDE_CORNERS[side].x];
-        float2 second = top_corners[SIDE_CORNERS[side].y];
-        float2 span = float2(neighbor_heights[side], surface_y);
-        float3 normal = float3(direction.x, 0.0, direction.y);
-        verts[quad * 4u + 0u] = river_fall_vertex(float3(first.x, span.x, first.y), normal, direction, span);
-        verts[quad * 4u + 1u] = river_fall_vertex(float3(second.x, span.x, second.y), normal, direction, span);
-        verts[quad * 4u + 2u] = river_fall_vertex(float3(first.x, span.y, first.y), normal, direction, span);
-        verts[quad * 4u + 3u] = river_fall_vertex(float3(second.x, span.y, second.y), normal, direction, span);
-        tris[quad * 2u] = uint3(quad * 4u, quad * 4u + 3u, quad * 4u + 1u);
-        tris[quad * 2u + 1u] = uint3(quad * 4u, quad * 4u + 2u, quad * 4u + 3u);
     }
+}
+
+GeometryList river_fall_quads() {
+    return geometry_list_at(push_constants.geometry_address, RIVER_FALL_QUAD_CAPACITY, 0u);
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void prepare_river_fall_quads() {
+    river_fall_quads().prepare(river_fall_block_total());
+}
+
+[shader("compute")]
+[numthreads(16, 1, 1)]
+void expand_river_fall_quads(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint block_index = geometry_list_item(group_id);
+    if (block_index >= river_fall_block_total()) return;
+    RiverFallBlock* block = river_fall_block(block_index);
+    if (river_fall_block_is_outside(block)) return;
+    uint quad_count;
+    uint drop_mask = river_fall_drop_mask(block, local_id.x, quad_count);
+    uint record = river_fall_quads().allocate(quad_count);
+    uint* records = river_fall_quads().records();
+    uint remaining_quads = quad_count == 0u ? 0u : (1u | (drop_mask << 1u));
+    while (remaining_quads != 0u && record < RIVER_FALL_QUAD_CAPACITY) {
+        records[record++] = block_index
+            | (local_id.x << RIVER_FALL_COLUMN_SHIFT)
+            | (drop_mask << RIVER_FALL_DROP_SHIFT)
+            | (firstbitlow(remaining_quads) << RIVER_FALL_QUAD_SHIFT);
+        remaining_quads &= remaining_quads - 1u;
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void finalize_river_fall_quads() {
+    river_fall_quads().finalize_quads();
+}
+
+[shader("vertex")]
+RiverFallVertex river_fall_face_vertex(uint vertex_index : SV_VulkanVertexID) {
+    uint record = river_fall_quads().records()[vertex_index >> 2u];
+    uint quad_corner = vertex_index & 3u;
+    return river_fall_quad_vertex(
+        river_fall_block(record & 0xFFFu),
+        (record >> RIVER_FALL_COLUMN_SHIFT) & 15u,
+        (record >> RIVER_FALL_DROP_SHIFT) & 15u,
+        record >> RIVER_FALL_QUAD_SHIFT,
+        quad_corner ^ (quad_corner >> 1u));
 }
 
 float river_fall_hash(int2 cell) {
