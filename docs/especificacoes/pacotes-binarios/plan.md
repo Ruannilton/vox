@@ -10,5 +10,5 @@ Quem baixar o pacote testa o jogo, o launcher, o Mod Studio, as ferramentas de m
 - `.github/workflows/packages.yml` gera os quatro pacotes, confere cada um fora do repositório e publica como artifact por 30 dias.
 
 ## Fora do escopo
-- Release pública: depende da decisão sobre as texturas da BLK-117.
+- Release pública: descartada por ora; os pacotes saem só como artifacts do Actions (texturas da BLK-117).
 - Compilar scripts Rust pelo Mod Studio sem o repositório.
