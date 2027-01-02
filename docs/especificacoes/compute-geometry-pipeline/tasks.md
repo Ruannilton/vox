@@ -1,0 +1,136 @@
+# compute-geometry-pipeline — Tasks
+
+Checklist de execução derivado de [`plan.md`](plan.md).
+
+## Estado
+
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-kbyist`
+- **Atualizado em**: 2027-01-02
+- **Próximo passo**: decisão do Ruan sobre a `ADR-GP1` e a placa mínima; depois, `GEO-01`
+- **Bloqueios e achados**: só planejamento, feito pela leitura da `main` 0.1.290 (`8e014ce`); nada implementado ou medido. Não há task shader em uso, mas a seleção da placa o exige. Os `.spv` misturam mesh, compute e fragment. O desenho do terreno próximo põe todos os itens em uma dimensão (pico de 116 mil) sem consultar `maxMeshWorkGroupCount`. A água soma vértices só dentro do subgrupo. Falta uma placa sem mesh shader para o teste final.
+
+## Regras de Execução
+
+- Marcar `[x]` apenas após a validação da task passar.
+- Build e testes no GitHub Actions; no PC do Ruan, só o que precisa de GPU, uma thread por vez.
+- Não iniciar a Fase 3 sem o resultado de `GEO-08`.
+
+---
+
+## Fase 1 — Separação
+
+- [ ] **GEO-01 — Consultar as capacidades da placa**
+  - **Depende de**: `ADR-GP1` aceita
+  - **Escopo**: `vulkan/context.rs`: `DeviceCapabilities`; deixar de exigir task shader; conferir versão, endereços de buffer, push descriptors, limites de grupos e estágios e tamanho de subgrupo; registrar no log.
+  - **Validação**: testes de seleção com capacidades simuladas no CI.
+
+- [ ] **GEO-02 — Separar os módulos SPIR-V por pipeline**
+  - **Depende de**: —
+  - **Escopo**: shaders com entrada `mesh` e `tools/vox_cli/shaders.py`: compute, fragment e vertex em módulos sem a capability de mesh.
+  - **Validação**: `spirv-val --target-env vulkan1.4` e verificação por reflexão no CI.
+
+- [ ] **GEO-03 — Tornar neutra a leitura de geometria no frame graph**
+  - **Depende de**: —
+  - **Escopo**: `ResourceUsage::GeometryRead`; remover `TASK_SHADER_EXT`; trocar as menções fixas a `MESH_EXT` em layouts, push constants, barreiras e semáforos.
+  - **Validação**: testes do `vox-framegraph` com os dois pipelines.
+
+- [ ] **GEO-04 — Mover o pipeline atual para a interface**
+  - **Depende de**: `GEO-02`, `GEO-03`
+  - **Escopo**: `render_graph_bridge/` e `voxel_gpu_pipelines.rs`: `GeometryPipeline` com a implementação por mesh shader.
+  - **Validação**: CI; no PC, mesma imagem e tempo dentro de 2%.
+
+- [ ] **GEO-05 — Compartilhar as fórmulas de vértice**
+  - **Depende de**: `GEO-02`
+  - **Escopo**: `lib/`: vértice de face, de template, de região distante e de meshlet, usados pelos mesh shaders atuais.
+  - **Validação**: shaders no CI; no PC, mesma captura de `GEO-04`.
+
+## Fase 2 — Protótipo do terreno
+
+- [ ] **GEO-06 — Simular registros e fixar a tolerância**
+  - **Depende de**: `GEO-05`
+  - **Escopo**: `tools/sim/geometry_expansion_sim.py`: empacotamento, capacidade, duas fases, divisão do despacho, igualdade de vértices e métrica de comparação de imagem.
+  - **Validação**: `python tools/sim/geometry_expansion_sim.py`.
+
+- [ ] **GEO-07 — Montar o terreno próximo em compute**
+  - **Depende de**: `GEO-04`, `GEO-06`
+  - **Escopo**: compute de montagem, vertex shader, passes `expand_geometry_p1` e `expand_geometry_p2`, contadores e zonas Tracy; flag só para teste.
+  - **Validação**: CI; no PC, 0 VUIDs.
+
+- [ ] **GEO-08 — Medir e decidir se segue**
+  - **Depende de**: `GEO-07`
+  - **Escopo**: duas capturas de cada pipeline no PC, com os replays padrão e de terra; faces por item, tempos e VRAM; índice fixo contra 6 vértices.
+  - **Validação**: critério 4 do plano, com números no `## Estado`.
+
+## Fase 3 — Demais geometrias
+
+- [ ] **GEO-09 — Converter o terreno distante**
+  - **Depende de**: `GEO-08`
+  - **Escopo**: `lod.slang`, com transição e duas fases.
+  - **Validação**: simulador e comparação de imagem.
+
+- [ ] **GEO-10 — Converter modelos pesados e mobs**
+  - **Depende de**: `GEO-08`
+  - **Escopo**: `heavy.slang` e `mob_render.slang`, com registro de triângulo.
+  - **Validação**: comparação de imagem em cena com mobs e `.vmesh`.
+
+- [ ] **GEO-11 — Converter a água**
+  - **Depende de**: `GEO-08`
+  - **Escopo**: quatro shaders de `fluid_render.slang`, com vértices em buffer; corrigir a soma por subgrupo.
+  - **Validação**: comparação de imagem em rio, lago, mar e queda.
+
+- [ ] **GEO-12 — Converter as formas de tamanho fixo**
+  - **Depende de**: `GEO-04`
+  - **Escopo**: UI, partículas, proxies de mobs, micropartículas de água e subvoxels por vertex shader direto.
+  - **Validação**: `ui_sim.py`; comparação de imagem.
+
+- [ ] **GEO-13 — Converter os translúcidos**
+  - **Depende de**: `GEO-07`, `GEO-10`
+  - **Escopo**: terreno e modelos translúcidos no pipeline compute.
+  - **Validação**: comparação de imagem em gelo e vidro; 0 VUIDs sem a extensão.
+
+## Fase 4 — Escolha do jogador
+
+- [ ] **GEO-14 — Ler a preferência e resolver o pipeline**
+  - **Depende de**: `GEO-13`
+  - **Escopo**: `vox-config`, `cli.rs`, `context.rs`: `auto`, `mesh_shader`, `compute`; aviso quando a escolha não é possível; pipeline no log e em `/api/status`.
+  - **Validação**: testes das combinações no CI.
+
+- [ ] **GEO-15 — Mostrar a opção no launcher**
+  - **Depende de**: `GEO-14`
+  - **Escopo**: `vox-launcher`: consulta à placa, opção desabilitada com motivo e aviso de reinício.
+  - **Validação**: testes do launcher; conferir no Windows.
+
+- [ ] **GEO-16 — Atualizar custos e criar o perfil leve**
+  - **Depende de**: `GEO-14`
+  - **Escopo**: `cost_table.json`, estimativa de VRAM, extração de métricas e perfil leve com opções existentes.
+  - **Validação**: testes de `vox-config`; captura do perfil leve no PC.
+
+## Fase 5 — Mais placas
+
+- [ ] **GEO-17 — Rever a exigência mínima**
+  - **Depende de**: `GEO-14`, decisão do Ruan
+  - **Escopo**: provar se Vulkan 1.3 com extensões basta; ajustar instância, alocador, SPIR-V e seleção.
+  - **Validação**: criação do dispositivo em 1.3 com 0 VUIDs.
+
+- [ ] **GEO-18 — Explicar quando a placa não atende**
+  - **Depende de**: `GEO-17`
+  - **Escopo**: motivo por placa na tela e no launcher, no lugar do fechamento com erro no log.
+  - **Validação**: testes de mensagem; conferir no Windows.
+
+## Fase 6 — Fechamento
+
+- [ ] **GEO-19 — Comparar os dois pipelines**
+  - **Depende de**: `GEO-16`
+  - **Escopo**: mesmo replay com `--journal` nos dois; estado, imagem, tempo e VRAM; mod de referência.
+  - **Validação**: critérios 2 a 5 do plano.
+
+- [ ] **GEO-20 — Avaliar o teste de imagem no CI**
+  - **Depende de**: `GEO-14`
+  - **Escopo**: abrir o pipeline compute com Vulkan por software no GitHub Actions; registrar se é viável.
+  - **Validação**: execução de ensaio no CI.
+
+- [ ] **GEO-21 — Atualizar a documentação**
+  - **Depende de**: `GEO-19`
+  - **Escopo**: especificação raiz, backlog, arquitetura, manual técnico, portal e regra 6 do `AGENTS.md`.
+  - **Validação**: links e nomes conferidos por busca.

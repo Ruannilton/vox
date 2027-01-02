@@ -22,6 +22,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-09 | **Normais e tangentes por atributo** | Substituir derivadas de tela nos templates/malhas `.vmesh`; pré-requisito de normal mapping |
+| BLK-131 | **Pipeline de geometria sem mesh shader** | [compute-geometry-pipeline](../especificacoes/compute-geometry-pipeline/plan.md): malha montada em compute, escolhida pelo jogador; aguarda a decisão do Ruan na `ADR-GP1` |
 
 ## Mundo e Streaming
 
