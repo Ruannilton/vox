@@ -748,7 +748,7 @@ def t2_fa4_02_spirv_val_rejects_corrupt_spv() -> tuple[bool, str]:
             return False, f"expected real spirv-val rejection exit code, got rc={res.returncode}"
         if "error" not in (res.stderr + "\n" + res.stdout).lower():
             return False, f"spirv-val output missing error diagnostic: {res.stderr!r}"
-    return True, f"spirv-val --target-env vulkan1.4 rejected corrupt SPIR-V (rc={res.returncode})"
+    return True, f"spirv-val --target-env vulkan1.3 rejected corrupt SPIR-V (rc={res.returncode})"
 
 
 def t2_fa4_03_push_constants_within_128_byte_vulkan_minimum() -> tuple[bool, str]:
@@ -1071,7 +1071,7 @@ def get_tests() -> list[TestCase]:
         TestCase("T2_FA3_05_vox_pack_unknown_block_or_missing_biome_structure", 2, "FA3", "vox-pack rejects biome linking nonexistent structure (exit 1)", t2_fa3_05_vox_pack_unknown_block_or_missing_biome_structure),
         TestCase("T2_FA3_06_vox_pack_duplicate_structure_across_mods", 2, "FA3", "vox-pack rejects duplicate structure name across mods (exit 1)", t2_fa3_06_vox_pack_duplicate_structure_across_mods),
         TestCase("T2_FA4_01_slangc_rejects_broken_shader_syntax", 2, "FA4", "slangc rejects invalid Slang syntax with non-zero exit", t2_fa4_01_slangc_rejects_broken_shader_syntax),
-        TestCase("T2_FA4_02_spirv_val_rejects_corrupt_spv", 2, "FA4", "spirv-val --target-env vulkan1.4 rejects corrupt .spv", t2_fa4_02_spirv_val_rejects_corrupt_spv),
+        TestCase("T2_FA4_02_spirv_val_rejects_corrupt_spv", 2, "FA4", "spirv-val --target-env vulkan1.3 rejects corrupt .spv", t2_fa4_02_spirv_val_rejects_corrupt_spv),
         TestCase("T2_FA4_03_push_constants_within_128_byte_vulkan_minimum", 2, "FA4", "VoxelPushConstants == 104 B (<= 128 B Vulkan minimum)", t2_fa4_03_push_constants_within_128_byte_vulkan_minimum),
         TestCase("T2_FA4_04_zero_stamp_job_count_and_invalid_mirror_slot_contract", 2, "FA4", "stamp_chunk_voxels guards zero stamp_job_count and mirror_ring_slot < 0", t2_fa4_04_zero_stamp_job_count_and_invalid_mirror_slot_contract),
         TestCase("T2_FA4_05_lod_stamp_cells_bounds_and_empty_flag_contract", 2, "FA4", "lod_stamp_cells clears CHUNK_FLAG_EMPTY and tracks occupied_count", t2_fa4_05_lod_stamp_cells_bounds_and_empty_flag_contract),

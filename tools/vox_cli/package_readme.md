@@ -4,7 +4,7 @@ Binários já compilados do Vox, gerados do commit `{commit}`.
 
 ## Requisitos
 
-- Placa de vídeo e driver com Vulkan 1.4 e `VK_EXT_mesh_shader`.
+- Placa de vídeo com 4 GB de memória e driver com Vulkan 1.3. Mesh shader é opcional.
 - Windows: [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 - Linux: distribuição com glibc 2.39 ou mais nova (Ubuntu 24.04 ou equivalente), com o carregador do Vulkan, ALSA, X11 ou Wayland.
 

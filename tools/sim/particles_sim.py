@@ -1,4 +1,5 @@
 import random
+import struct
 
 from shader_constants import ENGINE, SHADERS, expect, read_constant
 
@@ -70,7 +71,21 @@ def check_draw_limits():
     expect(largest_groups <= 65535, f"no máximo {largest_groups} grupos por desenho")
 
 
+def check_half_packing():
+    generator = random.Random(7)
+    for _ in range(2000):
+        size = generator.uniform(0.0, 2.0)
+        depth_velocity = generator.uniform(-60.0, 60.0)
+        separate = [struct.unpack("<H", struct.pack("<e", value))[0] for value in (depth_velocity, size)]
+        packed = struct.unpack("<I", struct.pack("<2e", depth_velocity, size))[0]
+        if packed != separate[0] | (separate[1] << 16):
+            raise SystemExit("FALHOU: o par empacotado muda a ordem dos campos")
+    source = (SHADERS / "particles.slang").read_text(encoding="utf-8")
+    expect("f16tof32" not in source and "f32tof16" not in source, "velocidade e tamanho sem exigir shaderFloat16 da placa")
+
+
 if __name__ == "__main__":
+    check_half_packing()
     check_ring()
     check_wraparound()
     check_draw_limits()

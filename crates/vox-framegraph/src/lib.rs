@@ -578,6 +578,38 @@ mod tests {
         }
     }
 
+    const SPIRV_HEADER_WORDS: usize = 5;
+    const CAPABILITY_INSTRUCTION: u32 = (2 << 16) | 17;
+    const GUARANTEED_CAPABILITIES: [(u32, &str); 15] = [
+        (1, "Shader"),
+        (11, "Int64"),
+        (22, "Int16"),
+        (55, "StorageImageReadWithoutFormat"),
+        (56, "StorageImageWriteWithoutFormat"),
+        (61, "GroupNonUniform"),
+        (62, "GroupNonUniformVote"),
+        (63, "GroupNonUniformArithmetic"),
+        (64, "GroupNonUniformBallot"),
+        (4427, "DrawParameters"),
+        (4433, "StorageBuffer16BitAccess"),
+        (4434, "UniformAndStorageBuffer16BitAccess"),
+        (5283, "MeshShadingEXT"),
+        (5347, "PhysicalStorageBufferAddresses"),
+        (5379, "DemoteToHelperInvocation"),
+    ];
+
+    fn declared_capabilities(spirv_bytes: &[u8]) -> Vec<u32> {
+        let words: Vec<u32> = spirv_bytes
+            .chunks_exact(4)
+            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+            .collect();
+        words[SPIRV_HEADER_WORDS..]
+            .chunks_exact(2)
+            .take_while(|instruction| instruction[0] == CAPABILITY_INSTRUCTION)
+            .map(|instruction| instruction[1])
+            .collect()
+    }
+
     #[test]
     fn modules_only_require_the_features_of_their_pipeline() {
         let shader_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin");
@@ -591,6 +623,14 @@ mod tests {
             let bytes = std::fs::read(&path).expect("modulo legivel");
             let summary =
                 reflect_spirv(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+            for capability in declared_capabilities(&bytes) {
+                assert!(
+                    GUARANTEED_CAPABILITIES
+                        .iter()
+                        .any(|(code, _)| *code == capability),
+                    "{name}: capability {capability} nao e exigida da placa"
+                );
+            }
             let is_mesh_module = name.ends_with(".mesh.spv");
             assert_eq!(summary.requires_mesh_shader, is_mesh_module, "{name}");
             assert!(

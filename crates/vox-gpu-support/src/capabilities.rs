@@ -6,15 +6,18 @@ use vox_framegraph::GeometryPipelineKind;
 
 pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 53;
 pub const PUSH_CONSTANTS_SIZE: u32 = 104;
+pub const MINIMUM_VIDEO_MEMORY_GIBIBYTES: u64 = 4;
+pub const VULKAN_API_VERSION: u32 = vk::make_api_version(0, 1, 3, 0);
 
-const MINIMUM_API_VERSION: u32 = vk::make_api_version(0, 1, 3, 0);
-const TARGET_API_VERSION: u32 = vk::make_api_version(0, 1, 4, 0);
 const NON_STORAGE_BUFFER_BINDINGS: u32 = 4;
 const REQUIRED_STORAGE_BUFFERS_PER_STAGE: u32 =
     DESCRIPTOR_SET_BINDING_COUNT as u32 - NON_STORAGE_BUFFER_BINDINGS;
 const REQUIRED_WORKGROUP_INVOCATIONS: u32 = 512;
 const REQUIRED_WORKGROUP_SIZE: [u32; 3] = [256, 8, 8];
+const UNFORMATTED_STORAGE_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 const PEAK_GEOMETRY_GROUPS: u32 = 116_000;
+const MEBIBYTE: u64 = 1024 * 1024;
+const MINIMUM_REPORTED_VIDEO_MEMORY_BYTES: u64 = 3584 * MEBIBYTE;
 const DISCRETE_DEVICE_SCORE: u32 = 2;
 const OTHER_DEVICE_SCORE: u32 = 1;
 
@@ -42,6 +45,8 @@ pub struct DeviceFeatureSupport {
     pub shader_int16: bool,
     pub shader_int64: bool,
     pub fragment_stores_and_atomics: bool,
+    pub independent_blend: bool,
+    pub unformatted_storage_images: bool,
     pub shader_draw_parameters: bool,
     pub storage_buffer_16_bit: bool,
     pub uniform_and_storage_buffer_16_bit: bool,
@@ -80,6 +85,7 @@ pub struct DeviceCapabilities {
     pub name: String,
     pub api_version: u32,
     pub device_type: vk::PhysicalDeviceType,
+    pub video_memory_bytes: u64,
     pub extensions: Vec<CString>,
     pub features: DeviceFeatureSupport,
     pub limits: DeviceLimitSupport,
@@ -124,6 +130,7 @@ impl DeviceCapabilities {
                 .unwrap_or_default(),
             api_version: properties.api_version,
             device_type: properties.device_type,
+            video_memory_bytes: query_video_memory(instance, physical_device),
             extensions,
             features: query_features(instance, physical_device, has_mesh_shader_extension),
             limits: DeviceLimitSupport {
@@ -147,14 +154,14 @@ impl DeviceCapabilities {
     }
 
     pub fn missing_requirements(&self, kind: GeometryPipelineKind) -> Vec<String> {
-        let mut missing = Vec::new();
-        if self.api_version < MINIMUM_API_VERSION {
-            missing.push(format!(
+        if self.api_version < VULKAN_API_VERSION {
+            return vec![format!(
                 "Vulkan {} (a placa oferece {})",
-                version_text(MINIMUM_API_VERSION),
+                version_text(VULKAN_API_VERSION),
                 version_text(self.api_version)
-            ));
+            )];
         }
+        let mut missing = Vec::new();
         if self.graphics_family.is_none() {
             missing.push("fila grafica com apresentacao".to_string());
         }
@@ -176,28 +183,19 @@ impl DeviceCapabilities {
 
     pub fn warnings(&self, kind: GeometryPipelineKind) -> Vec<String> {
         let mut warnings = Vec::new();
-        if self.api_version < TARGET_API_VERSION {
+        if is_below_minimum_video_memory(self.video_memory_bytes) {
             warnings.push(format!(
-                "Vulkan {} abaixo da versao alvo {}",
-                version_text(self.api_version),
-                version_text(TARGET_API_VERSION)
+                "{} MiB de memoria de video, abaixo do minimo de {MINIMUM_VIDEO_MEMORY_GIBIBYTES} GB",
+                self.video_memory_bytes / MEBIBYTE
             ));
         }
-        let (limit_name, group_limit) = match kind {
-            GeometryPipelineKind::MeshShader => (
-                "maxMeshWorkGroupCount",
-                self.limits
-                    .max_mesh_work_group_count
-                    .map_or(0, |count| count[0]),
-            ),
-            GeometryPipelineKind::ComputeExpansion => (
-                "maxComputeWorkGroupCount",
-                self.limits.max_compute_work_group_count[0],
-            ),
-        };
-        if group_limit < PEAK_GEOMETRY_GROUPS {
+        let mesh_group_limit = self
+            .limits
+            .max_mesh_work_group_count
+            .map_or(0, |count| count[0]);
+        if kind.requires_mesh_shader() && mesh_group_limit < PEAK_GEOMETRY_GROUPS {
             warnings.push(format!(
-                "{limit_name}[0] de {group_limit} abaixo do pico medido no terreno proximo ({PEAK_GEOMETRY_GROUPS})"
+                "maxMeshWorkGroupCount[0] de {mesh_group_limit} abaixo do pico medido no terreno proximo ({PEAK_GEOMETRY_GROUPS})"
             ));
         }
         warnings
@@ -249,6 +247,11 @@ impl DeviceCapabilities {
             (
                 features.fragment_stores_and_atomics,
                 "fragmentStoresAndAtomics",
+            ),
+            (features.independent_blend, "independentBlend"),
+            (
+                features.unformatted_storage_images,
+                "leitura e escrita de imagens sem formato declarado",
             ),
             (features.shader_draw_parameters, "shaderDrawParameters"),
             (features.storage_buffer_16_bit, "storageBuffer16BitAccess"),
@@ -332,11 +335,31 @@ impl DeviceCapabilities {
 
 pub fn required_device_extensions(kind: GeometryPipelineKind) -> &'static [&'static CStr] {
     match kind {
-        GeometryPipelineKind::MeshShader => {
-            &MESH_SHADER_DEVICE_EXTENSIONS
-        }
+        GeometryPipelineKind::MeshShader => &MESH_SHADER_DEVICE_EXTENSIONS,
         GeometryPipelineKind::ComputeExpansion => &COMMON_DEVICE_EXTENSIONS,
     }
+}
+
+pub fn is_below_minimum_video_memory(bytes: u64) -> bool {
+    bytes < MINIMUM_REPORTED_VIDEO_MEMORY_BYTES
+}
+
+pub fn supports_unformatted_storage(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    format: vk::Format,
+) -> bool {
+    let mut extended = vk::FormatProperties3::default();
+    let mut properties = vk::FormatProperties2::default().push_next(&mut extended);
+    // SAFETY: `physical_device` pertence a `instance` e a cadeia aponta para valores vivos.
+    unsafe {
+        instance.get_physical_device_format_properties2(physical_device, format, &mut properties);
+    }
+    extended.optimal_tiling_features.contains(
+        vk::FormatFeatureFlags2::STORAGE_IMAGE
+            | vk::FormatFeatureFlags2::STORAGE_READ_WITHOUT_FORMAT
+            | vk::FormatFeatureFlags2::STORAGE_WRITE_WITHOUT_FORMAT,
+    )
 }
 
 fn version_text(version: u32) -> String {
@@ -346,6 +369,18 @@ fn version_text(version: u32) -> String {
         vk::api_version_minor(version),
         vk::api_version_patch(version)
     )
+}
+
+fn query_video_memory(instance: &ash::Instance, physical_device: vk::PhysicalDevice) -> u64 {
+    // SAFETY: `physical_device` foi enumerado por `instance`.
+    let memory = unsafe { instance.get_physical_device_memory_properties(physical_device) };
+    memory
+        .memory_heaps_as_slice()
+        .iter()
+        .filter(|heap| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+        .map(|heap| heap.size)
+        .max()
+        .unwrap_or(0)
 }
 
 fn query_features(
@@ -372,6 +407,12 @@ fn query_features(
         shader_int16: base.shader_int16 == vk::TRUE,
         shader_int64: base.shader_int64 == vk::TRUE,
         fragment_stores_and_atomics: base.fragment_stores_and_atomics == vk::TRUE,
+        independent_blend: base.independent_blend == vk::TRUE,
+        unformatted_storage_images: supports_unformatted_storage(
+            instance,
+            physical_device,
+            UNFORMATTED_STORAGE_FORMAT,
+        ),
         shader_draw_parameters: vulkan11.shader_draw_parameters == vk::TRUE,
         storage_buffer_16_bit: vulkan11.storage_buffer16_bit_access == vk::TRUE,
         uniform_and_storage_buffer_16_bit: vulkan11.uniform_and_storage_buffer16_bit_access
@@ -457,8 +498,9 @@ pub(crate) mod tests {
     ) -> DeviceCapabilities {
         DeviceCapabilities {
             name: name.to_string(),
-            api_version: TARGET_API_VERSION,
+            api_version: VULKAN_API_VERSION,
             device_type,
+            video_memory_bytes: 4096 * MEBIBYTE,
             extensions: MESH_SHADER_DEVICE_EXTENSIONS
                 .iter()
                 .map(|extension| CString::from(*extension))
@@ -467,6 +509,8 @@ pub(crate) mod tests {
                 shader_int16: true,
                 shader_int64: true,
                 fragment_stores_and_atomics: true,
+                independent_blend: true,
+                unformatted_storage_images: true,
                 shader_draw_parameters: true,
                 storage_buffer_16_bit: true,
                 uniform_and_storage_buffer_16_bit: true,
@@ -587,14 +631,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn low_group_limit_and_old_version_only_warn() {
+    fn low_group_limit_and_little_memory_only_warn() {
         let mut device = mesh_shader_device("limitada", vk::PhysicalDeviceType::DISCRETE_GPU);
-        device.api_version = MINIMUM_API_VERSION;
+        device.video_memory_bytes = 2048 * MEBIBYTE;
         device.limits.max_mesh_work_group_count = Some([65_535, 65_535, 65_535]);
         device.limits.max_compute_work_group_count = [65_535; 3];
         for kind in GeometryPipelineKind::ALL {
             assert!(device.missing_requirements(kind).is_empty());
-            assert_eq!(device.warnings(kind).len(), 2);
+            let expected = 1 + usize::from(kind.requires_mesh_shader());
+            assert_eq!(device.warnings(kind).len(), expected);
         }
     }
 }

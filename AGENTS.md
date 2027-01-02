@@ -1,4 +1,4 @@
-# AGENTS.md — Motor de Voxels (Vulkan 1.4 / Rust / Slang)
+# AGENTS.md — Motor de Voxels (Vulkan 1.3 / Rust / Slang)
 
 Fonte única de regras do projeto, lida pelo Claude e pelo Antigravity. O que for específico de uma ferramenta fica em `CLAUDE.md` (Claude) ou `.agents/rules/antigravity.md` (Antigravity), nunca aqui.
 
@@ -16,7 +16,7 @@ Fonte única de regras do projeto, lida pelo Claude e pelo Antigravity. O que fo
 10. Visibilidade mínima em Rust: funções não utilizadas fora do crate devem ser `pub(crate)`; funções usadas apenas no mesmo módulo/arquivo devem ser privadas (sem `pub`).
 11. Nomes de variáveis sempre legíveis, nada de abreviações.
 12. Ownership do mundo pertence exclusivamente à worker thread (VS-18): `active_chunks`, streaming, completions B1, mirror e visibilidade rodam nela; handoff worker→main/ECS (`bevy_ecs`) via 3 `PublishSnapshotSlot`s sem bloqueio.
-13. `crates/vox-ui` (módulo `ui`) é desacoplado (VS-25): nunca depender de `vox-engine`; toda integração passa pelos structs/traits de `Setup`/`Input`/`RenderInfo` (usando `egui` + backend Vulkan 1.4 GPU-driven).
+13. `crates/vox-ui` (módulo `ui`) é desacoplado (VS-25): nunca depender de `vox-engine`; toda integração passa pelos structs/traits de `Setup`/`Input`/`RenderInfo` (usando `egui` + backend Vulkan 1.3 GPU-driven).
 14. Toda alocação/liberação de VRAM (via `GpuBuffer` ou `vk-mem` direto) e RAM (`#[global_allocator]`) deve manter paridade com os hooks do `tracy-client` (VS-28) — `untracked_frees` deve ser 0 em todos os pools (`RAM`, `VRAM`, `VRAM_Blocks`).
 15. Eventos `winit` (`ApplicationHandler::window_event` / `device_event`) são produtores puros no bus de eventos (`events.rs`, VS-07): nunca executar física, câmera ou edição dentro de handlers de janela.
 16. Toda criação ou alteração de interface no Vox Mod Studio (`tools/vox-mod-studio/`) deve ler e seguir integralmente `tools/vox-mod-studio/AGENTS.md` (tokens de tema, componentes padronizados e composição de layout).
@@ -42,7 +42,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 - **Debug**: subagente coder com o **modelo rápido**. Em bug de estado do jogo (mundo, água, mobs, jogador, estruturas), reproduzir com replay e `--journal` antes de supor a causa (skill `vox-debug-journal`).
 - **Escalonamento**: escalar para o **modelo forte** quando o subagente estiver travado.
 - **Build e testes (CI/CD)**: não executar build nem testes localmente; enviar as alterações via `git push` e validar pelo pipeline do GitHub Actions (Windows e Linux). Só rodar build/testes locais quando o usuário pedir explicitamente.
-- **Shaders**: mudança de shader Slang → escrever/estender simulação Python em `tools/sim/` antes de integrar e validar os `.spv` compilados com `spirv-val --target-env vulkan1.4` (e reflexão `rspirv-reflect` no Frame Graph).
+- **Shaders**: mudança de shader Slang → escrever/estender simulação Python em `tools/sim/` antes de integrar e validar os `.spv` compilados com `spirv-val --target-env vulkan1.3` (e reflexão `rspirv-reflect` no Frame Graph).
 - **Pendências no código**: quando houver integração pendente, marcar com `TODO(BLK-XX)` ou `TODO(<slug>)` referenciando o backlog/feature correspondente.
 - **Documentação (`docs/`)**:
   - Estado atual da engine consolidado em `docs/especificacoes/00-especificacao-raiz.md` (sem justificativas históricas ou alternativas descartadas).
@@ -56,7 +56,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 - **Commit**: ao fim de uma feature ou marco, realizar o commit referenciando o identificador na mensagem (`<slug> — ...` ou `<PREFIX>-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento em `crates/vox-app/VERSION`.
 
 ## Recursos, skills e documentação
-- **Stack Rust / Vulkan 1.4 da engine**: `ash` (Vulkan 1.4, `EXT_mesh_shader`, `EXT_memory_budget`; opcionais: `EXT_memory_priority`, `EXT_pageable_device_local_memory`), `ash-window`, `vk-mem`, `winit`, `raw-window-handle`, `bevy_ecs`, `rapier3d`, `glam`, `bytemuck`, `rspirv-reflect`, `egui`, `egui-winit`, `cpal`, `rtrb`, `lewton`, `thiserror`, `tracing`, `tracing-subscriber`, `tracy-client` (feature `tracy`).
+- **Stack Rust / Vulkan 1.3 da engine**: `ash` (Vulkan 1.3, `EXT_mesh_shader`, `EXT_memory_budget`; opcionais: `EXT_memory_priority`, `EXT_pageable_device_local_memory`), `ash-window`, `vk-mem`, `winit`, `raw-window-handle`, `bevy_ecs`, `rapier3d`, `glam`, `bytemuck`, `rspirv-reflect`, `egui`, `egui-winit`, `cpal`, `rtrb`, `lewton`, `thiserror`, `tracing`, `tracing-subscriber`, `tracy-client` (feature `tracy`).
 - **Ferramentas auxiliares e testes (mantidos nas linguagens originais)**:
   - `tools/vox_mod/` e `tools/vox_pack/` (Odin — empacotamento `.vmod` e `.vpack`).
   - `tools/vox2vmesh/` (C++ + `meshoptimizer` + `vmesh_inspect.odin`).

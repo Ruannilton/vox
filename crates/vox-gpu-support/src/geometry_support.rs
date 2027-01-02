@@ -2,7 +2,8 @@ use ash::vk;
 use vox_config::GeometryPipelinePreference;
 use vox_framegraph::GeometryPipelineKind;
 
-use crate::capabilities::DeviceCapabilities;
+use crate::capabilities::{DeviceCapabilities, VULKAN_API_VERSION};
+use crate::device_report::{DeviceRejection, rejected_devices, unsupported_message};
 use crate::selection::{choose_device, pipeline_order};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -10,6 +11,7 @@ pub struct GeometrySupport {
     pub device_name: String,
     mesh_shader_missing: Vec<String>,
     compute_missing: Vec<String>,
+    rejections: Vec<DeviceRejection>,
 }
 
 impl GeometrySupport {
@@ -22,6 +24,7 @@ impl GeometrySupport {
             device_name,
             mesh_shader_missing,
             compute_missing,
+            rejections: Vec::new(),
         }
     }
 
@@ -38,11 +41,14 @@ impl GeometrySupport {
                 })
             })?;
         let device = &devices[index];
-        Some(Self::new(
-            device.name.clone(),
-            device.missing_requirements(GeometryPipelineKind::MeshShader),
-            device.missing_requirements(GeometryPipelineKind::ComputeExpansion),
-        ))
+        Some(Self {
+            rejections: rejected_devices(devices),
+            ..Self::new(
+                device.name.clone(),
+                device.missing_requirements(GeometryPipelineKind::MeshShader),
+                device.missing_requirements(GeometryPipelineKind::ComputeExpansion),
+            )
+        })
     }
 
     pub fn supports(&self, kind: GeometryPipelineKind) -> bool {
@@ -61,13 +67,18 @@ impl GeometrySupport {
             .into_iter()
             .find(|kind| self.supports(*kind))
     }
+
+    pub fn unsupported_message(&self) -> Option<String> {
+        self.resolve(GeometryPipelinePreference::Auto)
+            .is_none()
+            .then(|| unsupported_message(&self.rejections))
+    }
 }
 
 pub fn query_geometry_support() -> Option<GeometrySupport> {
     // SAFETY: a biblioteca do Vulkan carregada vive enquanto `entry` existir, até o fim da função.
     let entry = unsafe { ash::Entry::load() }.ok()?;
-    let application_info =
-        vk::ApplicationInfo::default().api_version(vk::make_api_version(0, 1, 4, 0));
+    let application_info = vk::ApplicationInfo::default().api_version(VULKAN_API_VERSION);
     let create_info = vk::InstanceCreateInfo::default().application_info(&application_info);
     // SAFETY: `create_info` aponta para valores vivos e não pede camadas nem extensões.
     let instance = unsafe { entry.create_instance(&create_info, None) }.ok()?;
@@ -94,6 +105,7 @@ mod tests {
             GeometrySupport::from_devices(&[integrated, device_without_mesh_shader("dedicada")])
                 .expect("placa");
         assert_eq!(support.device_name, "dedicada");
+        assert_eq!(support.unsupported_message(), None);
         assert!(!support.supports(GeometryPipelineKind::MeshShader));
         for preference in GeometryPipelinePreference::ALL {
             assert_eq!(
@@ -114,5 +126,7 @@ mod tests {
             support.missing(GeometryPipelineKind::ComputeExpansion),
             ["synchronization2"]
         );
+        let message = support.unsupported_message().expect("motivo");
+        assert!(message.contains("antiga: falta synchronization2."));
     }
 }

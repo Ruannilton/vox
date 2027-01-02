@@ -1,6 +1,6 @@
 # Motor de Voxels Next-Gen
 
-## Arquitetura Data-Driven com Rust (Edition 2024), Vulkan 1.4, Compute Assíncrono e Mesh Shaders
+## Arquitetura Data-Driven com Rust (Edition 2024), Vulkan 1.3, Compute Assíncrono e Mesh Shaders
 
 **Versão 3.1 — dezembro de 2026** · runtime migrado para Rust (`crates/vox-vpack`, `crates/vox-tracy`, `crates/vox-framegraph`, `crates/vox-ui`, `crates/vox-engine`, `crates/vox-app`) sobre `ash`, `vk-mem`, `winit`, `bevy_ecs`, `glam`, `bytemuck`, `rspirv-reflect`, `egui` e `tracy-client`, mantendo shaders Slang (`src/assets/shaders/`), ferramentas auxiliares Odin (`tools/vpack`, `tools/vox_mod`, `tools/vox_pack`) e C++ (`tools/vox2vmesh`), e simuladores/E2E Python (`tools/sim/`, `tests/e2e_vs34/`).
 
@@ -17,7 +17,7 @@ Thread Principal (streaming de chunks, draw, journal de edições E1)
 Worker Thread (lotes de até 16 chunks — B4)
         │
         ▼
-Timeline Semaphores (Vulkan 1.4) — Compute + Gráfica: aposentadoria dual de slots (B1)
+Timeline Semaphores (Vulkan 1.3) — Compute + Gráfica: aposentadoria dual de slots (B1)
         │ geração de dados                │ desenho do frame
         ▼                                 ▼
 Compute Shaders (async) ──ocupação+paleta──▶ Task / Mesh Shaders
@@ -55,7 +55,7 @@ O jogador movimenta a câmera e o mundo precisa carregar. Para evitar que blocos
 
 **Chunks vazios virtuais (VS-10, ADR-V1, 2026-11-06):** chunk que conclui a geração composto só de ar deixa de ocupar slot, de ser publicado e de despachar builder — vira um registro `EMPTY` no map de chunks, sem slot (`storage_slot_index` inválido), custando só índice na CPU. O pack exporta as flags de cada chunk num buffer host-visible minúsculo (`chunk_result_flags`, binding 18) e o handler de conclusão (já ordenado pela timeline, B1) devolve o slot ao pool no instante da conclusão quando `CHUNK_FLAG_EMPTY` e não há edições pendentes. Edição em chunk `EMPTY` materializa o chunk (aloca slot + geração + pendência do E1, com retry por frame se o pool estiver seco); ar-em-ar é no-op. No terreno atual ~metade da bolha de visão é ar puro (medido: 9,5–11 mil chunks `EMPTY` com vision=20 em câmera alta, readback da fila caindo de ~3,9 mil para 1.911 itens por frame).
 
-## 3. Etapa 2: A ponte (Vulkan 1.4 Sync)
+## 3. Etapa 2: A ponte (Vulkan 1.3 Sync)
 
 A submissão de trabalho usa **timeline semaphores** e o `vkQueueSubmit2`. Em vez de bloquear a CPU esperando a placa, usamos frames em voo num sistema de anel: lotes de compute são despachados e incrementam um valor na linha do tempo; a worker lê esse valor para saber quando um chunk pode sair de GENERATING para CACHED. Na fila gráfica, a GPU só lê blocos cuja fabricação já foi sinalizada (tanto `computeTimelineSemaphore` quanto `coarse_timeline_semaphore`). No handoff lock-free de 3 snapshot slots, a main consome o `publish_id` mais recente com `compute_value`/`coarse_compute_value` compatíveis, mantém `visible_chunks_mapped`/`coarse_visible_chunks_mapped` sincronizados por slot de frame (`gpu_ring_publish_id[ring_slot]`) e a reescrita do ring só ocorre após `vkGetSemaphoreCounterValue` confirmar a conclusão de `frames_in_flight` frames atrás. No E1, cada slot de `EditRingCounts` guarda seu `submitted_timeline_value` para que `edit_collect_feedback` leia o resultado exatamente uma vez após a conclusão gráfica.
 

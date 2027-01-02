@@ -27,6 +27,7 @@ glsl-runtime = ["vox-engine/glsl-runtime"]
 ash.workspace = true
 egui.workspace = true
 glam.workspace = true
+rfd = "0.18"
 thiserror.workspace = true
 tracing.workspace = true
 vox-engine.workspace = true

@@ -328,7 +328,7 @@ def validate_spirv(spv_path: Path, timeout: int = 60) -> CmdResult:
     spirv_val = find_tool("spirv-val")
     if not spirv_val:
         return CmdResult(-1, "", "spirv-val executable not found", False, "spirv-val")
-    return run_cmd([spirv_val, "--target-env", "vulkan1.4", str(spv_path)], cwd=REPO_ROOT, timeout=timeout)
+    return run_cmd([spirv_val, "--target-env", "vulkan1.3", str(spv_path)], cwd=REPO_ROOT, timeout=timeout)
 
 
 def disassemble_spirv(spv_path: Path, timeout: int = 60) -> CmdResult:

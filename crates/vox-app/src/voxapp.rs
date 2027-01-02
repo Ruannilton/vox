@@ -1,5 +1,6 @@
 mod engine_state;
 mod events;
+mod startup_dialog;
 mod tracy_capture;
 mod utils;
 pub(crate) mod vox_app_config;

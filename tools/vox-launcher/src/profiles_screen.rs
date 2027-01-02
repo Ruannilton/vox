@@ -198,7 +198,13 @@ impl LauncherApp {
             .as_deref()
             .and_then(|slug| self.store.find(slug))
         else {
-            return render_note("Nenhum perfil selecionado.", studio_muted());
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_3))
+                .child(render_note("Nenhum perfil selecionado.", studio_muted()))
+                .children(self.render_device_problems())
+                .into_any_element();
         };
         let active = self.rows.iter().filter(|row| row.enabled).count();
         let quality = self
@@ -257,6 +263,8 @@ impl LauncherApp {
             ));
         }
 
+        inspector = inspector.children(self.render_device_problems());
+
         let mut problems = div()
             .flex()
             .flex_col()
@@ -292,6 +300,27 @@ impl LauncherApp {
                 ));
         }
         inspector.into_any_element()
+    }
+
+    fn render_device_problems(&self) -> Option<Div> {
+        if self.device_problems.is_empty() {
+            return None;
+        }
+        let notes = self
+            .device_problems
+            .iter()
+            .map(|problem| render_note(problem.clone(), studio_danger()));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_2))
+                .pt(px(SPACE_3))
+                .border_t_1()
+                .border_color(studio_border())
+                .child(render_section_title("Placa de vídeo"))
+                .children(notes),
+        )
     }
 
     fn profile_entries(&self) -> Vec<ProfileEntry> {

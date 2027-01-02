@@ -1,6 +1,6 @@
 # Referência Técnica: Motor de Voxels
 
-**Implementação em Rust (Edition 2024) e Slang sobre Vulkan 1.4** — workspace Cargo (`vox-vpack`, `vox-tracy`, `vox-framegraph`, `vox-ui`, `vox-engine`, `vox-app`) com `ash`, `vk-mem`, `winit`, `bevy_ecs`, `egui` e `tracy-client`; ferramentas de empacotamento em Odin (`tools/vpack`, `tools/vox_mod`, `tools/vox_pack`) e C++ (`tools/vox2vmesh`).
+**Implementação em Rust (Edition 2024) e Slang sobre Vulkan 1.3** — workspace Cargo (`vox-vpack`, `vox-tracy`, `vox-framegraph`, `vox-ui`, `vox-engine`, `vox-app`) com `ash`, `vk-mem`, `winit`, `bevy_ecs`, `egui` e `tracy-client`; ferramentas de empacotamento em Odin (`tools/vpack`, `tools/vox_mod`, `tools/vox_pack`) e C++ (`tools/vox2vmesh`).
 
 **Versão 3.1 — dezembro de 2026** · reflete o runtime Rust com as correções B1–B4, Caminho B, E1, C2, LOD coarse, Hi-Z, ReSTIR DI, RT/GI, Frame Graph e VS-34 (Multiblocos)
 
@@ -109,7 +109,7 @@ Quando o job de geração carrega a flag MIRROR (chunk dentro da bolha de simula
 
 > **Nota de implementação (2026-11-03):** a versão final no código simplificou o fluxo — a GPU escreve **direto no `mirror_export_ring` host-visible** (binding 16, 64 slots × 64 KiB = 4 MiB, host-visible + coherent), sem `export_pool` device-local nem `vkCmdCopyBuffer`. A escrita do shader É o readback. Requer a feature `storageBuffer16BitAccess` (formato `RWStructuredBuffer<uint16_t>`). Desde `streaming-hitch-and-vram`, os shaders de geração, decoração, minérios e carimbo só escrevem no scratch; a cópia fica no passe `export_mirror` (`voxel.slang`), no fim do lote, com 32 grupos por chunk e 1024 voxels contíguos por grupo. O passe é pulado quando nenhuma task do lote tem `mirror_ring_slot`.
 
-## 4. Sincronização Vulkan 1.4 (timeline semaphores)
+## 4. Sincronização Vulkan 1.3 (timeline semaphores)
 
 O coração do multithreading: em vez de fences, a CPU diz à GPU «atualize o valor X na linha do tempo quando terminar». Dois semáforos de timeline separam os domínios — **compute** (geração/packing, lotes do worker) e **gráfica** (frames em voo). A aposentadoria dual do B1 consome as duas: slots liberados de chunks em geração aguardam a timeline de compute; slots de chunks desenhados aguardam a timeline gráfica. A espera da timeline de compute no submit gráfico garante a visibilidade de memória da ocupação — incluindo a dos vizinhos (B2). **Novo na v3.0 (E1):** essa espera ganhou o estágio `COMPUTE_SHADER`, para que a edição leia chunks recém-promovidos a CACHED no mesmo frame.
 
@@ -632,7 +632,7 @@ Todos os buffers de `entity_light` (`light_state`, `light_instances`, `dynamic_e
 - **Gerenciador de Filas (`crates/vox-engine/src/vulkan/queues.rs`):** `GpuQueueManager` com `parking_lot::Mutex` dedicado por fila (`graphics`, `compute`, `transfer`).
 - **Ponte da Engine (`crates/vox-engine/src/render_graph_bridge/`):** dividida em `mod.rs` e `commands.rs`, orquestra todos os passes de mundo, culling two-phase, Hi-Z, iluminação/ReSTIR DI, RT/GI, composição e overlay `egui` (`crates/vox-ui/`), preservando os timestamps `VS-05` do `telemetry_*.csv`.
 - **Qualidade e Lints Rust (`rust-code-quality`):** `[workspace.lints]` no `Cargo.toml` raiz (`unreachable_pub`, `unsafe_op_in_unsafe_fn`, `clippy::all`), herdado pelos 13 crates de `crates/`, com `rustfmt.toml` (`newline_style = "Native"`), `clippy.toml` e validações de `cargo fmt --check` e `cargo clippy --workspace --all-targets` no CI.
-- **Vulkan 1.4 Nativo (`Push Descriptors` + `BDA`):** `VK_KHR_buffer_device_address` e `vkCmdPushDescriptorSet` alimentam Set 1 e `hizPipelineLayout`.
+- **Vulkan 1.3 Nativo (`Push Descriptors` + `BDA`):** `VK_KHR_buffer_device_address` e `vkCmdPushDescriptorSet` alimentam Set 1 e `hizPipelineLayout`.
 
 ## 12. Versionamento e saídas de debug
 
@@ -831,6 +831,7 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **`auto`**: mesh shader quando a placa oferece; senão, compute. Uma escolha que a placa não atende abre no outro modo, com aviso no log.
 - **Testes**: `--geometry-pipeline <valor>` sobrescreve a opção só naquela execução; em capturas, `vox perf -GeometryPipeline <valor>`.
 - **Modo em uso**: log de abertura e campo `geometry_pipeline` de `/api/status`.
+- **Placa mínima**: Vulkan 1.3 e 4 GB de VRAM. Sem Vulkan 1.3 ou sem um recurso obrigatório, o jogo explica o que falta numa janela e fecha; com menos memória, só avisa.
 - **Launcher**: consulta a placa em segundo plano e desabilita o que ela não oferece, com o requisito que falta.
 - **Custo**: o modo compute usa até 44 MiB a mais de VRAM (32 quando a iluminação indireta está ligada, porque a memória temporária é reaproveitada). Na RTX 3050 ele foi mais rápido que o mesh shader: 3 a 5% na configuração de captura e 15% na predefinição `Leve`.
 - **Medição (Tracy)**: passes `Expand*` (montagem) e `Draw*` (desenho); resumo em `geometry` do `metrics.json`.
