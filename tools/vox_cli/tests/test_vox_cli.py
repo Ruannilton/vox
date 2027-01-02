@@ -14,6 +14,7 @@ from cleanup import auto_prune_target, cargo_locks, old_incremental_caches, supe
 import commands
 import content
 import engine
+import package
 from commands import create_parser
 from incremental import BuildState, BuildStep, parse_dependencies
 from project import BuildError
@@ -399,6 +400,31 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(bad_result["passed"])
         self.assertTrue(len(bad_result["warnings"]) >= 1)
         self.assertTrue(len(bad_result["regressions"]) >= 4)
+
+
+class PackageTests(unittest.TestCase):
+    def test_copies_slang_compiler_without_llvm_or_unrelated_libraries(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            binary_directory = root / "slang" / "bin"
+            library_directory = root / "slang" / "lib"
+            module_directory = library_directory / "slang-standard-module-1"
+            destination = root / "package"
+            for directory in (binary_directory, module_directory, destination):
+                directory.mkdir(parents=True)
+            for path in (
+                binary_directory / "slangc",
+                library_directory / "libslang-compiler.so.0.1",
+                library_directory / "libslang-llvm.so",
+                library_directory / "libgfx.so",
+                module_directory / "neural.slang",
+            ):
+                path.write_bytes(b"x")
+            package.copy_slang_compiler(binary_directory / "slangc", destination)
+            copied = sorted(path.relative_to(destination).as_posix() for path in destination.rglob("*") if path.is_file())
+            self.assertEqual(
+                copied, ["libslang-compiler.so.0.1", "slang-standard-module-1/neural.slang", "slangc"]
+            )
 
 
 class ContentTests(unittest.TestCase):
